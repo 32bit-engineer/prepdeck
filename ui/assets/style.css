@@ -1080,3 +1080,38 @@ html[data-nav-collapsed] .acct { display: none !important; }
 #reset_choices label { background: var(--surface) !important; border: 1px solid var(--line) !important; border-radius: 8px !important; padding: 0.625rem 0.75rem !important; width: 100%; }
 #reset_choices label.selected { border-color: var(--red) !important; }
 .page .bank-note p { margin: 0.25rem 0 0.5rem !important; }
+
+/* sprints */
+.page .sprint { gap: 0.625rem; }
+.page .sprint.now { border-color: #4a4a4a; }
+.page .sprint-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; flex-wrap: wrap; margin-bottom: 0.25rem; }
+.page .sprint-title { font-size: 1.125rem; font-weight: 600; letter-spacing: -0.01em; }
+.page .sprint-rating { display: flex; align-items: baseline; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
+.page .stars { display: inline-block; vertical-align: -0.125rem; width: 5rem; height: 1rem; background: linear-gradient(90deg, var(--amber) var(--v), #3a3a3a var(--v)); -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l3.1 6.6 6.9.7-5.2 4.7 1.6 7-6.4-3.6-6.4 3.6 1.6-7L2 9.3l6.9-.7z'/%3E%3C/svg%3E") 0 0 / 1rem 1rem repeat-x; mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M12 2l3.1 6.6 6.9.7-5.2 4.7 1.6 7-6.4-3.6-6.4 3.6 1.6-7L2 9.3l6.9-.7z'/%3E%3C/svg%3E") 0 0 / 1rem 1rem repeat-x; }
+.page details.sprint > summary i .stars { width: 3.75rem; height: 0.75rem; -webkit-mask-size: 0.75rem 0.75rem; mask-size: 0.75rem 0.75rem; margin: 0 0.25rem 0 0.375rem; vertical-align: -0.0625rem; }
+.page .sprint-rating u { text-decoration: none; font-weight: 600; font-size: 0.875rem; }
+.page .sprint-rating span { font-size: 0.75rem; color: var(--muted); }
+.page .sprint-facts { display: flex; gap: 0.25rem 1.25rem; flex-wrap: wrap; font-size: 0.75rem; color: var(--muted); margin-bottom: 0.25rem; }
+.page .sprint-facts b { color: var(--text); font-weight: 600; }
+.page .sprint-list { display: flex; flex-direction: column; gap: 0.75rem; }
+.page .sprint-list > h3 { margin: 0.5rem 0 0 !important; }
+.page details.sprint > summary { display: flex; justify-content: space-between; align-items: center; gap: 1rem; cursor: pointer; font-size: 0.875rem; padding: 0.125rem 0; }
+.page details.sprint > summary i { font-style: normal; font-size: 0.75rem; color: var(--muted); }
+.page details.sprint[open] > summary { margin-bottom: 0.625rem; }
+.page details.sprint > .task { margin-bottom: 0.5rem; }
+.page .task-link { color: var(--text) !important; text-decoration: none; background: none !important; border: 0 !important; padding: 0 !important; font: inherit; min-height: 0; display: inline; }
+.page .task-link:hover { color: var(--accent, #e8a34b) !important; text-decoration: underline; }
+.page .task.done .task-link { color: var(--muted) !important; text-decoration: line-through; }
+.page .task .when { font-weight: 500; color: var(--muted); }
+.page .task .when.now { color: var(--blue, #6d9dd5); }
+.page .task .when.late { color: var(--amber); }
+.page .sprint-ask { display: flex; align-items: center; gap: 0.875rem; flex-wrap: wrap; margin-top: 0.5rem; padding-top: 0.875rem; border-top: 1px solid var(--line); }
+.page .sprint-ask p, .page .sprint-hint { margin: 0 !important; }
+.page .sprint-hint { margin-top: 0.5rem !important; }
+.page .reviews { display: grid; grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr)); gap: 0.75rem; margin-top: 0.5rem; padding-top: 0.875rem; border-top: 1px solid var(--line); }
+.page .reviewer { padding: 0.875rem 1rem; border-radius: 8px; background: var(--surface); border: 1px solid var(--line); }
+.page .reviewer-head { display: flex; justify-content: space-between; align-items: center; gap: 0.5rem; }
+.page .reviewer-head b { font-size: 0.875rem; }
+.page .reviewer-say { margin: 0.5rem 0 0.25rem !important; font-size: 0.8125rem; color: var(--text) !important; }
+.page .reviewer h5 { margin: 0.75rem 0 0.25rem; font-size: 0.6875rem; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); }
+.page .reviewer ul { margin: 0; padding-left: 1.125rem; font-size: 0.8125rem; display: flex; flex-direction: column; gap: 0.25rem; }

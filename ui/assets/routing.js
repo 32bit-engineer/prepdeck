@@ -133,7 +133,7 @@
     if (!e.target.closest?.("#start_btn")) return;
     const s = state();
     if (!["starting", "active", "grading"].includes(s)) return;
-    if (s === "active" && (Date.now() < armedUntil || window.__allowStart)) { armedUntil = 0; window.__allowStart = false; return; }
+    if (s === "active" && (Date.now() < armedUntil || window.__allowStart || document.querySelector("#session_mode textarea")?.value === "practice")) { armedUntil = 0; window.__allowStart = false; return; }  // practice is never a running interview to protect
     e.stopImmediatePropagation();
     e.preventDefault();
     note = {
