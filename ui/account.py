@@ -7,6 +7,8 @@ for Gradio events, which run later on another task, hook_gradio() copies it from
 
 import inspect
 import json
+import os
+import sqlite3
 from pathlib import Path
 from urllib.parse import quote
 
@@ -19,31 +21,59 @@ from starlette.routing import Route
 from api import auth, users
 
 ASSETS = Path(__file__).parent / "assets"
-ACCESS, REFRESH = "li_access", "li_refresh"
+LEGACY = ("li_access", "li_refresh")  # before the names carried the port
 
 
-def _cookies(response, secure: bool, tokens=None, refresh: bool = True):
+def cookie_names(port) -> tuple:
+    """Cookies belong to a host, not to a host and port, so two copies of the app on localhost (7860 and 7861) would overwrite each
+    other's session. Each one keeps its own pair, named after the port it listens on."""
+    return f"li_access_{port}", f"li_refresh_{port}"
+
+
+def _port(scope_or_request) -> int:
+    scope = getattr(scope_or_request, "scope", scope_or_request)
+    server = scope.get("server")
+    return server[1] if server else 0
+
+
+def _secure(request_or_scope) -> bool:
+    scope = getattr(request_or_scope, "scope", request_or_scope)
+    return os.getenv("COOKIE_SECURE") == "1" or scope.get("scheme") in ("https", "wss")
+
+
+def _cookies(response, secure: bool, port, tokens=None, refresh: bool = True):
+    access, refresh_name = cookie_names(port)
     if tokens:
-        response.set_cookie(ACCESS, tokens["access_token"], max_age=auth.ACCESS_TTL, httponly=True, samesite="lax", secure=secure, path="/")
+        response.set_cookie(access, tokens["access_token"], max_age=auth.ACCESS_TTL, httponly=True, samesite="lax", secure=secure, path="/")
         if refresh:  # sent with every request (path /), so the server can re-issue an expired JWT without the page's help
-            response.set_cookie(REFRESH, tokens["refresh_token"], max_age=tokens.get("refresh_expires_in", auth.REFRESH_TTL), httponly=True, samesite="lax", secure=secure, path="/")
-            response.delete_cookie(REFRESH, path="/auth")  # where earlier versions kept it
+            response.set_cookie(refresh_name, tokens["refresh_token"], max_age=tokens.get("refresh_expires_in", auth.REFRESH_TTL), httponly=True, samesite="lax", secure=secure, path="/")
+            for old in LEGACY:  # earlier versions, which every instance on this host shared
+                response.delete_cookie(old, path="/")
+            response.delete_cookie(LEGACY[1], path="/auth")
     else:
-        response.delete_cookie(ACCESS, path="/")
-        response.delete_cookie(REFRESH, path="/")
-        response.delete_cookie(REFRESH, path="/auth")
+        response.delete_cookie(access, path="/")
+        response.delete_cookie(refresh_name, path="/")
     return response
 
 
 def _cookie(headers: dict, name: str) -> str:
+    # a browser may split its cookies over several Cookie headers (HTTP/2, or a proxy in front): read all of them
     return next((p.strip()[len(name) + 1:] for p in headers.get("cookie", "").split(";") if p.strip().startswith(name + "=")), "")
 
 
-def _identify(headers: dict):
-    """The user id behind a Bearer token or the access cookie, or None."""
+def _headers(scope) -> dict:
+    out: dict = {}
+    for k, v in scope["headers"]:
+        key = k.decode().lower()
+        out[key] = f"{out[key]}; {v.decode()}" if key == "cookie" and key in out else v.decode()
+    return out
+
+
+def _identify(headers: dict, port):
+    """The user id behind a Bearer token or this instance's access cookie, or None."""
     token = headers.get("authorization", "")[7:] if headers.get("authorization", "").lower().startswith("bearer ") else ""
     if not token:
-        token = _cookie(headers, ACCESS)
+        token = _cookie(headers, cookie_names(port)[0])
     try:
         return int(auth.read_jwt(token)["sub"]) if token else None
     except (auth.AuthError, ValueError):
@@ -67,7 +97,7 @@ def _endpoint(fn):
             return await fn(request)
         except auth.AuthError as e:
             response = JSONResponse({"error": str(e), "needs_code": e.status == 403}, status_code=e.status)
-            return _cookies(response, request.url.scheme == "https") if e.status == 401 and request.url.path == "/auth/refresh" else response
+            return _cookies(response, _secure(request), _port(request)) if e.status == 401 and request.url.path == "/auth/refresh" else response
     return handler
 
 
@@ -76,7 +106,7 @@ def _where(request: Request) -> str:
 
 
 def _signed_in(request: Request, tokens: dict) -> JSONResponse:
-    return _cookies(JSONResponse(tokens), request.url.scheme == "https", tokens)
+    return _cookies(JSONResponse(tokens), _secure(request), _port(request), tokens)
 
 
 async def register(request):
@@ -101,13 +131,17 @@ async def refresh(request):
         data = await _body(request)
     except auth.AuthError:
         pass  # the browser sends no body: its refresh token is in the cookie
-    token = data.get("refresh_token") or request.cookies.get(REFRESH, "")
+    token = data.get("refresh_token") or _cookie(_headers(request.scope), cookie_names(_port(request))[1]) or _cookie(_headers(request.scope), LEGACY[1])
     return _signed_in(request, auth.refresh(str(token)))
 
 
 async def logout(request):
-    auth.logout(request.cookies.get(REFRESH, ""))
-    return _cookies(JSONResponse({"ok": True}), request.url.scheme == "https")
+    cookies = _headers(request.scope)
+    auth.logout(_cookie(cookies, cookie_names(_port(request))[1]))
+    response = _cookies(JSONResponse({"ok": True}), _secure(request), _port(request))
+    for old in LEGACY:
+        response.delete_cookie(old, path="/")
+    return response
 
 
 async def resend(request):
@@ -127,16 +161,17 @@ async def reset(request):
 
 
 async def me(request):
-    uid = _identify({k.lower(): v for k, v in request.headers.items()})
+    headers = _headers(request.scope)
+    uid = _identify(headers, _port(request))
     user = auth.user_by_id(uid) if uid else None
     if not user:
         return JSONResponse({"error": "Not signed in."}, status_code=401)
-    token = request.headers.get("authorization", "")[7:] or request.cookies.get(ACCESS, "")
+    token = headers.get("authorization", "")[7:] or _cookie(headers, cookie_names(_port(request))[0])
     return JSONResponse({"email": user["email"], "exp": auth.read_jwt(token)["exp"]})
 
 
 async def login_page(request):
-    if _identify({k.lower(): v for k, v in request.headers.items()}):
+    if _identify(_headers(request.scope), _port(request)):
         return RedirectResponse("/")
     return HTMLResponse((ASSETS / "login.html").read_text(), headers={"Cache-Control": "no-store"})
 
@@ -156,16 +191,19 @@ class AuthGate:
         # /startup-events is how Gradio's own launch() starts its event queue: it calls it before anyone can be signed in
         if scope["type"] != "http" or path in ("/login", "/favicon.ico", "/startup-events") or path.startswith("/auth/"):
             return await self.app(scope, receive, send)
-        headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
-        uid, fresh = _identify(headers), None
-        if uid is None and _cookie(headers, REFRESH):
+        headers, port = _headers(scope), _port(scope)
+        uid, fresh = _identify(headers, port), None
+        refresh_token = _cookie(headers, cookie_names(port)[1]) or _cookie(headers, LEGACY[1])  # the old shared name, once, for people already signed in
+        if uid is None and refresh_token:
             # the JWT lapsed but the one-day refresh token is still good: re-issue the JWT here, on whatever request this is
             # (a page load, the event stream, an upload), and only force a sign-in once the refresh token has expired too
             try:
-                fresh = auth.refresh(_cookie(headers, REFRESH))
+                fresh = auth.refresh(refresh_token)
                 uid = int(auth.read_jwt(fresh["access_token"])["sub"])
             except (auth.AuthError, ValueError):
                 fresh = None
+            except sqlite3.Error:  # the database is busy or briefly unavailable: that is not a sign-out, so do not send anyone to /login
+                return await JSONResponse({"detail": "Temporarily unavailable. Try again."}, status_code=503, headers={"Retry-After": "2"})(scope, receive, send)
         if uid is None:
             page = scope["method"] == "GET" and "text/html" in headers.get("accept", "")
             response = RedirectResponse("/login?next=" + quote(path, safe="/")) if page else JSONResponse({"detail": "Not signed in."}, status_code=401)
@@ -175,7 +213,7 @@ class AuthGate:
 
         async def send_with_cookie(message):
             if fresh and message["type"] == "http.response.start":
-                carrier = _cookies(Response(), scope.get("scheme") == "https", fresh, refresh=False)
+                carrier = _cookies(Response(), _secure(scope), port, fresh, refresh=bool(not _cookie(headers, cookie_names(port)[1])))
                 message = {**message, "headers": [*message.get("headers", []), *(h for h in carrier.raw_headers if h[0] == b"set-cookie")]}
             await send(message)
 
@@ -185,7 +223,33 @@ class AuthGate:
             users.current.reset(token)
 
 
-middleware = [Middleware(AuthGate)]
+class SecurityHeaders:
+    """Headers every response carries: no content sniffing, no framing by other sites, no referrer to other sites, and nothing from
+    the sign-in pages or /auth/* is stored by the browser or a proxy."""
+    FIXED = {b"x-content-type-options": b"nosniff", b"x-frame-options": b"SAMEORIGIN", b"referrer-policy": b"same-origin", b"permissions-policy": b"camera=(), geolocation=()"}
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        private = scope.get("path", "") == "/login" or scope.get("path", "").startswith("/auth/")
+
+        async def send_with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                have = {k.lower() for k, _ in headers}
+                headers += [(k, v) for k, v in self.FIXED.items() if k not in have]
+                if private and b"cache-control" not in have:
+                    headers.append((b"cache-control", b"no-store"))
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, send_with_headers)
+
+
+middleware = [Middleware(SecurityHeaders), Middleware(AuthGate)]
 
 
 def hook_gradio() -> None:

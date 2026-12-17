@@ -226,7 +226,13 @@ details.extra > summary::before { content: ""; display: inline-block; width: 0.3
 details.extra[open] > summary::before { transform: rotate(45deg) translate(-0.1rem, -0.1rem); }
 details.extra > summary:hover { color: var(--text); }
 details.extra > :not(summary) { margin: 0 0.75rem 0.75rem; }
-.tags { display: flex; flex-wrap: wrap; gap: 0.375rem; }
+.tags { display: flex; flex-wrap: wrap; gap: 0.5rem; }
+/* under the problem statement: room above and between the boxes, even padding inside them, and a gap before Save problem / Add to list */
+#problem_extra { margin-top: 1.25rem !important; }
+#problem_extra details.extra { margin: 0 0 0.875rem !important; }
+#problem_extra details.extra > :not(summary) { margin: 0 0.875rem 0.875rem !important; }
+#problem_extra .solved-note { margin: 0 0 0.875rem !important; }
+#problem_actions { margin-top: 0.25rem !important; row-gap: 0.625rem !important; column-gap: 0.5rem !important; padding: 0 0 0.75rem !important; }
 .tags span { padding: 0.125rem 0.5rem; border-radius: 6px; background: var(--surface-3); font-size: 0.75rem; color: var(--text); }
 #code_label p { font-size: 0.75rem; color: var(--muted) !important; }
 #panel_code #monaco_host { flex: 1 1 0 !important; min-height: 10rem; display: none; }
