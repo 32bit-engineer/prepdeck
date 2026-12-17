@@ -1,0 +1,315 @@
+"""Compile, test and debug the candidate's Java code locally.
+
+Test cases are one per line: `twoSum(new int[]{2,7}, 9) => new int[]{0,1}`. Both sides are Java; the left is called on a new Solution().
+On macOS everything runs under sandbox-exec: no network, no reading /Users (so no .env), writes only to a temp dir."""
+
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import List, Tuple
+
+from api import langs
+
+COMPILE_TIMEOUT = 30
+RUN_TIMEOUT = 25
+TEST_TIMEOUT = 3
+MAX_OUTPUT = 20_000
+
+SEP = " => "
+
+
+def unavailable_exposed() -> str:
+    """Code from the editor runs on this machine, so it is off when the app can be reached from elsewhere (any language)."""
+    if os.getenv("GRADIO_SERVER_NAME", "127.0.0.1") not in ("127.0.0.1", "localhost") and os.getenv("ALLOW_CODE_RUN") != "1":
+        return "Running code is off because the app is exposed beyond localhost. Set ALLOW_CODE_RUN=1 in .env if you trust everyone who can open it."
+    return ""
+
+
+def unavailable() -> str:
+    """Why Java code can't be run here, or '' if it can."""
+    if not shutil.which("javac"):
+        return "No JDK found. Install one (brew install openjdk@21) and restart the app."
+    return unavailable_exposed()
+
+
+def _exec(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
+    if shutil.which("sandbox-exec"):
+        q = lambda p: json.dumps(os.path.realpath(p))
+        program = cmd[0] if os.path.isabs(cmd[0]) else shutil.which(cmd[0]) or cmd[0]
+        jdk = Path(os.path.realpath(program)).parent.parent  # the toolchain being run (a JDK, an interpreter, a compiler): it must stay readable
+        profile = (
+            "(version 1)(allow default)(deny network*)"
+            f'(deny file-write*)(allow file-write* (subpath {q(cwd)}) (literal "/dev/null"))'
+            f'(deny file-read* (subpath "/Users"))(allow file-read* (subpath {q(cwd)}) (subpath {q(str(jdk))}))'
+        )
+        cmd = ["sandbox-exec", "-p", profile] + cmd
+    env = {"PATH": os.environ.get("PATH", ""), "HOME": cwd, "TMPDIR": cwd}  # no API keys in the child's environment; compilers write temp files to TMPDIR
+    # shortcut: output is spooled to disk and only truncated afterwards; cap while reading if print floods become a problem
+    with tempfile.TemporaryFile() as out:
+        proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            status = proc.wait(timeout)
+            note = ""
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            status, note = -1, f"\nStopped after {timeout}s. Infinite loop?"
+        out.seek(0)
+        text = out.read(MAX_OUTPUT).decode(errors="replace")
+    return status, text + note
+
+
+# Types LeetCode defines for you. Added to a build only when referenced and not declared by the candidate.
+# toString is what the test runner compares, so two trees or lists with the same values are equal.
+HELPERS = {
+    "TreeNode": """public class TreeNode {
+    public int val; public TreeNode left, right;
+    public TreeNode() {}
+    public TreeNode(int val) { this.val = val; }
+    public TreeNode(int val, TreeNode left, TreeNode right) { this.val = val; this.left = left; this.right = right; }
+    public String toString() {
+        java.util.List<String> out = new java.util.ArrayList<>();
+        java.util.LinkedList<TreeNode> q = new java.util.LinkedList<>();
+        q.add(this);
+        while (!q.isEmpty() && out.size() < 10000) {
+            TreeNode n = q.poll();
+            out.add(n == null ? "null" : String.valueOf(n.val));
+            if (n != null) { q.add(n.left); q.add(n.right); }
+        }
+        while (out.get(out.size() - 1).equals("null")) out.remove(out.size() - 1);
+        return out.toString();
+    }
+}
+""",
+    "ListNode": """public class ListNode {
+    public int val; public ListNode next;
+    public ListNode() {}
+    public ListNode(int val) { this.val = val; }
+    public ListNode(int val, ListNode next) { this.val = val; this.next = next; }
+    public String toString() {
+        java.util.List<Integer> out = new java.util.ArrayList<>();
+        for (ListNode n = this; n != null && out.size() < 10000; n = n.next) out.add(n.val);
+        return out.toString();
+    }
+}
+""",
+}
+
+
+def helpers_for(code: str, *more: str) -> dict:
+    text = "\n".join((code,) + more)
+    return {
+        f"{name}.java": src
+        for name, src in HELPERS.items()
+        if re.search(rf"\b{name}\b", text) and not re.search(rf"\b(?:class|record|interface)\s+{name}\b", code)
+    }
+
+
+def compilable_starter(code: str) -> str:
+    """Give empty non-void methods a placeholder return, so the untouched starter compiles."""
+    defaults = {"int": "0", "long": "0", "short": "0", "byte": "0", "double": "0", "float": "0", "boolean": "false", "char": "' '"}
+    pattern = r"(public\s+(?:static\s+)?(?!class\b|void\b|static\b)([\w.]+(?:\s*<[^(){}]*>)?(?:\s*\[\])*)\s+\w+\s*\([^)]*\)\s*(?:throws[^{]+)?\{)((?:\s*//[^\n]*)*)(\n?[ \t]*)\}"
+
+    def fill(m):
+        indent = m[4].lstrip("\n") + "    "
+        return f"{m[1]}{m[3]}\n{indent}return {defaults.get(m[2], 'null')};{m[4]}}}"
+
+    # the tests call the method from outside the class, and small models sometimes make it private
+    code = re.sub(r"(\bclass\s+Solution\s*\{\s*)private\s+(?=[^;=]*\()", r"\1public ", code, count=1)
+    return re.sub(pattern, fill, code)
+
+
+def _source(code: str) -> Tuple[str, str]:
+    m = re.search(r"^\s*public\s+(?:(?:final|abstract|sealed)\s+)*(?:class|interface|enum|record)\s+(\w+)", code, re.M)
+    name = m.group(1) if m else "Solution"
+    if not re.search(r"^\s*package\s", code, re.M):
+        code = "import java.util.*; " + code  # same line, so error line numbers still match the editor
+    return f"{name}.java", code
+
+
+FILE_MARK = re.compile(r"^// ?File: ?(\w+\.java)[ \t]*$", re.M)
+
+
+def split_files(code: str) -> List[Tuple[str, str]]:
+    """The editor's contents as [(file name, text)]. An LLD answer is several classes kept in one box, each under a `// File: Name.java` line.
+    Code without those lines is one file, named after its public class (the same rule as editor.js)."""
+    marks = list(FILE_MARK.finditer(code))
+    if not marks:
+        return [(_source(code)[0], code)]
+    files = [(_source(code[: marks[0].start()])[0], code[: marks[0].start()])] if code[: marks[0].start()].strip() else []
+    for i, m in enumerate(marks):
+        end = marks[i + 1].start() if i + 1 < len(marks) else len(code)
+        files.append((m[1], code[m.end() + 1 : end].strip("\n") + "\n"))
+    return files
+
+
+def join_files(files: List[Tuple[str, str]]) -> str:
+    if len(files) == 1:
+        return files[0][1]
+    return "\n".join(f"// File: {name}\n{text.rstrip()}\n" for name, text in files)
+
+
+def _main_class(files: dict) -> str:
+    """Qualified name of the class that declares main, preferring Main.java; '' if none does."""
+    for name in sorted(files, key=lambda n: n != "Main.java"):
+        text = files[name]
+        m = re.search(r"static\s+void\s+main\s*\(", text)
+        if m:
+            declared = re.findall(r"\b(?:class|enum|record|interface)\s+(\w+)", text[: m.start()])
+            pkg = re.search(r"^\s*package\s+([\w.]+)\s*;", text, re.M)
+            return (f"{pkg[1]}." if pkg else "") + (declared[-1] if declared else Path(name).stem)
+    return ""
+
+
+def run_project(code: str, run: bool = True) -> str:
+    """Compile every file in the editor and run the class that has main (just compile when run is False)."""
+    reason = unavailable()
+    if reason:
+        return reason
+    if not code.strip():
+        return "The editor is empty."
+    files = dict(split_files(code))
+    with tempfile.TemporaryDirectory(prefix="interview-run-") as d:
+        for name, text in files.items():
+            Path(d, name).write_text(_source(text)[1])
+        helpers = helpers_for("\n".join(files.values()))
+        for helper, text in helpers.items():
+            Path(d, helper).write_text(text)
+        status, out = _exec(["javac", "-J-XX:-UsePerfData", "-g", "-encoding", "utf-8", "-d", ".", *files, *helpers], d, COMPILE_TIMEOUT)
+        if status != 0:
+            return "Compilation failed\n\n" + out
+        main = _main_class(files)
+        if not run:
+            return "Compiled successfully" + (f"\n\n{out}" if out.strip() else "")
+        if not main:
+            return "Compiled successfully\n\nNothing to run: no class has `public static void main(String[] args)`. Add one, for example in a Main class."
+        _, out = _exec(["java", "-XX:-UsePerfData", "-Xmx256m", "-cp", ".", main], d, RUN_TIMEOUT)
+        return out or "(finished with no output)"
+
+
+def _build_and_run(code: str, main_class: str = "", main_source: str = "", args: tuple = (), data: dict = {}) -> str:
+    reason = unavailable()
+    if reason:
+        return reason
+    if not code.strip():
+        return "The editor is empty."
+    with tempfile.TemporaryDirectory(prefix="interview-run-") as d:
+        name, src = _source(code)
+        helpers = helpers_for(code, main_source)
+        for helper, text in helpers.items():
+            Path(d, helper).write_text(text)
+        files = [name, *helpers]
+        Path(d, name).write_text(src)
+        status, out = _exec(["javac", "-J-XX:-UsePerfData", "-g", "-encoding", "utf-8"] + files, d, COMPILE_TIMEOUT)
+        if status != 0:
+            return "Compilation failed\n\n" + out
+        if not main_class:
+            return "Compiled successfully" + (f"\n\n{out}" if out.strip() else "")
+        Path(d, f"{main_class}.java").write_text(main_source)
+        for data_name, text in data.items():
+            Path(d, data_name).write_text(text)
+        files.append(f"{main_class}.java")
+        status, out = _exec(["javac", "-J-XX:-UsePerfData", "-g", "-encoding", "utf-8"] + files, d, COMPILE_TIMEOUT)
+        if status != 0:
+            what = {"RunTests": "one of your test cases", "RunBank": "the test runner (keep the class name Solution and the method name)"}.get(main_class, "your debug statements")
+            return f"Your code compiles, but {what} doesn't\n\n" + out
+        _, out = _exec(["java", "-XX:-UsePerfData", "-Xmx256m", "-cp", ".", main_class, *args], d, RUN_TIMEOUT)
+        return out or "(finished with no output)"
+
+
+def compile_code(code: str) -> str:
+    return run_project(code, run=False) if len(split_files(code)) > 1 else _build_and_run(code)
+
+
+def parse_tests(text: str) -> List[Tuple[str, str]]:
+    tests = []
+    for line in text.splitlines():
+        line = line.strip().strip("`").strip()
+        if line.endswith(SEP.rstrip()) and not line.endswith("=>=>"):
+            line += " "  # "call =>" with the expected value still empty: keep it so Run tests can say so
+        if SEP in line and not line.startswith(("//", "#")):
+            call, expected = line.split(SEP, 1)
+            call = re.sub(r"^(?:\d+[.)]\s*|[-*]\s+)", "", call).strip().strip("`")
+            tests.append((call, expected.strip().rstrip(";").strip("`")))
+    return tests
+
+
+def run_tests(code: str, tests_text: str) -> str:
+    tests = parse_tests(tests_text)
+    if not tests:
+        return "No test cases. Click 'Generate test cases', or write one per line like:\ntwoSum(new int[]{2,7}, 9) => new int[]{0,1}"
+    checks = "\n".join(
+        f"        check({i}, {json.dumps(call)}, () -> new Solution().{call}, () -> {expected});" for i, (call, expected) in enumerate(tests, 1)
+    )
+    harness = """import java.util.*;
+import java.util.concurrent.*;
+
+public class RunTests {
+    static int passed = 0;
+    interface Code { Object get() throws Throwable; }
+
+    static String show(Object o) {
+        String s = Arrays.deepToString(new Object[]{o});
+        return s.substring(1, s.length() - 1);
+    }
+
+    static void check(int n, String call, Code actual, Code expected) throws Throwable {
+        FutureTask<Object> task = new FutureTask<>(() -> {
+            try { return actual.get(); }
+            catch (Exception | Error e) { throw e; }
+            catch (Throwable t) { throw new RuntimeException(t); }
+        });
+        Thread t = new Thread(task);
+        t.setDaemon(true);
+        t.start();
+        try {
+            String got = show(task.get(%d, TimeUnit.SECONDS)), want = show(expected.get());
+            if (got.equals(want)) { passed++; System.out.println("PASS  Test " + n + "  " + call + "  ->  " + got); }
+            else System.out.println("FAIL  Test " + n + "  " + call + "\\n      expected: " + want + "\\n      got:      " + got);
+        } catch (TimeoutException e) {
+            System.out.println("TIMEOUT  Test " + n + "  " + call + "\\n      took longer than %ds. Infinite loop, or too slow. Remaining tests skipped.");
+            System.exit(0);
+        } catch (ExecutionException e) {
+            System.out.println("ERROR  Test " + n + "  " + call);
+            e.getCause().printStackTrace(System.out);
+        }
+    }
+
+    public static void main(String[] args) throws Throwable {
+%s
+        System.out.println("\\n" + passed + "/%d tests passed");
+        System.exit(0);
+    }
+}
+""" % (TEST_TIMEOUT, TEST_TIMEOUT, checks, len(tests))
+    return _build_and_run(code, "RunTests", harness)
+
+
+def debug(code: str, statements: str) -> str:
+    if not statements.strip():
+        return "Write some Java to run, e.g.\nSystem.out.println(Arrays.toString(new Solution().twoSum(new int[]{2,7}, 9)));"
+    main = "import java.util.*;\npublic class Debug {\n    public static void main(String[] args) throws Throwable {\n" + statements + "\n    }\n}\n"
+    return _build_and_run(code, "Debug", main)
+
+
+def test_prompt(problem: str, code: str, lang: str = "java") -> list:
+    if lang == "java":
+        how = ("Write 8 test cases for this interview problem, to be run against the Java method in the given code. "
+               "Output ONLY the test cases, one per line, in exactly this format:\n"
+               "methodName(javaArg1, javaArg2) => javaExpectedValue\n"
+               "Both sides are Java expressions (e.g. new int[]{1,2}, List.of(1,2), \"abc\", true). The call is prefixed with `new Solution().` automatically. "
+               "TreeNode(val), TreeNode(val, left, right), ListNode(val) and ListNode(val, next) already exist. ")
+    else:
+        how = f"Write 8 test cases for this interview problem, to be run against the {langs.label(lang)} code given. " + langs.test_instructions(lang) + " "
+    return [
+        {"role": "system", "content": how + (
+            "Cover the examples, edge cases (empty, single element, duplicates, negatives, boundaries) and one larger case. "
+            "Only use inputs with exactly one correct output. Compute each expected value carefully. No comments, no numbering, no solution code."
+        )},
+        {"role": "user", "content": f"PROBLEM:\n{problem}\n\nCODE:\n{code}"},
+    ]

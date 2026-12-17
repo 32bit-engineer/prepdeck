@@ -1,0 +1,503 @@
+[
+ {
+  "name": "Sliding Window",
+  "spot": "A contiguous subarray or substring that is longest, shortest or meets a condition.",
+  "idea": "Keep two ends of a window. Grow the right end to take in more, shrink the left end while the window breaks the rule, and update the answer as you go. Each element enters and leaves once, so it is O(n).",
+  "trap": "Negative numbers break it: shrinking no longer reduces the sum. Reach for prefix sums instead.",
+  "warmup": [
+   "maximum-average-subarray-i",
+   "best-time-to-buy-and-sell-stock",
+   "contains-duplicate-ii"
+  ],
+  "build": [
+   "longest-substring-without-repeating-characters",
+   "max-consecutive-ones-iii",
+   "minimum-size-subarray-sum",
+   "permutation-in-string",
+   "longest-repeating-character-replacement",
+   "fruit-into-baskets"
+  ],
+  "disguised": [
+   "maximum-points-you-can-obtain-from-cards",
+   "minimum-operations-to-reduce-x-to-zero",
+   "frequency-of-the-most-frequent-element"
+  ],
+  "tag": "Sliding Window"
+ },
+ {
+  "name": "Two Pointers",
+  "spot": "Sorted input, pairs or triplets, or comparing something from both ends.",
+  "idea": "Place one pointer at each end (or both at the start) and use what you see to decide which one can safely move. Every move rules out a whole set of candidates.",
+  "trap": "Before coding, say why moving that pointer can never skip the answer. If you can't, the technique may not apply.",
+  "warmup": [
+   "valid-palindrome",
+   "is-subsequence",
+   "squares-of-a-sorted-array"
+  ],
+  "build": [
+   "3sum",
+   "container-with-most-water",
+   "two-sum-ii-input-array-is-sorted"
+  ],
+  "disguised": [
+   "boats-to-save-people",
+   "bag-of-tokens",
+   "trapping-rain-water"
+  ],
+  "tag": "Two Pointers"
+ },
+ {
+  "name": "Prefix Sums / Hashing",
+  "spot": "Range sums, counting subarrays with some total, or 'have I seen this before'.",
+  "idea": "A running total turns any range sum into the difference of two prefixes. Storing earlier prefixes in a hash map turns 'find a subarray with sum k' into a single lookup.",
+  "trap": "Seed the map with the empty prefix (sum 0, seen once), or you miss subarrays that start at index 0.",
+  "warmup": [
+   "two-sum",
+   "find-pivot-index",
+   "contains-duplicate"
+  ],
+  "build": [
+   "subarray-sum-equals-k",
+   "product-of-array-except-self",
+   "group-anagrams",
+   "contiguous-array"
+  ],
+  "disguised": [
+   "continuous-subarray-sum",
+   "count-number-of-nice-subarrays",
+   "longest-consecutive-sequence"
+  ],
+  "tag": "Prefix Sum"
+ },
+ {
+  "name": "Binary Search (incl. on answer)",
+  "spot": "Sorted data, or 'find the minimum X such that it is possible'.",
+  "idea": "Find a yes/no question that is false up to some point and true after it, then search for the boundary. The thing you search over can be the answer itself: a speed, a capacity, a number of days.",
+  "trap": "Off-by-one errors. Decide what lo and hi mean, keep that true on every iteration, and use lo + (hi - lo) / 2.",
+  "warmup": [
+   "binary-search",
+   "search-insert-position",
+   "sqrtx"
+  ],
+  "build": [
+   "koko-eating-bananas",
+   "search-in-rotated-sorted-array",
+   "find-minimum-in-rotated-sorted-array"
+  ],
+  "disguised": [
+   "capacity-to-ship-packages-within-d-days",
+   "split-array-largest-sum",
+   "minimum-number-of-days-to-make-m-bouquets"
+  ],
+  "tag": "Binary Search"
+ },
+ {
+  "name": "Monotonic Stack / Queue",
+  "spot": "Next greater or smaller element, spans, or 'how far until something beats this'.",
+  "idea": "Keep a stack whose values only increase or only decrease. When a new value breaks the order, the elements you pop have just found their answer.",
+  "trap": "Decide whether equal values pop or stay. That one choice is behind most wrong answers, especially when counting subarrays.",
+  "warmup": [
+   "next-greater-element-i",
+   "valid-parentheses",
+   "baseball-game"
+  ],
+  "build": [
+   "daily-temperatures",
+   "next-greater-element-ii",
+   "remove-k-digits"
+  ],
+  "disguised": [
+   "sum-of-subarray-minimums",
+   "largest-rectangle-in-histogram",
+   "132-pattern"
+  ],
+  "tag": "Monotonic Stack"
+ },
+ {
+  "name": "Heaps / Top-K",
+  "spot": "The k largest, smallest or closest, or repeatedly taking the best remaining item.",
+  "idea": "A heap gives you the best item in O(log n). For the k largest, keep a min-heap of size k: its top is the weakest member, ready to be replaced.",
+  "trap": "Java's PriorityQueue is a min-heap, and comparators written as a - b overflow. Use Integer.compare.",
+  "warmup": [
+   "last-stone-weight",
+   "relative-ranks",
+   "take-gifts-from-the-richest-pile"
+  ],
+  "build": [
+   "kth-largest-element-in-an-array",
+   "top-k-frequent-elements",
+   "k-closest-points-to-origin"
+  ],
+  "disguised": [
+   "task-scheduler",
+   "furthest-building-you-can-reach",
+   "single-threaded-cpu"
+  ],
+  "tag": "Heap (Priority Queue)"
+ },
+ {
+  "name": "Intervals",
+  "spot": "Start and end pairs: meetings, bookings, ranges that overlap.",
+  "idea": "Sort by start to merge, or by end to fit in as many as possible. After sorting you only ever compare with the interval you are currently holding.",
+  "trap": "Ask whether touching intervals overlap: [1,2] and [2,3]. It changes < into <=.",
+  "warmup": [
+   "summary-ranges",
+   "determine-if-two-events-have-conflict"
+  ],
+  "build": [
+   "merge-intervals",
+   "non-overlapping-intervals",
+   "insert-interval"
+  ],
+  "disguised": [
+   "minimum-number-of-arrows-to-burst-balloons",
+   "car-pooling",
+   "video-stitching"
+  ],
+  "tag": ""
+ },
+ {
+  "name": "Linked Lists",
+  "spot": "Re-wiring nodes in place, or finding a position without knowing the length.",
+  "idea": "Use a dummy node so the head is not a special case. Use fast and slow pointers for the middle, and a fixed gap between two pointers for 'n-th from the end'.",
+  "trap": "Save next before you overwrite it. Draw three nodes on paper before writing the loop.",
+  "warmup": [
+   "reverse-linked-list",
+   "merge-two-sorted-lists",
+   "middle-of-the-linked-list"
+  ],
+  "build": [
+   "remove-nth-node-from-end-of-list",
+   "add-two-numbers",
+   "swap-nodes-in-pairs",
+   "odd-even-linked-list"
+  ],
+  "disguised": [
+   "maximum-twin-sum-of-a-linked-list",
+   "partition-list",
+   "rotate-list"
+  ],
+  "tag": "Linked List"
+ },
+ {
+  "name": "Trees (DFS/BFS)",
+  "spot": "Anything about a binary tree: depth, paths, levels, views.",
+  "idea": "For DFS, decide what a call needs from its parent (pass it down) and what it owes its parent (return it). For anything phrased per level, use BFS and process one queue-size at a time.",
+  "trap": "The best answer through a node is often not what you return to the parent. Keep those two values separate.",
+  "warmup": [
+   "maximum-depth-of-binary-tree",
+   "invert-binary-tree",
+   "same-tree"
+  ],
+  "build": [
+   "binary-tree-level-order-traversal",
+   "binary-tree-right-side-view",
+   "count-good-nodes-in-binary-tree",
+   "path-sum-ii"
+  ],
+  "disguised": [
+   "sum-root-to-leaf-numbers",
+   "house-robber-iii",
+   "longest-zigzag-path-in-a-binary-tree"
+  ],
+  "tag": "Binary Tree"
+ },
+ {
+  "name": "Binary Search Trees",
+  "spot": "A tree where order matters: k-th smallest, ranges, validity.",
+  "idea": "Two facts do almost all the work: an in-order walk visits values in sorted order, and at every node you can discard one side by comparing.",
+  "trap": "Checking only a node against its children is not validation. Carry the allowed (min, max) range down.",
+  "warmup": [
+   "search-in-a-binary-search-tree",
+   "range-sum-of-bst",
+   "minimum-absolute-difference-in-bst"
+  ],
+  "build": [
+   "validate-binary-search-tree",
+   "kth-smallest-element-in-a-bst",
+   "delete-node-in-a-bst"
+  ],
+  "disguised": [
+   "convert-bst-to-greater-tree",
+   "trim-a-binary-search-tree"
+  ],
+  "tag": "Binary Search Tree"
+ },
+ {
+  "name": "Graphs (BFS/DFS)",
+  "spot": "Things connected to things: grids, rooms, friends, or states you move between.",
+  "idea": "Name the nodes and the edges first. DFS answers 'what can I reach'; BFS answers 'in how few steps'. The nodes can be states, like the digits on a lock.",
+  "trap": "Mark a node visited when you add it to the queue, not when you take it out, or the queue fills with duplicates.",
+  "warmup": [
+   "find-if-path-exists-in-graph",
+   "flood-fill",
+   "island-perimeter"
+  ],
+  "build": [
+   "number-of-provinces",
+   "keys-and-rooms",
+   "rotting-oranges",
+   "number-of-islands"
+  ],
+  "disguised": [
+   "open-the-lock",
+   "snakes-and-ladders",
+   "minimum-genetic-mutation"
+  ],
+  "tag": "Graph"
+ },
+ {
+  "name": "Topological Sort",
+  "spot": "Prerequisites, dependencies, 'must happen before'.",
+  "idea": "Count incoming edges, start from the nodes with none, and remove them one by one. If some nodes are never freed, there is a cycle.",
+  "trap": "Check the direction of your edges with one example from the statement. Reversed edges still run and give wrong answers.",
+  "warmup": [
+   "find-the-town-judge",
+   "find-center-of-star-graph"
+  ],
+  "build": [
+   "course-schedule",
+   "find-eventual-safe-states",
+   "minimum-height-trees"
+  ],
+  "disguised": [
+   "parallel-courses-iii",
+   "loud-and-rich",
+   "longest-increasing-path-in-a-matrix"
+  ],
+  "tag": "Topological Sort"
+ },
+ {
+  "name": "Union-Find",
+  "spot": "Grouping things that become connected, or detecting the edge that closes a cycle.",
+  "idea": "Each element points towards a representative. find follows the pointers (and shortens them), union joins two representatives. Both are close to constant time.",
+  "trap": "Always union the roots, find(a) and find(b), never a and b themselves.",
+  "warmup": [
+   "find-if-path-exists-in-graph",
+   "find-center-of-star-graph"
+  ],
+  "build": [
+   "redundant-connection",
+   "number-of-operations-to-make-network-connected",
+   "satisfiability-of-equality-equations"
+  ],
+  "disguised": [
+   "most-stones-removed-with-same-row-or-column",
+   "smallest-string-with-swaps",
+   "accounts-merge"
+  ],
+  "tag": "Union Find"
+ },
+ {
+  "name": "Shortest Paths (Dijkstra/0-1 BFS)",
+  "spot": "Cheapest or fastest way between points when steps have different costs.",
+  "idea": "Equal costs: BFS. Non-negative costs: Dijkstra with a priority queue. Costs of only 0 or 1: a deque, pushing 0-cost moves to the front. A limit on stops: Bellman-Ford by rounds.",
+  "trap": "Skip a popped entry if you already found something better for that node. Without that, Dijkstra can time out.",
+  "warmup": [
+   "nearest-exit-from-entrance-in-maze",
+   "shortest-path-in-binary-matrix"
+  ],
+  "build": [
+   "network-delay-time",
+   "shortest-path-in-binary-matrix",
+   "cheapest-flights-within-k-stops"
+  ],
+  "disguised": [
+   "path-with-minimum-effort",
+   "minimum-obstacle-removal-to-reach-corner",
+   "swim-in-rising-water"
+  ],
+  "tag": "Shortest Path"
+ },
+ {
+  "name": "Backtracking",
+  "spot": "All combinations, permutations or placements, usually with a small n.",
+  "idea": "Choose, recurse, un-choose. Each level of recursion makes one decision, and you cut a branch as soon as it cannot lead to a valid answer.",
+  "trap": "Add a copy of the current path to the results. Adding the list itself leaves you with many references to one empty list.",
+  "warmup": [
+   "binary-watch",
+   "letter-case-permutation"
+  ],
+  "build": [
+   "subsets",
+   "combination-sum",
+   "permutations"
+  ],
+  "disguised": [
+   "partition-to-k-equal-sum-subsets",
+   "matchsticks-to-square",
+   "beautiful-arrangement"
+  ],
+  "tag": "Backtracking"
+ },
+ {
+  "name": "1D Dynamic Programming",
+  "spot": "Count the ways, or the best total, where each step depends on a few earlier steps.",
+  "idea": "Define dp[i] in one English sentence. Write how it follows from smaller i, then the base cases. Often only the last two values are needed.",
+  "trap": "If you can't say what dp[i] means, don't write the loop yet. Write the recursive brute force and memoise it first.",
+  "warmup": [
+   "climbing-stairs",
+   "min-cost-climbing-stairs",
+   "n-th-tribonacci-number"
+  ],
+  "build": [
+   "house-robber",
+   "coin-change",
+   "decode-ways"
+  ],
+  "disguised": [
+   "delete-and-earn",
+   "minimum-cost-for-tickets",
+   "solving-questions-with-brainpower"
+  ],
+  "tag": "Dynamic Programming"
+ },
+ {
+  "name": "2D DP / Knapsack",
+  "spot": "Two things change at once: row and column, or item and remaining budget.",
+  "idea": "The state is a pair. For knapsack it is 'using the first i items, with capacity c', and each item is a take-it-or-leave-it choice.",
+  "trap": "When compressing 0/1 knapsack to one row, loop the capacity downwards, or an item gets used twice.",
+  "warmup": [
+   "pascals-triangle"
+  ],
+  "build": [
+   "unique-paths",
+   "minimum-path-sum",
+   "partition-equal-subset-sum"
+  ],
+  "disguised": [
+   "target-sum",
+   "last-stone-weight-ii",
+   "ones-and-zeroes"
+  ],
+  "tag": "Dynamic Programming"
+ },
+ {
+  "name": "DP on Strings",
+  "spot": "Comparing or transforming strings: subsequences, edits, splitting into words.",
+  "idea": "For two strings, dp[i][j] is the answer for their first i and j characters, and you branch on whether the last characters match. For one string, the state is usually a prefix or a range.",
+  "trap": "Give the table an extra row and column for the empty string. Most index bugs disappear.",
+  "warmup": [
+   "is-subsequence",
+   "counting-words-with-a-given-prefix"
+  ],
+  "build": [
+   "longest-common-subsequence",
+   "word-break",
+   "longest-palindromic-subsequence"
+  ],
+  "disguised": [
+   "delete-operation-for-two-strings",
+   "edit-distance",
+   "minimum-ascii-delete-sum-for-two-strings"
+  ],
+  "tag": "Dynamic Programming"
+ },
+ {
+  "name": "Tries",
+  "spot": "Many words and questions about prefixes.",
+  "idea": "A tree with one edge per character, so words with a shared prefix share a path. A lookup costs the length of the word, however many words are stored. The same structure works on the bits of a number.",
+  "trap": "Keep an end-of-word flag. Without it you cannot tell 'app is stored' from 'app is a prefix of apple'.",
+  "warmup": [
+   "longest-common-prefix"
+  ],
+  "build": [
+   "replace-words",
+   "longest-word-in-dictionary",
+   "search-suggestions-system"
+  ],
+  "disguised": [
+   "maximum-xor-of-two-numbers-in-an-array",
+   "extra-characters-in-a-string",
+   "word-search-ii"
+  ],
+  "tag": "Trie"
+ },
+ {
+  "name": "Bit Manipulation",
+  "spot": "Pairs that cancel out, powers of two, or small sets you can pack into an int.",
+  "idea": "XOR cancels equal values. x & (x - 1) removes the lowest set bit. When each bit position is independent, solve for one bit and repeat 32 times.",
+  "trap": "In Java >> keeps the sign and >>> does not. Negative inputs are where this shows up.",
+  "warmup": [
+   "single-number",
+   "number-of-1-bits",
+   "counting-bits"
+  ],
+  "build": [
+   "single-number-ii",
+   "bitwise-and-of-numbers-range",
+   "total-hamming-distance"
+  ],
+  "disguised": [
+   "minimum-flips-to-make-a-or-b-equal-to-c",
+   "maximum-product-of-word-lengths"
+  ],
+  "tag": "Bit Manipulation"
+ },
+ {
+  "name": "Greedy",
+  "spot": "A locally best choice that you can argue is never worse.",
+  "idea": "Usually: sort by the right key, then take what you can. The whole problem is finding that key and convincing yourself with an exchange argument.",
+  "trap": "Try to break your rule with a tiny counterexample before coding it. If one exists, it is probably DP.",
+  "warmup": [
+   "assign-cookies",
+   "lemonade-change",
+   "can-place-flowers"
+  ],
+  "build": [
+   "jump-game",
+   "gas-station",
+   "jump-game-ii"
+  ],
+  "disguised": [
+   "partition-labels",
+   "hand-of-straights",
+   "two-city-scheduling"
+  ],
+  "tag": "Greedy"
+ },
+ {
+  "name": "Matrix / Grid",
+  "spot": "A 2D array you walk, rotate or measure shapes in.",
+  "idea": "Write the four directions as an array and keep one bounds check. For layered walks, track top, bottom, left and right and move them inwards.",
+  "trap": "Rows and columns are different lengths. Test with a 1 x n and an n x 1 grid.",
+  "warmup": [
+   "transpose-matrix",
+   "richest-customer-wealth",
+   "toeplitz-matrix"
+  ],
+  "build": [
+   "spiral-matrix",
+   "max-area-of-island",
+   "count-square-submatrices-with-all-ones"
+  ],
+  "disguised": [
+   "maximal-square",
+   "count-servers-that-communicate",
+   "image-overlap"
+  ],
+  "tag": "Matrix"
+ },
+ {
+  "name": "Math & Number Theory",
+  "spot": "Digits, divisibility, primes, powers, or a count too large to simulate.",
+  "idea": "Look for the invariant or the formula: gcd, modular arithmetic, a sieve, halving the exponent. Work small cases by hand and look at what stays the same.",
+  "trap": "Overflow. Check the constraints and use long before multiplying, and remember that -Integer.MIN_VALUE is still negative.",
+  "warmup": [
+   "palindrome-number",
+   "power-of-three",
+   "fizz-buzz"
+  ],
+  "build": [
+   "count-primes",
+   "powx-n",
+   "ugly-number-ii"
+  ],
+  "disguised": [
+   "factorial-trailing-zeroes",
+   "water-and-jug-problem",
+   "bulb-switcher"
+  ],
+  "tag": "Math"
+ }
+]

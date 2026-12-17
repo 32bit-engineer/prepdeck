@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sign in · Prepdeck</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<style>
+  :root { --bg: #141517; --surface: #1a1b1e; --surface-3: #26272c; --line: #2a2b30; --text: #d5d7dc; --muted: #8c8f97; --accent: #5a7db5; --red: #c8706e; --green: #6fae8a; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); font: 14px/1.5 Inter, -apple-system, "Segoe UI", sans-serif; }
+  main { width: min(22rem, 92vw); padding: 1.75rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  [hidden] { display: none !important; }
+  h1 { margin: 0 0 0.25rem; font-size: 1.125rem; font-weight: 600; }
+  p.sub { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.8125rem; }
+  .tabs { display: flex; gap: 0.25rem; margin-bottom: 1.25rem; }
+  .tabs button { flex: 1; padding: 0.5rem; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-weight: 500; cursor: pointer; }
+  .tabs button[aria-selected=true] { background: var(--surface-3); color: var(--text); }
+  label { display: block; margin-bottom: 0.875rem; font-size: 0.75rem; color: var(--muted); }
+  input { display: block; width: 100%; margin-top: 0.375rem; padding: 0.625rem 0.75rem; border: 1px solid var(--line); border-radius: 8px; background: #1e1f23; color: var(--text); font: inherit; font-size: 0.875rem; }
+  input:focus { outline: none; border-color: var(--accent); }
+  input.code { font-family: ui-monospace, Menlo, monospace; font-size: 1.25rem; letter-spacing: 0.4em; text-align: center; }
+  button.primary { width: 100%; padding: 0.625rem; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 500; cursor: pointer; }
+  button.primary:disabled { opacity: 0.6; cursor: default; }
+  button.link { padding: 0; border: 0; background: none; color: #8fb0dd; font: inherit; font-size: 0.8125rem; cursor: pointer; }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; justify-content: space-between; margin-top: 1rem; }
+  .msg { min-height: 1.25rem; margin: 0 0 0.75rem; font-size: 0.8125rem; color: var(--red); }
+  .msg.ok { color: var(--green); }
+</style>
+</head>
+<body>
+<main id="card" hidden>
+  <h1>Prepdeck</h1>
+  <p class="sub" id="sub">Sign in to your practice space.</p>
+
+  <div class="tabs" id="tabs" role="tablist">
+    <button type="button" role="tab" data-go="signin" aria-selected="true">Sign in</button>
+    <button type="button" role="tab" data-go="signup" aria-selected="false">Create account</button>
+  </div>
+  <p class="msg" id="msg" role="alert"></p>
+
+  <section id="signin">
+    <form data-form="login" autocomplete="on">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <button class="primary">Sign in</button>
+    </form>
+    <div class="row"><button type="button" class="link" data-go="forgot">Forgot password?</button></div>
+  </section>
+
+  <section id="signup" hidden>
+    <form data-form="register" autocomplete="on">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Password (8 or more characters)<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+      <button class="primary">Create account</button>
+    </form>
+  </section>
+
+  <section id="verify" hidden>
+    <form data-form="verify">
+      <label>Code from your email<input class="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+      <button class="primary">Confirm</button>
+    </form>
+    <div class="row"><button type="button" class="link" id="resend">Send a new code</button><button type="button" class="link" data-go="signin">Back</button></div>
+  </section>
+
+  <section id="forgot" hidden>
+    <form data-form="forgot">
+      <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <button class="primary">Send a reset code</button>
+    </form>
+    <div class="row"><button type="button" class="link" data-go="signin">Back to sign in</button></div>
+  </section>
+
+  <section id="reset" hidden>
+    <form data-form="reset">
+      <label>Code from your email<input class="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
+      <label>New password (8 or more characters)<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+      <button class="primary">Change password</button>
+    </form>
+    <div class="row"><button type="button" class="link" data-go="signin">Back to sign in</button></div>
+  </section>
+</main>
+
+<script>
+(() => {
+  const $ = (s) => document.querySelector(s), card = $("#card"), msg = $("#msg");
+  const next = (() => { const n = new URLSearchParams(location.search).get("next") || "/"; const ok = n.startsWith("/") && !n.startsWith("//") ? n : "/"; return ok.includes("#") ? ok : ok + (sessionStorage.getItem("lastPage") || ""); })();
+  let email = "";
+  const SUB = { signin: "Sign in to your practice space.", signup: "Your problems, attempts and plans stay in your own space.", verify: "", forgot: "We will email you a code to choose a new password.", reset: "" };
+
+  function show(name, text, ok) {
+    for (const s of document.querySelectorAll("section")) s.hidden = s.id !== name;
+    $("#tabs").hidden = !["signin", "signup"].includes(name);
+    for (const b of document.querySelectorAll("#tabs button")) b.setAttribute("aria-selected", String(b.dataset.go === name));
+    $("#sub").textContent = name === "verify" ? `We sent a 6-digit code to ${email}.` : name === "reset" ? `Enter the code we sent to ${email} and a new password.` : SUB[name];
+    say(text || "", ok);
+    document.querySelector(`#${name} input`)?.focus();
+  }
+  const say = (t, ok) => { msg.textContent = t; msg.classList.toggle("ok", !!ok); };
+
+  async function post(path, body) {
+    const r = await fetch("/auth/" + path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}), credentials: "same-origin" });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(data.error || "Something went wrong. Try again."), { status: r.status, data });
+    return data;
+  }
+
+  document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) show(g.dataset.go); });
+  $("#resend").onclick = async () => {
+    try { await post("resend", { email }); say("If that account is waiting for confirmation, a new code is on its way.", true); }
+    catch (err) { say(err.message); }
+  };
+
+  document.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const form = e.target, kind = form.dataset.form, data = Object.fromEntries(new FormData(form)), button = form.querySelector("button");
+    if (data.email) email = data.email.trim().toLowerCase(); else data.email = email;
+    button.disabled = true; say("");
+    try {
+      if (kind === "register") { await post("register", data); form.reset(); show("verify"); }
+      else if (kind === "forgot") { await post("forgot", data); show("reset"); }
+      else if (kind === "reset") { await post("reset", data); form.reset(); show("signin", "Password changed. Sign in with the new one.", true); }
+      else { await post(kind, data); location.replace(next); return; }
+    } catch (err) {
+      if (kind === "login" && err.data?.needs_code) show("verify", "Confirm your email first: we sent you a code.", true);
+      else say(err.message);
+    } finally { button.disabled = false; }
+  });
+
+  // someone with a live refresh token (say, after the 10-minute JWT lapsed) goes straight back in
+  fetch("/auth/refresh", { method: "POST", credentials: "same-origin" }).then((r) => { if (r.ok) location.replace(next); else card.hidden = false; }).catch(() => { card.hidden = false; });
+})();
+</script>
+</body>
+</html>

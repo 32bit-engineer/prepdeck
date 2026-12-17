@@ -1,0 +1,58 @@
+import time
+from types import SimpleNamespace
+
+import pytest
+
+from api import db, llm as L
+from ui import coding, history
+
+
+@pytest.fixture(autouse=True)
+def fresh_db(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+
+
+router = SimpleNamespace(get=lambda spec: SimpleNamespace(init_bot=lambda d, t: [{"role": "system", "content": t}], get_starter_code=lambda d, t: ("", "")))
+
+
+@pytest.mark.parametrize("type_,timed,limited", [("lld", True, True), ("lld", False, False), ("coding", True, False)])
+def test_only_a_timed_lld_interview_gets_the_limited_assistant(type_, timed, limited, monkeypatch):
+    monkeypatch.setattr(coding.models, "assigned", lambda t: "sim" if t == "lld_sim" else "main")
+    monkeypatch.setattr(coding.models, "grader_for", lambda s: s)
+    ctx = coding.prepare_interview(type_, "Easy", "x", None, timed, 30, router)
+    assert ctx["chat_model"] == ("sim" if limited else "main")
+    ctx, history_, _, _ = coding.begin_attempt(ctx, "Problem", router)
+    assert history_[0]["content"] == ("lld_sim" if limited else type_)
+    assert bool(ctx["deadline"]) == timed
+
+
+def test_no_messages_after_the_deadline():
+    display = [["still there?", None]]
+    out = list(coding.send_and_record("", "", [], display, {"deadline": time.time() - 1}, router=None, tts=None, silent=True))
+    assert "Time is up" in out[-1][1][-1][1]
+
+
+def test_grader_is_told_about_the_clock():
+    assert coding.timing_note({}) == ""
+    assert "ran out" in coding.timing_note({"deadline": time.time() - 1, "minutes": 30})
+    assert "finished in 10" in coding.timing_note({"deadline": time.time() + 20 * 60, "minutes": 30})
+
+
+def test_long_code_from_the_limited_assistant_is_removed():
+    short = "Like this:\n```java\nenum Fruit { APPLE, PEAR }\n```"
+    assert L.hide_long_code(short) == short
+    long_ = "Here:\n```java\n" + "int x = 1;\n" * 40 + "```\ndone"
+    assert "int x" not in L.hide_long_code(long_)
+    assert "int x" not in L.hide_long_code(long_.split("```\ndone")[0])  # unclosed fence
+
+
+def test_result_colours():
+    out = coding.result_html("PASS  Test 1  a\nFAIL  Test 2  b\nTIMEOUT  Test 3  <c>\n1/3 tests passed")
+    assert '<span class="ok">PASS' in out and '<span class="bad">FAIL' in out and '<span class="warn">TIMEOUT' in out
+    assert "&lt;c&gt;" in out and '<span class="bad">1/3' in out
+
+
+def test_history_badges_escape_and_colour():
+    assert "green" in history.score_badge(4.5) and "red" in history.score_badge(1) and "amber" in history.score_badge(3)
+    assert "<script>" not in history.verdict_html("<script>") 
+    assert 'class="ok"' in history.verdict_html("Accepted 3/3")

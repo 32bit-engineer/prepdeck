@@ -1,0 +1,14 @@
+gradio==4.44.1
+openai>=1.40,<2
+anthropic>=0.34
+python-dotenv>=1.0
+bcrypt>=4.2
+pypdf>=4.0
+requests
+numpy<2.3
+pydantic<2.11
+fastapi==0.112.4
+huggingface_hub<0.26
+# Optional voice mode extras (not needed for text mode):
+# webrtcvad-wheels
+# transformers

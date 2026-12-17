@@ -1,0 +1,223 @@
+# Prepdeck
+
+A mock-interview and interview-prep app that runs on your own machine. Practise **DSA, LLD, HLD, resume deep-dives and backend concepts** with an AI interviewer, solve problems in an in-browser Java editor with hidden test cases, and track your progress.
+
+You bring the AI model: a free local one ([Ollama](https://ollama.com)) or an API key for OpenAI, Anthropic Claude, Google Gemini, OpenRouter, Groq or DeepSeek. Nothing is sent anywhere else, and everything you do is stored on your computer.
+
+## What is in it
+
+- **Interviews** for DSA, LLD, HLD, resume grilling, backend concepts, SQL or a custom topic. Chat with the interviewer, ask for hints (they cost you in the score), and finish for a scored debrief with a model solution and what to study next. Timed multi-problem interviews are supported too.
+- **A code editor** in the browser for **Java, Python, JavaScript, C++ and C**, with Run, Format and hidden tests. Pick the language from the dropdown above the editor; each language keeps its own draft. Add and edit your own test cases.
+- **Problem bank and pattern ladders**: about 2,600 problems with test cases, 23 pattern ladders (sliding window, two pointers, DP and more) with a guide to each pattern, and your own problem lists.
+- **Quiz, Learn, Plan**: quizzes and a daily challenge, short revision pages, and a day-by-day study plan towards a goal.
+- **Progress, History, Achievements**: per-topic grades, every past attempt, XP, streaks, daily quests and badges. Progress can be reset selectively from the Dashboard.
+- **Accounts**: sign up with an email and password; each account has its own data.
+- Optional voice mode (speech-to-text and text-to-speech).
+
+## What you need
+
+| | |
+|---|---|
+| **Python 3.11 or newer** | to run the app |
+| **A JDK (17 or newer)** | `javac` and `java` must be on your PATH. The editor compiles and runs your Java with them. Check with `javac -version`. |
+| **A toolchain for each language you want to code in** | Only the languages you use need one. **Java**: a JDK 17+ (`javac -version`). **Python**: nothing, it uses the app's own. **JavaScript**: Node.js (`node -v`). **C++ / C**: `clang`/`clang++` or `gcc`/`g++` (macOS: `xcode-select --install`; Debian/Ubuntu: `sudo apt install build-essential`). |
+| **An AI model** | Ollama (free, runs locally) or an API key, see [Choose a model](#choose-a-model) |
+| **Internet on first start** | to download the problem bank (about 100 MB, once) |
+
+macOS and Linux are the easiest. On Windows use the manual steps below (the `start.sh` helper needs bash, so use WSL or Git Bash for it).
+
+## Quick start
+
+```bash
+git clone https://github.com/32bit-engineer/prepdeck.git
+cd prepdeck
+./start.sh          # first run: creates .venv, installs requirements, copies .env.example to .env, starts the app
+```
+
+Open <http://localhost:7860> and create an account (see [Accounts](#accounts-and-sign-in)).
+
+```bash
+./start.sh --dev    # same, with hot reload while you edit the code
+./stop.sh           # stop it
+tail -f logs/app.log
+```
+
+`start.sh` also starts Ollama and downloads the model named in `.env` if you use the default local setup. If you would rather use an API key, edit `.env` first (next section), then run `./start.sh`.
+
+### Manual setup (any OS)
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate            # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env                 # Windows: copy .env.example .env
+python app.py                        # or: python dev.py for hot reload
+```
+
+## First run: what gets created for you
+
+Nothing below is in the repository. It is all created on first start and is listed in `.gitignore`, so a fresh clone needs no manual setup.
+
+| What | Where | Created by |
+|---|---|---|
+| Settings | `.env` | copied from `.env.example` (put your API keys there) |
+| Accounts, history, plans, scores, workspaces | `data/*.db`, `data/users/`, `data/workspaces/` | the app, when first needed (empty databases, tables and the login secret are generated) |
+| **Problem bank** (about 2,600 problems with test cases) | `data/problem_bank.db` | downloaded and built automatically, see below |
+| Interview transcripts | `sessions/` | the app, after each finished interview |
+| Logs | `logs/app.log` | `start.sh` |
+| Learn pages and the Dashboard feed | inside the database | fetched in the background when first opened |
+
+### Problem bank (first start only)
+
+The problems come from the public [LeetCodeDataset](https://huggingface.co/datasets/newfacade/LeetCodeDataset) on Hugging Face (`api/bank.py` shows how they are converted). On the first start the app downloads it (about 100 MB, once) and builds `data/problem_bank.db` in the background.
+
+- The app is usable straight away. The **Problems** tab shows the progress and fills in by itself when the bank is ready. `logs/app.log` shows it too (`[problem bank] ...`).
+- **No internet at first start?** The Problems tab says so. Connect, then click **Try again** (or restart the app). A half-finished download is resumed file by file.
+- **Prefer to do it yourself, or never download automatically?** Put `BANK_AUTO_DOWNLOAD=0` in `.env`, then run `python -m api.bank --download` once. On an offline machine, copy `LeetCodeDataset-train.jsonl` and `LeetCodeDataset-test.jsonl` into a folder and run `python -m api.bank <folder>`.
+- To rebuild it, delete `data/problem_bank.db` and start the app.
+
+## Choose a model
+
+All model settings live in `.env`. Open it, pick **exactly one** "Active LLM" block (comment out the others by putting `#` in front of its lines), save, and restart the app.
+
+**Free and local: Ollama (the default)**
+1. Install [Ollama](https://ollama.com/download).
+2. Leave the default block active (`LLM_URL=http://localhost:11434/v1`).
+3. Run `./start.sh`. It starts Ollama and downloads the model in `LLM_NAME` if it is missing (about 5 GB for the default). If you use the manual setup, run `ollama pull qwen2.5:7b-instruct` yourself.
+
+Small local models are fine for DSA and concept drills. For HLD and resume grilling an API model is noticeably sharper.
+
+**An API provider**
+1. Put your key in `.env`, for example `OPENAI_API_KEY=...` or `ANTHROPIC_API_KEY=...`.
+2. Comment out the Ollama block and uncomment the block for your provider.
+3. Restart.
+
+| Provider | `LLM_TYPE` | Key variable |
+|---|---|---|
+| Local Ollama / LM Studio | `OPENAI_API` | none |
+| OpenAI | `OPENAI_API` | `OPENAI_API_KEY` |
+| Anthropic Claude | `ANTHROPIC_API` | `ANTHROPIC_API_KEY` |
+| Google Gemini (OpenAI-compatible endpoint) | `OPENAI_API` | `GEMINI_API_KEY` |
+| OpenRouter, Groq, DeepSeek | `OPENAI_API` | `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY` |
+
+`.env.example` has a ready-made block for each, with suggested cheap, daily and premium model names. Any other OpenAI-compatible server works: set `LLM_TYPE=OPENAI_API`, `LLM_URL` and `LLM_NAME`.
+
+Before adding a paid key, set a monthly spend limit in the provider's console, and start with a cheap model.
+
+### Reasoning ("thinking") settings
+
+Reasoning models spend output tokens before answering, and those tokens cost money. The app detects the provider from `LLM_TYPE` and `LLM_URL` and sets sensible defaults. You can override them in `.env`:
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `LLM_REASONING_EFFORT` | `auto` | `auto` picks a low setting per provider. `default` never sends one. Or set `none`, `minimal`, `low`, `medium`, `high` yourself (higher is slower and costs more). |
+| `ANTHROPIC_THINKING` | `auto` | `adaptive`, `disabled` or `between_tools` for Claude models that support them. |
+| `REASONING_TOKEN_BUDGET` | by effort | Extra output tokens allowed on top of the reply caps when reasoning is on. |
+| `LLM_SEND_TEMPERATURE` | `auto` | Some current models reject `temperature`, so it is only sent where it is accepted. `1` forces it on, `0` off. |
+| `LLM_PROVIDER` | `auto` | Force a provider if detection is wrong (for example Ollama on a different port). |
+
+### Token-saving settings
+
+| Setting | Default | Effect |
+|---|---|---|
+| `HISTORY_MESSAGES` | 10 | only the last N messages are resent each turn; older turns fold into a short memo |
+| `MAX_TOKENS_CHAT` / `_PROBLEM` / `_FEEDBACK` | 400 / 600 / 2000 | output caps (a reasoning budget is added on top when reasoning is on) |
+| `MEMO_MAX_CHARS`, `CODE_MAX_CHARS` | 1500 / 4000 | size of the memo and of carried code |
+| `RESUME_MAX_CHARS` | 6000 | resume truncation (sent once per session) |
+| `SKIP_LLM_TEST` | 0 | `1` skips the tiny health check at startup |
+| `DEMO_WORD_LIMIT` | off | for example `60` forces very short replies |
+
+Prompts are in `resources/prompts.py` and topics in `resources/data.py`.
+
+## Accounts and sign-in
+
+Anyone with access to the app can sign up with an email and password. A 6-digit code confirms the address, and the same flow handles **Forgot password**.
+
+- **Without email set up (the default):** nothing is sent. The code is printed in the server log, so run `tail -f logs/app.log` (or watch the terminal if you ran `python app.py`), sign up, and copy the code from there. This is fine for use on your own computer.
+- **With email:** fill the SMTP block in `.env` and restart. Any provider works.
+
+  ```
+  SMTP_HOST=smtp.example.com
+  SMTP_PORT=587
+  SMTP_USER=you@example.com
+  SMTP_PASSWORD=your-app-password
+  SMTP_FROM=you@example.com
+  SMTP_SECURITY=starttls       # starttls | ssl | none
+  ```
+
+  Gmail needs the full address as `SMTP_USER` and a 16-character App Password (an account with 2-step verification), not your normal password.
+- **Sessions:** the login token lasts 10 minutes and is renewed automatically. The refresh token lasts 1 day from sign-in and is never extended, so you sign in again once a day.
+- **Your data is per account.** The first account you create inherits any history already in `data/interviews.db`.
+- Passwords are stored as bcrypt hashes. The login signing key (`JWT_SECRET`) is generated for you; set it in `.env` only if you want to control it.
+
+## Using it
+
+1. **Interview** → pick a type, difficulty and topic (you can type any topic), optionally paste a job description or "Amazon SDE-2 bar" in the requirements box, then generate a problem.
+2. Answer in the chat box (Enter sends, Shift+Enter is a new line). Code goes in the editor and is sent with your next message. Type `hint` when you are stuck.
+3. **Finish the interview** → verdict, 1–5 scores, what went wrong, a model solution, follow-ups and what to study. Every finished session is also saved as markdown in `sessions/`.
+4. **Problems** → work through a pattern ladder, search all problems, or build your own lists. Submit runs every hidden test case.
+
+### Resume grill
+
+Put your resume (PDF, `.md` or `.txt`) in the `resume/` folder (the first file is used), or upload it in the UI, or set `RESUME_PATH=/path/to/resume.pdf` in `.env`. Choose "Resume grill" and a focus topic. The resume is sent once and condensed into a short list of claims the interviewer works through. It stays on your machine except for that one request to your chosen model.
+
+### Voice (optional)
+
+The app is text-only by default (`SILENT=1`). For voice, fill the STT and TTS block in `.env` (for example OpenAI `whisper-1` and `tts-1`), remove `SILENT=1`, and install the extra package: `pip install webrtcvad-wheels`.
+
+## Docker
+
+```bash
+cp .env.example .env     # then edit it: with Docker, Ollama on your computer is http://host.docker.internal:11434/v1
+docker compose up -d --build
+docker compose logs -f
+```
+
+Open <http://localhost:7860>. `./data`, `./sessions` and `./resume` are mounted into the container, so your accounts, history and problem bank survive rebuilds. The problem bank downloads on first start.
+
+The container binds to all interfaces (`GRADIO_SERVER_NAME=0.0.0.0`), and the app then **turns off running your code in the editor** as a safety measure. If only you can reach the port (for example it is published on your own computer), set `ALLOW_CODE_RUN=1` in `.env` to turn it back on. If other people can reach it, leave it off, and put the app behind a reverse proxy with HTTPS.
+
+## Security and privacy
+
+- **Never commit `.env` or `data/`.** They hold your API keys, SMTP password, accounts and history. Both are already in `.gitignore`.
+- The app listens on `127.0.0.1` only, so only your own computer can open it. Setting `GRADIO_SERVER_NAME=0.0.0.0` exposes it to your network: sign-up is open to anyone who can reach it, so use a reverse proxy with HTTPS and think about who should have access.
+- The code you write in the editor (any language) runs on your machine with time and memory limits. Running code is switched off automatically when the app is exposed beyond localhost (override with `ALLOW_CODE_RUN=1`). On macOS it also runs inside the system sandbox; on other systems treat it like any program you run yourself.
+- What leaves your computer: your messages and code to the model you chose, the one-time problem bank download, public blog and experience feeds on the Dashboard, and Learn pages when you open them.
+
+## Languages and state
+
+- **Languages:** the dropdown above the editor switches between Java, Python, JavaScript, C++ and C for DSA and LLD problems. A new problem starts in the language you used last. Bank problems get a matching starter in every language; the interviewer is told which language you picked and reads your code as that language.
+- **Limits:** the multi-file IDE view and the "Open in VS Code / IntelliJ" templates are Java only (LLD in another language is one file). Test cases you write for a problem outside the bank are in the syntax of the language you wrote them in (`twoSum([2,7], 9) => [0,1]` in Python and JavaScript, `vector<int>{...}` in C++), and are stored for Java only; other languages keep theirs for the current session.
+- **Reloading keeps your place:** the page you were on (and a ladder, list or Learn topic opened inside it) is restored on reload. An open problem reopens as practice, with the same code, tests, chat and language. A timed interview reopens untimed.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| "No JDK found" / "Node.js was not found" / "No C++ compiler found" when running code | Install that language's toolchain (see Requirements) and make sure it works in the same terminal, then restart the app. |
+| Run tests / Submit says "available in Java, Python, JavaScript and C++" | The problem bank's hidden tests need typed values, which C's plain functions can't take. In C you can still Run, Compile, Debug and run your own scalar or string test cases; switch language to Submit. |
+| "Running code is off because the app is exposed beyond localhost" | You set `GRADIO_SERVER_NAME` to something other than `127.0.0.1` (Docker does this). Set `ALLOW_CODE_RUN=1` in `.env` only if you trust everyone who can open the app. |
+| The page does not load, or "address already in use" | Another program uses port 7860. Set `PORT=7861` in `.env` and restart. |
+| Errors about the model, or "connection refused" on port 11434 | Ollama is not running or the model is not downloaded: `ollama serve` and `ollama pull <LLM_NAME>`. With an API provider, check the key and that exactly one LLM block is active. |
+| Problems tab is empty or shows an error | The problem bank is still downloading or failed. See [Problem bank](#problem-bank-first-start-only). |
+| No sign-up code arrives | Without SMTP the code is in `logs/app.log`. With SMTP, check the credentials, and for Gmail use an App Password. |
+| Signed out after a day | By design: the refresh token expires 1 day after sign-in. |
+| Want a clean slate | Stop the app and delete `data/` (accounts, history, problem bank). Use **Reset progress** on the Dashboard to clear only some things. |
+
+## Development
+
+```bash
+python dev.py                                        # hot reload on code changes
+python -m pytest tests -q --ignore=tests/test_simulation.py
+```
+
+A few tests need real speech or model services and fail without them (`test_models.py` connection checks).
+
+```
+app.py            starts everything
+api/              models, interviewer, problem bank, runner, accounts, database
+ui/               one file per page, plus ui/assets/ (CSS and JavaScript)
+resources/        prompts, topics, ladders, pattern guides, quiz questions, email templates
+utils/            configuration and shared helpers
+tests/            automated tests
+```

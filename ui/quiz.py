@@ -1,0 +1,187 @@
+"""Quiz tab: revision as a game. Questions come from resources/mcq.json, so no model is called.
+
+Modes: a daily challenge (the same ten for the whole day), survival (three lives), a rematch of the questions you
+last got wrong, and ten-question rounds per area. Every right answer earns XP towards the next rank."""
+
+import datetime as dt
+import hashlib
+import html
+import json
+import random
+from pathlib import Path
+
+import gradio as gr
+
+from api import db, plan
+from ui.plan import button
+
+e = html.escape
+BANK = json.loads((Path(__file__).resolve().parent.parent / "resources" / "mcq.json").read_text())
+INDEX = {hashlib.sha1(row[0].encode()).hexdigest()[:12]: (cat, row) for cat, rows in BANK.items() for row in rows}
+ROUND = 10
+LIVES = 3
+MODES = {"daily": "Daily challenge", "survival": "Survival", "rematch": "Rematch"}
+
+
+def name_of(mode: str) -> str:
+    return MODES.get(mode) or plan.QUIZZES[mode]
+
+
+def missed():
+    """Questions whose most recent answer was wrong."""
+    rows = db.query("SELECT key FROM activity WHERE id IN (SELECT MAX(id) FROM activity WHERE kind = 'answer' GROUP BY key) AND score = 0 ORDER BY id")
+    return [r["key"] for r in rows if r["key"] in INDEX]
+
+
+def start(mode: str, rng=random):
+    if mode in BANK:
+        pool = [k for k, (cat, _) in INDEX.items() if cat == mode]
+        ids = rng.sample(pool, min(ROUND, len(pool)))
+    elif mode == "daily":
+        ids = random.Random(dt.date.today().isoformat()).sample(sorted(INDEX), ROUND)
+    elif mode == "survival":
+        ids = rng.sample(sorted(INDEX), len(INDEX))
+    elif mode == "rematch":
+        ids = missed()[:ROUND]
+    else:
+        return None
+    if not ids:
+        return None
+    questions = []
+    for k in ids:
+        cat, (text, right, wrong, why) = INDEX[k]
+        options = rng.sample([right] + wrong, len(wrong) + 1)
+        questions.append({"id": k, "area": plan.QUIZZES[cat], "q": text, "options": options, "answer": options.index(right), "why": why})
+    return {"mode": mode, "questions": questions, "i": 0, "correct": 0, "answered": 0, "chosen": None,
+            "combo": 0, "best_combo": 0, "lives": LIVES if mode == "survival" else None, "done": False}
+
+
+def step(state, message: str, rng=random):
+    """The next state after a click. A finished run is recorded once."""
+    try:
+        m = json.loads(message)
+        act, key = m["act"], str(m["key"])
+    except (ValueError, KeyError, TypeError):
+        return state
+    if act == "start":
+        return start(key, rng)
+    if act == "home":
+        return None
+    if not state or state["done"]:
+        return state
+    q = state["questions"][state["i"]]
+    if act == "answer" and state["chosen"] is None and key.isdigit() and int(key) < len(q["options"]):
+        hit = int(key) == q["answer"]
+        plan.log("answer", q["id"], int(hit))
+        combo = state["combo"] + 1 if hit else 0
+        lives = state["lives"] - (not hit) if state["lives"] is not None else None
+        return {**state, "chosen": int(key), "correct": state["correct"] + hit, "answered": state["answered"] + 1,
+                "combo": combo, "best_combo": max(combo, state["best_combo"]), "lives": lives}
+    if act == "next" and state["chosen"] is not None:
+        over = state["i"] + 1 == len(state["questions"]) or state["lives"] == 0
+        if not over:
+            return {**state, "i": state["i"] + 1, "chosen": None}
+        plan.log("quiz", state["mode"], state["correct"] / state["answered"])
+        if state["mode"] == "survival":
+            plan.log("survival", "run", state["correct"])
+        return {**state, "done": True}
+    return state
+
+
+def rank_html() -> str:
+    r = plan.rank(plan.xp())
+    ahead = f'{r["to_go"]} XP to {e(r["next"])}' if r["next"] else "Top of the ladder"
+    steps = "".join(f'<li class="{"reached" if r["xp"] >= need else ""}{" here" if name == r["name"] else ""}">{e(name)}</li>' for need, name in plan.RANKS)
+    return (f'''<div class="rank"><div class="rank-badge"><span>LV</span><b>{r["level"]}</b></div>
+      <div class="rank-main"><div class="rank-top"><div><div class="eyebrow">Your rank</div><div class="rank-name">{e(r["name"])}</div></div><div class="rank-xp"><b>{r["xp"]}</b> XP</div></div>
+        <div class="xpbar"><i style="width:{r["percent"]}%"></i></div><div class="rank-sub">{ahead}. Right answer +10, topic read +25, problem solved +40, graded interview +100, all daily quests +100.</div>
+        <ol class="ladder">{steps}</ol></div></div>''')
+
+
+def home_html() -> str:
+    today = dt.date.today().isoformat()
+    daily = db.query("SELECT score FROM activity WHERE kind = 'quiz' AND key = 'daily' AND date(at, 'unixepoch', 'localtime') = ? ORDER BY id LIMIT 1", today)
+    best = db.query("SELECT COALESCE(MAX(score), 0) AS n FROM activity WHERE kind = 'survival'")[0]["n"]
+    wrong = len(missed())
+
+    def mode(key, blurb, stat, cta, enabled=True):
+        action = button(cta, "quiz_bridge", "start", key, cls="primary") if enabled else '<span class="locked">Nothing to redo yet</span>'
+        return f'<div class="mode {key}"><div class="mode-icon"></div><h3>{MODES[key]}</h3><p>{blurb}</p><div class="mode-foot"><span>{stat}</span>{action}</div></div>'
+
+    modes = (
+        mode("daily", "Ten questions from every area. A new set each day.", f"Today: {round(daily[0]['score'] * 10)}/10" if daily else "Not played today", "Play again" if daily else "Play")
+        + mode("survival", "Three lives. Keep answering until you run out. How far can you get?", f"Your best: {best:g}", "Play")
+        + mode("rematch", "The questions that beat you come back until you beat them.", f"{wrong} waiting", "Fight back", wrong > 0)
+    )
+    rows = db.query("SELECT key, score FROM activity WHERE kind = 'answer'")
+    seen = {}
+    for r in rows:
+        if r["key"] in INDEX:
+            c = seen.setdefault(INDEX[r["key"]][0], [0, 0])
+            c[0] += r["score"]
+            c[1] += 1
+    areas = ""
+    for k, v in BANK.items():
+        right, total = seen.get(k, (0, 0))
+        acc = round(100 * right / total) if total else 0
+        note = f"{acc}% accuracy over {total}" if total else "Not tried yet"
+        areas += (f'<div class="area {k}"><div class="area-top"><b>{e(plan.QUIZZES[k])}</b><span>{len(v)} questions</span></div>'
+                  f'<div class="track"><i style="width:{acc}%"></i></div><div class="area-foot"><span>{note}</span>{button("Start", "quiz_bridge", "start", k, cls="primary")}</div></div>')
+    return f'''<div class="page"><div class="page-head"><h1>Quiz</h1><p>Short rounds that keep concepts sharp. Climb from Intern to Principal Engineer.</p></div>
+      {rank_html()}<div class="modes">{modes}</div><h3 class="section">Practise one area</h3><div class="areas">{areas}</div></div>'''
+
+
+def quiz_html(state) -> str:
+    if not state:
+        return home_html()
+    n = len(state["questions"])
+    name = e(name_of(state["mode"]))
+    if state["done"]:
+        c, total = state["correct"], state["answered"]
+        pct = round(100 * c / total)
+        verdict = "Flawless." if pct == 100 else "Strong round." if pct >= 80 else "Getting there." if pct >= 60 else "That one bit back. The misses are waiting in Rematch."
+        return (f'<div class="page"><div class="card result"><div class="eyebrow">{name}</div><div class="ring big-ring" style="--p:{pct}"><div><b>{c}/{total}</b><span>correct</span></div></div>'
+                f'<h2>{verdict}</h2><div class="result-stats"><div><b>+{c * 10}</b><span>XP earned</span></div><div><b>{state["best_combo"]}</b><span>best combo</span></div><div><b>{pct}%</b><span>accuracy</span></div></div>'
+                f'<div class="result-actions">{button("Play again", "quiz_bridge", "start", state["mode"], cls="primary")}{button("Back to quizzes", "quiz_bridge", "home", "", cls="ghost")}</div></div></div>')
+    q = state["questions"][state["i"]]
+    opts = []
+    for j, text in enumerate(q["options"]):
+        letter = "ABCD"[j]
+        if state["chosen"] is None:
+            opts.append(f'<button type="button" class="opt" data-bridge="quiz_bridge" data-act="answer" data-key="{j}"><kbd>{letter}</kbd><span>{e(text)}</span></button>')
+        else:
+            cls, tag = ("is-right", "Correct answer") if j == q["answer"] else ("is-wrong", "Your answer") if j == state["chosen"] else ("is-dim", "")
+            opts.append(f'<div class="opt {cls}"><kbd>{letter}</kbd><span>{e(text)}</span>{f"<i>{tag}</i>" if tag else ""}</div>')
+    if state["lives"] is not None:
+        hud = '<span class="hearts" aria-label="' + f'{state["lives"]} lives left">' + "".join(f'<i class="{"on" if x < state["lives"] else ""}"></i>' for x in range(LIVES)) + f'</span><span class="count">{state["correct"]} right</span>'
+        bar = ""
+    else:
+        hud = f'<span class="count">{state["i"] + 1} / {n}</span>'
+        bar = f'<div class="qbar"><i style="width:{100 * state["answered"] / n:.0f}%"></i></div>'
+    combo = f'<span class="combo">{state["combo"]} in a row</span>' if state["combo"] >= 2 else ""
+    after = ""
+    if state["chosen"] is not None:
+        hit = state["chosen"] == q["answer"]
+        last = state["i"] + 1 == n or state["lives"] == 0
+        after = (f'<div class="why {"good" if hit else "bad-note"}"><b>{"Nice. +10 XP" if hit else "Not this time"}</b><p>{e(q["why"])}</p></div>'
+                 f'<div class="quiz-next">{button("See result" if last else "Next question", "quiz_bridge", "next", "", cls="primary")}<span>or press Enter</span></div>')
+    else:
+        after = '<div class="quiz-next"><span>Press 1 to 4 to answer</span></div>'
+    return (f'<div class="page"><div class="card quiz"><div class="quiz-head"><span class="eyebrow">{name} · {e(q["area"])}</span><div class="hud">{combo}{hud}</div></div>{bar}'
+            f'<h3>{e(q["q"])}</h3><div class="opts">{"".join(opts)}</div>{after}</div>'
+            f'<div class="quiz-foot">{button("Leave quiz", "quiz_bridge", "home", "", cls="ghost")}</div></div>')
+
+
+def get_quiz_ui() -> None:
+    with gr.Tab("Quiz") as tab:
+        state = gr.State(None)
+        view = gr.HTML()
+        bridge = gr.Textbox(show_label=False, container=False, elem_id="quiz_bridge", elem_classes=["offscreen"])
+        go = gr.Button(elem_id="quiz_bridge_go", elem_classes=["offscreen"])
+
+        def act(current, message):
+            new = step(current, message)
+            return new, quiz_html(new)
+
+        go.click(act, inputs=[state, bridge], outputs=[state, view])
+        tab.select(quiz_html, inputs=[state], outputs=[view])

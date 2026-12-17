@@ -1,0 +1,642 @@
+{
+ "Sliding Window": {
+  "what": "A pattern is a reusable shape of solution that fits a whole family of problems. Sliding window keeps a contiguous range of an array or string and slides it forward, updating a running total as elements enter and leave, so you never recompute the range from scratch.",
+  "signs": [
+   "Longest, shortest, maximum or minimum contiguous subarray or substring.",
+   "\"At most K\" of something: K distinct characters, K flips, K zeros.",
+   "A fixed size k, such as the best average of any 3 consecutive days.",
+   "All values are non-negative, so a bigger window never has a smaller sum."
+  ],
+  "remember": "The right end explores, the left end repairs.",
+  "examples": [
+   {
+    "title": "Longest Substring Without Repeating Characters",
+    "why": "The window grows until a character repeats, then the left end jumps past the earlier copy."
+   },
+   {
+    "title": "Maximum Average Subarray I",
+    "why": "A fixed window of size k: add the new element on the right, drop the old one on the left."
+   },
+   {
+    "title": "Minimum Size Subarray Sum",
+    "why": "Shrink from the left for as long as the sum still reaches the target, to find the shortest window."
+   }
+  ]
+ },
+ "Two Pointers": {
+  "what": "Two indices walk through the data, from both ends or at different speeds. Each move throws away options you can prove are useless, so you avoid checking every pair.",
+  "signs": [
+   "A sorted array and you need a pair or triplet that hits a target.",
+   "Palindromes, or anything compared from both ends.",
+   "\"In place\" with O(1) extra space: removing duplicates, merging, partitioning.",
+   "Brute force is two nested loops over the same array."
+  ],
+  "remember": "Sorted plus a pair means squeeze in from both ends.",
+  "examples": [
+   {
+    "title": "Two Sum II - Input Array Is Sorted",
+    "why": "If the sum is too small move the left pointer up, if too big move the right pointer down."
+   },
+   {
+    "title": "Valid Palindrome",
+    "why": "Compare the two ends and move inward, skipping characters that do not count."
+   },
+   {
+    "title": "3Sum",
+    "why": "Fix one number, then run two pointers over the rest, which turns O(n^3) into O(n^2)."
+   },
+   {
+    "title": "Container With Most Water",
+    "why": "Always move the shorter wall: the taller one cannot do better with a narrower gap."
+   }
+  ]
+ },
+ "Prefix Sums / Hashing": {
+  "what": "Precompute running totals, or remember what you have already seen in a hash map, so that a range sum or a \"have I seen the complement?\" question costs O(1) instead of a rescan.",
+  "signs": [
+   "Count subarrays whose sum equals K.",
+   "Many range-sum queries on an array that does not change.",
+   "Find a pair that adds up to, or differs by, a target.",
+   "Group or detect duplicates, anagrams, or equal counts (as many 0s as 1s)."
+  ],
+  "remember": "sum(i..j) = prefix[j] - prefix[i-1], and \"seen before\" is a map lookup.",
+  "examples": [
+   {
+    "title": "Subarray Sum Equals K",
+    "why": "Count how many earlier prefix sums equal the current prefix minus k, using a map of counts."
+   },
+   {
+    "title": "Two Sum",
+    "why": "Store each number's index, then for every x look up target - x."
+   },
+   {
+    "title": "Contiguous Array",
+    "why": "Turn every 0 into -1: a subarray with equal 0s and 1s is one whose prefix sum repeats."
+   },
+   {
+    "title": "Range Sum Query - Immutable",
+    "why": "Build the prefix array once, then every query is a single subtraction."
+   }
+  ]
+ },
+ "Binary Search (incl. on answer)": {
+  "what": "When a yes/no test flips exactly once along an ordered range (no, no, no, yes, yes), you can halve the range each step and find the flip in O(log n). The range can be array positions, or the answer itself.",
+  "signs": [
+   "A sorted or rotated sorted array, or \"O(log n)\" written in the statement.",
+   "\"Find the minimum X such that...\" or \"the largest possible minimum\".",
+   "Checking whether a given answer works is easy, but finding the best one directly is hard.",
+   "The answer lies in a huge numeric range (up to 10^9) and a bigger value only helps."
+  ],
+  "remember": "If you can ask \"is X enough?\" and the answer flips only once, binary search X.",
+  "examples": [
+   {
+    "title": "Search in Rotated Sorted Array",
+    "why": "One half is always sorted, so check whether the target is in it and discard the other half."
+   },
+   {
+    "title": "Koko Eating Bananas",
+    "why": "Binary search the eating speed; for each speed count the hours needed."
+   },
+   {
+    "title": "Search Insert Position",
+    "why": "The answer is the first index whose value is at least the target, which is the single flip point."
+   },
+   {
+    "title": "Find Minimum in Rotated Sorted Array",
+    "why": "Compare the middle with the right end to see which side holds the break."
+   }
+  ]
+ },
+ "Monotonic Stack / Queue": {
+  "what": "A stack or deque kept in sorted order. Before pushing a new element, pop everything that breaks the order; each popped element has just found its answer, usually the next greater or smaller value.",
+  "signs": [
+   "\"Next greater element\" or \"next smaller element\".",
+   "\"How many days until a warmer day\" or similar waiting distances.",
+   "Largest rectangle or the water trapped between bars.",
+   "The maximum or minimum of every window as it slides."
+  ],
+  "remember": "Pop while the new value beats the top; every pop is an answer.",
+  "examples": [
+   {
+    "title": "Daily Temperatures",
+    "why": "Pop colder days off the stack when a warmer day arrives; the index gap is the wait."
+   },
+   {
+    "title": "Next Greater Element I",
+    "why": "A decreasing stack gives every element its next greater value in one pass."
+   },
+   {
+    "title": "Remove K Digits",
+    "why": "Pop a previous digit whenever a smaller one arrives, up to k times, to make the number smallest."
+   },
+   {
+    "title": "Sliding Window Maximum",
+    "why": "A decreasing deque keeps the window's maximum at the front."
+   }
+  ]
+ },
+ "Heaps / Top-K": {
+  "what": "A heap hands you the smallest or largest item in O(log n) and lets you keep only the best K seen so far, so you never sort everything.",
+  "signs": [
+   "\"K largest\", \"K smallest\", \"K most frequent\" or \"kth\".",
+   "Merge several sorted lists or streams.",
+   "Repeatedly take the best available item, as in scheduling.",
+   "A running median or a running top of a stream."
+  ],
+  "remember": "To keep the K largest, use a min-heap of size K and evict its smallest.",
+  "examples": [
+   {
+    "title": "Kth Largest Element in an Array",
+    "why": "A min-heap of size k; whatever sits on top at the end is the answer."
+   },
+   {
+    "title": "Top K Frequent Elements",
+    "why": "Count with a map, then keep the k highest counts in a heap."
+   },
+   {
+    "title": "Merge k Sorted Lists",
+    "why": "Keep each list's current head in a heap and always take the smallest."
+   },
+   {
+    "title": "Find Median from Data Stream",
+    "why": "A max-heap for the lower half and a min-heap for the upper half; the median sits between them."
+   }
+  ]
+ },
+ "Intervals": {
+  "what": "Problems about ranges with a start and an end. Sort them (usually by start), then sweep once, comparing each interval with the last one you kept. Two intervals overlap when the next start is at most the last end.",
+  "signs": [
+   "Meetings, bookings, schedules, calendar conflicts.",
+   "\"Merge\", \"insert\", \"overlap\" or \"remove the fewest\".",
+   "\"Minimum number of rooms, platforms or arrows\".",
+   "Points on a line covered by ranges."
+  ],
+  "remember": "Sort by start, then compare with the previous end.",
+  "examples": [
+   {
+    "title": "Merge Intervals",
+    "why": "Sort by start; if the next one starts before the last ends, extend the last."
+   },
+   {
+    "title": "Insert Interval",
+    "why": "Copy everything before, merge everything that overlaps, copy the rest."
+   },
+   {
+    "title": "Non-overlapping Intervals",
+    "why": "Sort by end and greedily keep the interval that finishes first; count the ones you drop."
+   },
+   {
+    "title": "Meeting Rooms II",
+    "why": "Sweep through start times with a heap of end times to see how many meetings run at once."
+   }
+  ]
+ },
+ "Linked Lists": {
+  "what": "Problems that rewire next pointers in place. A dummy head node, slow and fast pointers, and reversing a piece cover most of them without extra memory.",
+  "signs": [
+   "\"In place\" or \"O(1) extra space\" on a list.",
+   "Find the middle, detect a cycle, or the nth node from the end.",
+   "Reverse all or part of a list.",
+   "Merge, reorder, or remove nodes."
+  ],
+  "remember": "A dummy node for edits, slow and fast for position, and save next before you re-point.",
+  "examples": [
+   {
+    "title": "Reverse Linked List",
+    "why": "Walk the list, flipping each node's next to the previous one; save next first."
+   },
+   {
+    "title": "Linked List Cycle",
+    "why": "A fast pointer moving two steps will catch a slow one moving one step if there is a loop."
+   },
+   {
+    "title": "Merge Two Sorted Lists",
+    "why": "A dummy head and a tail pointer: always append the smaller front node."
+   },
+   {
+    "title": "Remove Nth Node From End of List",
+    "why": "Start one pointer n steps ahead; when it hits the end the other is at the right spot."
+   }
+  ]
+ },
+ "Trees (DFS/BFS)": {
+  "what": "Walk a tree either by recursing into the children and combining what they return (DFS), or level by level with a queue (BFS).",
+  "signs": [
+   "Depth, height, diameter, path sum, \"for every node\" questions suggest DFS.",
+   "\"Level order\", \"right side view\" or \"minimum depth\" suggest BFS.",
+   "The answer at a node depends on the answers of its left and right subtrees.",
+   "Comparing two trees, or checking a property on every node."
+  ],
+  "remember": "DFS: what do I need back from each child? BFS: what is on each level?",
+  "examples": [
+   {
+    "title": "Maximum Depth of Binary Tree",
+    "why": "A node's depth is one more than the deeper of its two children."
+   },
+   {
+    "title": "Binary Tree Level Order Traversal",
+    "why": "BFS with a queue, processing exactly one level's worth of nodes per round."
+   },
+   {
+    "title": "Diameter of Binary Tree",
+    "why": "Return the height from each node, and update the best answer with left + right at the same time."
+   },
+   {
+    "title": "Lowest Common Ancestor of a Binary Tree",
+    "why": "Return a node if you find p or q below; the first node that gets hits from both sides is the answer."
+   }
+  ]
+ },
+ "Binary Search Trees": {
+  "what": "A binary search tree keeps everything on the left smaller and everything on the right larger, so an in-order walk is sorted and a search discards half the tree each step.",
+  "signs": [
+   "\"BST\" or \"binary search tree\" in the statement.",
+   "Kth smallest, validate, successor or predecessor.",
+   "Values in a range, or the closest value to a target.",
+   "Building a balanced tree from sorted data."
+  ],
+  "remember": "In-order means sorted; smaller goes left, larger goes right.",
+  "examples": [
+   {
+    "title": "Validate Binary Search Tree",
+    "why": "Carry the allowed minimum and maximum down; every node must fall between them."
+   },
+   {
+    "title": "Kth Smallest Element in a BST",
+    "why": "An in-order walk visits values in order, so stop at the kth."
+   },
+   {
+    "title": "Lowest Common Ancestor of a Binary Search Tree",
+    "why": "Walk down until p and q fall on different sides: that node is the answer."
+   },
+   {
+    "title": "Convert Sorted Array to Binary Search Tree",
+    "why": "The middle element becomes the root, then do the same on each half."
+   }
+  ]
+ },
+ "Graphs (BFS/DFS)": {
+  "what": "Model the problem as nodes and edges (grid cells, people, game states), then explore. DFS visits everything reachable; BFS finds the fewest steps. A visited set stops you looping forever.",
+  "signs": [
+   "A grid of land and water, regions, or flood fill.",
+   "\"Connected\", \"reachable\", \"friends of friends\".",
+   "\"Minimum number of moves or steps\" with equal cost per move.",
+   "States that transform into other states, like words one letter apart."
+  ],
+  "remember": "Fewest steps means BFS, everything reachable means DFS, and always mark visited.",
+  "examples": [
+   {
+    "title": "Number of Islands",
+    "why": "Each time you meet unvisited land, flood it with DFS and count one island."
+   },
+   {
+    "title": "Rotting Oranges",
+    "why": "A multi-source BFS from every rotten orange; the number of rounds is the minutes."
+   },
+   {
+    "title": "Clone Graph",
+    "why": "DFS with a map from old node to new node so each node is copied once."
+   },
+   {
+    "title": "Word Ladder",
+    "why": "Treat each word as a node and BFS over one-letter changes to get the shortest chain."
+   }
+  ]
+ },
+ "Topological Sort": {
+  "what": "For a directed graph of dependencies, produce an order where every edge points forward. Kahn's algorithm keeps taking nodes that have no remaining prerequisites; if nodes are left over, there is a cycle.",
+  "signs": [
+   "Prerequisites, dependencies, build order.",
+   "\"Can you finish all of them?\" which is really \"is there a cycle?\".",
+   "Ordering items from pairwise rules.",
+   "A directed graph, and the answer is an order or a yes/no about a cycle."
+  ],
+  "remember": "Count in-degrees, start from the zeros, peel layer by layer.",
+  "examples": [
+   {
+    "title": "Course Schedule",
+    "why": "Peel off courses with no prerequisites; if you cannot peel all of them there is a cycle."
+   },
+   {
+    "title": "Course Schedule II",
+    "why": "The same peeling, but record the order in which courses come off."
+   },
+   {
+    "title": "Alien Dictionary",
+    "why": "Adjacent words give letter-order edges; a topological order of them is the alphabet."
+   },
+   {
+    "title": "Minimum Height Trees",
+    "why": "Peel leaves layer by layer; the last nodes left are the best roots."
+   }
+  ]
+ },
+ "Union-Find": {
+  "what": "Track which items belong to the same group. find returns a group's representative, union merges two groups, and both run in nearly constant time.",
+  "signs": [
+   "\"Connected components\" or \"number of groups\".",
+   "Groups that merge over time, with queries in between.",
+   "Finding the edge that creates a cycle in an undirected graph.",
+   "Merging accounts, emails or friends that share something."
+  ],
+  "remember": "Groups merging over time means union-find.",
+  "examples": [
+   {
+    "title": "Number of Provinces",
+    "why": "Union every pair of directly connected cities, then count the distinct roots."
+   },
+   {
+    "title": "Redundant Connection",
+    "why": "The first edge whose two ends already share a root closes a cycle."
+   },
+   {
+    "title": "Number of Connected Components in an Undirected Graph",
+    "why": "Union the two ends of every edge, then count the roots."
+   },
+   {
+    "title": "Graph Valid Tree",
+    "why": "A tree has no cycle and is fully connected: n-1 successful unions, none redundant."
+   }
+  ]
+ },
+ "Shortest Paths (Dijkstra/0-1 BFS)": {
+  "what": "Find the cheapest route in a graph where edges have costs. Dijkstra uses a min-heap to always expand the cheapest known node; 0-1 BFS does the same with a deque when every cost is 0 or 1.",
+  "signs": [
+   "Edges have weights, and you need the minimum cost, time or effort.",
+   "\"Cheapest with at most K stops.\"",
+   "A grid where moving costs different amounts.",
+   "Plain BFS gives the wrong answer because steps are not equal."
+  ],
+  "remember": "Equal steps mean BFS, non-negative weights mean Dijkstra, negative weights mean Bellman-Ford.",
+  "examples": [
+   {
+    "title": "Network Delay Time",
+    "why": "Dijkstra from the source; the largest shortest distance is when the last node hears."
+   },
+   {
+    "title": "Path with Maximum Probability",
+    "why": "Dijkstra where you multiply probabilities and always expand the most likely node first."
+   },
+   {
+    "title": "Cheapest Flights Within K Stops",
+    "why": "Shortest path with an extra limit on edges, so track the stops used in the state."
+   },
+   {
+    "title": "Find the City With the Smallest Number of Neighbors at a Threshold Distance",
+    "why": "Run shortest paths from every city, then count the cities within the threshold."
+   }
+  ]
+ },
+ "Backtracking": {
+  "what": "Build a solution one choice at a time, recurse, and undo the choice when it cannot lead anywhere. It walks a decision tree and prunes dead branches early.",
+  "signs": [
+   "\"Return all\" combinations, permutations, subsets or arrangements.",
+   "Placing things under constraints, such as N-Queens or Sudoku.",
+   "Small input sizes (about 15 to 20), where exponential is fine.",
+   "Finding a path or word in a grid without reusing cells."
+  ],
+  "remember": "Choose, explore, un-choose.",
+  "examples": [
+   {
+    "title": "Subsets",
+    "why": "For each element decide to take it or skip it, and record every state you reach."
+   },
+   {
+    "title": "Permutations",
+    "why": "Pick any unused element for the next position, recurse, then free it again."
+   },
+   {
+    "title": "Combination Sum",
+    "why": "Try each candidate, recurse with the remaining target, and only move forward to avoid duplicates."
+   },
+   {
+    "title": "Word Search",
+    "why": "DFS from every cell, marking the cell as used and unmarking it when you back out."
+   }
+  ]
+ },
+ "1D Dynamic Programming": {
+  "what": "Split the problem into smaller overlapping ones along one index and store each answer once. dp[i] is built from a few earlier cells, so the exponential recursion becomes a single pass.",
+  "signs": [
+   "\"Number of ways to...\" or \"minimum or maximum cost to reach...\"",
+   "At each step you choose between a few options that depend on earlier steps.",
+   "A plain recursion keeps solving the same sub-problem again.",
+   "Climbing, robbing, decoding, or cutting a sequence."
+  ],
+  "remember": "Say what dp[i] means in words, write the transition from earlier cells, then set the base cases.",
+  "examples": [
+   {
+    "title": "Climbing Stairs",
+    "why": "You reach step i from i-1 or i-2, so dp[i] = dp[i-1] + dp[i-2]."
+   },
+   {
+    "title": "House Robber",
+    "why": "At each house either skip it, or rob it and add the best from two houses back."
+   },
+   {
+    "title": "Coin Change",
+    "why": "dp[amount] is one coin plus the best answer for amount minus that coin, minimised over coins."
+   },
+   {
+    "title": "Longest Increasing Subsequence",
+    "why": "dp[i] is the longest sequence ending at i, built from every smaller earlier value."
+   }
+  ]
+ },
+ "2D DP / Knapsack": {
+  "what": "Two things change at once (a row and a column, or an item and the budget left), so the state is a table dp[i][j]. Knapsack is the classic: walk through items while tracking remaining capacity.",
+  "signs": [
+   "A grid where you move only right or down and count or minimise something.",
+   "Choose items under a capacity, or find a subset with a target sum.",
+   "Your recursion has two changing parameters.",
+   "\"Partition into equal halves\" or \"number of ways to reach a target\"."
+  ],
+  "remember": "Count what changes in your recursion; that is the number of table dimensions.",
+  "examples": [
+   {
+    "title": "Unique Paths",
+    "why": "Paths to a cell are the paths from above plus the paths from the left."
+   },
+   {
+    "title": "Partition Equal Subset Sum",
+    "why": "Knapsack yes/no: can some subset reach exactly half of the total?"
+   },
+   {
+    "title": "Coin Change II",
+    "why": "Loop over coins in the outer loop so each combination is counted once, not as permutations."
+   },
+   {
+    "title": "Minimum Path Sum",
+    "why": "Each cell costs itself plus the cheaper of the cell above and the cell to the left."
+   }
+  ]
+ },
+ "DP on Strings": {
+  "what": "Compare or transform strings with a table where dp[i][j] is the answer for the first i characters of one string and the first j of the other.",
+  "signs": [
+   "\"Subsequence\" (not substring), \"edit\", \"convert A into B\".",
+   "Longest common something, or palindromic pieces.",
+   "Matching with wildcards or patterns.",
+   "Minimum operations to make two strings equal."
+  ],
+  "remember": "If the characters match, look diagonally; if not, take the best of left, up, or an edit plus one.",
+  "examples": [
+   {
+    "title": "Longest Common Subsequence",
+    "why": "On a match take the diagonal plus one, otherwise the better of dropping a character from either string."
+   },
+   {
+    "title": "Palindromic Substrings",
+    "why": "Mark dp[i][j] true when the ends match and the inside is a palindrome, and count the trues."
+   },
+   {
+    "title": "Longest Palindromic Substring",
+    "why": "A substring is a palindrome if its ends match and the inside already is one."
+   },
+   {
+    "title": "Distinct Subsequences",
+    "why": "Count the ways to match t inside s: use the character or skip it."
+   }
+  ]
+ },
+ "Tries": {
+  "what": "A tree where each edge is one character, so words that share a prefix share a path. Looking up a prefix costs its length, however many words are stored.",
+  "signs": [
+   "The word \"prefix\" anywhere in the statement.",
+   "Autocomplete, spell check, or a dictionary with search.",
+   "Searching a grid for many words at once.",
+   "Wildcards like '.' in searches."
+  ],
+  "remember": "A prefix question points to a trie.",
+  "examples": [
+   {
+    "title": "Implement Trie (Prefix Tree)",
+    "why": "The basic structure: insert, search, and startsWith by walking one character per node."
+   },
+   {
+    "title": "Design Add and Search Words Data Structure",
+    "why": "A trie where '.' branches into every child."
+   },
+   {
+    "title": "Longest Word in Dictionary",
+    "why": "Insert every word, then keep the longest one whose every prefix is also a word."
+   },
+   {
+    "title": "Replace Words",
+    "why": "Walk each word down the trie and stop at the first stored root."
+   }
+  ]
+ },
+ "Bit Manipulation": {
+  "what": "Treat numbers as rows of bits. XOR cancels equal values, AND and shifts test or clear bits, and a mask can stand in for a small set.",
+  "signs": [
+   "\"Every number appears twice except one\".",
+   "Powers of two, counting set bits, or flipping bits.",
+   "Doing it with no extra space, or without + or -.",
+   "Subsets of a small set, which can be stored as an int."
+  ],
+  "remember": "x ^ x = 0, and x & (x - 1) clears the lowest set bit.",
+  "examples": [
+   {
+    "title": "Single Number",
+    "why": "XOR everything: pairs cancel and the single value is left."
+   },
+   {
+    "title": "Number of 1 Bits",
+    "why": "Repeatedly do n & (n - 1) and count how many times until zero."
+   },
+   {
+    "title": "Counting Bits",
+    "why": "The bit count of i is the count of i >> 1 plus its lowest bit."
+   },
+   {
+    "title": "Missing Number",
+    "why": "XOR the indices with the values; the one without a partner is the missing number."
+   }
+  ]
+ },
+ "Greedy": {
+  "what": "At every step take the choice that looks best right now, when you can argue it never hurts the final answer. No table and no backtracking.",
+  "signs": [
+   "\"Minimum number of...\" where sorting seems to make the choice obvious.",
+   "Scheduling, jumping, or reaching an end.",
+   "A local rule that you can defend with an exchange argument.",
+   "A DP that feels like overkill."
+  ],
+  "remember": "Sort, take the obvious best, then try to break it with a counter-example.",
+  "examples": [
+   {
+    "title": "Jump Game",
+    "why": "Track the farthest reachable index; if you fall behind it, you are stuck."
+   },
+   {
+    "title": "Gas Station",
+    "why": "If the tank goes negative, the start must be after that point, so restart there."
+   },
+   {
+    "title": "Best Time to Buy and Sell Stock II",
+    "why": "Take every rise: add each positive day-to-day difference."
+   },
+   {
+    "title": "Assign Cookies",
+    "why": "Sort both lists and give each child the smallest cookie that satisfies them."
+   }
+  ]
+ },
+ "Matrix / Grid": {
+  "what": "A 2D array handled by coordinates: neighbours from a list of directions, layers, diagonals, and in-place changes.",
+  "signs": [
+   "Rotate, spiral, transpose or set rows and columns.",
+   "\"In place\" on a matrix.",
+   "Searching a matrix that is sorted by rows or columns.",
+   "Simulations step by step on a board."
+  ],
+  "remember": "Keep a directions list, and check the bounds first.",
+  "examples": [
+   {
+    "title": "Rotate Image",
+    "why": "Transpose the matrix, then reverse each row."
+   },
+   {
+    "title": "Spiral Matrix",
+    "why": "Walk the top, right, bottom, then left edges and shrink the four boundaries."
+   },
+   {
+    "title": "Set Matrix Zeroes",
+    "why": "Use the first row and column as markers so you need no extra space."
+   },
+   {
+    "title": "Search a 2D Matrix",
+    "why": "Treat the grid as one sorted list and binary search on the flat index."
+   }
+  ]
+ },
+ "Math & Number Theory": {
+  "what": "Use properties of numbers (divisibility, gcd, primes, modulo, digits) to replace a long simulation with a formula or a sieve.",
+  "signs": [
+   "The numbers are too large to loop over.",
+   "\"Return the answer modulo 10^9 + 7.\"",
+   "Primes, divisors, gcd or lcm.",
+   "Digits, bases, or a sequence that might cycle."
+  ],
+  "remember": "If brute force counts up to n, look for a formula; if numbers overflow, think modulo.",
+  "examples": [
+   {
+    "title": "Count Primes",
+    "why": "A sieve crosses out multiples of each prime, far faster than testing every number."
+   },
+   {
+    "title": "Happy Number",
+    "why": "Repeated digit-square sums either reach 1 or cycle, so detect the cycle."
+   },
+   {
+    "title": "Pow(x, n)",
+    "why": "Square the base and halve the exponent, so it takes log n steps."
+   },
+   {
+    "title": "Excel Sheet Column Number",
+    "why": "It is just base 26 with letters for digits."
+   }
+  ]
+ }
+}
