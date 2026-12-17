@@ -1,0 +1,194 @@
+"""Interview experiences (LeetCode Discuss) and engineering blog posts (Hacker News), filtered for quality and archived in the app database (title, link and a short excerpt, never the full post).
+
+Only public read endpoints are called, and nothing about the user or their practice is sent."""
+
+import json
+import math
+import re
+import threading
+import time
+import urllib.parse
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from typing import Any, Dict, List, Optional
+
+from api import db
+
+LEETCODE = "https://leetcode.com/graphql/"
+HN = "https://hn.algolia.com/api/v1/search_by_date"
+MAX_AGE_DAYS = 400
+KEEP = 40  # most items taken from one fetch
+MAX_STORED = 2000  # per kind, a couple of MB at most; the oldest posts are dropped beyond this
+
+LIST_QUERY = """query($orderBy: ArticleOrderByEnum, $keywords: [String]!, $tagSlugs: [String!], $skip: Int, $first: Int) {
+  ugcArticleDiscussionArticles(orderBy: $orderBy, keywords: $keywords, tagSlugs: $tagSlugs, skip: $skip, first: $first) {
+    edges { node { topicId title slug createdAt tags { slug } reactions { count reactionType } } } } }"""
+BODY_QUERY = """query($topicId: ID) { ugcArticleDiscussionArticle(topicId: $topicId) { content } }"""
+
+AREAS = {
+    "DSA": r"\b(dsa|leetcode|array|string|tree|graph|dynamic programming|binary search|linked list|heap|sliding window|time complexity|coding round)\b",
+    "LLD": r"\b(lld|low[- ]level design|machine coding|object[- ]oriented|ood|class diagram|design patterns?)\b",
+    "HLD": r"\b(hld|high[- ]level design|system design|scalab\w+|sharding|microservices?|distributed)\b",
+}
+JUNK_TITLE = re.compile(r"\b(referral|refer me|buddy|partner|resume review|roast|compensation|salary|offer comparison|which offer|should i|blind 75|cheat ?sheet|list of|questions? list|compiled|premium|discount|giveaway|help me|advice)\b", re.I)
+SELLING = re.compile(r"(t\.me/|telegram|whatsapp|topmate|my course|enroll|dm me|use code)", re.I)
+ROUNDS = re.compile(r"\b(round\s*\d|\d(st|nd|rd|th)\s+round|(first|second|third|final)\s+round|phone screen|onsite|on-site|bar raiser|hiring manager)\b", re.I)
+EMOJI = re.compile("[⌀-⏿☀-➿⬀-⯿️‍\U0001f000-\U0001faff]")
+
+
+def clean(text: str) -> str:
+    return re.sub(r"\s+", " ", EMOJI.sub("", text or "")).strip()
+
+
+def _json(url: str, payload: Optional[dict] = None) -> Any:
+    req = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode() if payload is not None else None,
+        headers={"User-Agent": "Mozilla/5.0 (compatible; feed-reader)", "Content-Type": "application/json", "Referer": "https://leetcode.com/discuss/"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        return json.load(r)
+
+
+def judge_experience(title: str, body: str, votes: int, tags: List[str]) -> Optional[Dict[str, Any]]:
+    """None if the post isn't worth reading, otherwise its areas, a quality score and an excerpt."""
+    text = clean(re.sub(r"```.*?```|!\[.*?\]\(.*?\)|https?://\S+|[#*_>`|]", " ", body.replace("\\n", "\n"), flags=re.S))
+    if JUNK_TITLE.search(title) or len(text) < 700 or len(SELLING.findall(body)) > 1:
+        return None
+    rounds = len(set(m.group(0).lower() for m in ROUNDS.finditer(text)))
+    areas = [name for name, pattern in AREAS.items() if re.search(pattern, text + " " + " ".join(tags), re.I)]
+    if not rounds or not areas:
+        return None
+    score = min(len(text), 5000) / 500 + 2 * min(rounds, 5) + 2 * len(areas) + 3 * math.log2(1 + max(votes, 0))
+    return {"areas": areas, "quality": round(score, 1), "excerpt": text[:280]}
+
+
+def fetch_experiences() -> List[Dict[str, Any]]:
+    def page(args):
+        order, skip = args
+        data = _json(LEETCODE, {"query": LIST_QUERY, "variables": {"orderBy": order, "keywords": ["interview experience"], "tagSlugs": ["interview"], "skip": skip, "first": 50}})
+        return [e["node"] for e in data["data"]["ugcArticleDiscussionArticles"]["edges"]]
+
+    with ThreadPoolExecutor(4) as pool:
+        pages = pool.map(page, [("MOST_VOTES", s) for s in (0, 50, 100, 150)] + [("MOST_RECENT", s) for s in (0, 50, 100)])
+        nodes = {n["topicId"]: n for p in pages for n in p}
+    now = time.time()
+    fresh = []
+    for n in nodes.values():
+        created = datetime.fromisoformat(n["createdAt"]).timestamp()
+        if now - created < MAX_AGE_DAYS * 86400 and not JUNK_TITLE.search(n["title"]):
+            n["created"] = created
+            n["votes"] = sum(r["count"] for r in n["reactions"] if r["reactionType"] == "UPVOTE") - sum(r["count"] for r in n["reactions"] if r["reactionType"] == "THUMBS_DOWN")
+            fresh.append(n)
+
+    def judge(n):
+        try:
+            body = _json(LEETCODE, {"query": BODY_QUERY, "variables": {"topicId": n["topicId"]}})["data"]["ugcArticleDiscussionArticle"]["content"]
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        verdict = judge_experience(n["title"], body or "", n["votes"], [t["slug"] for t in n["tags"]])
+        return verdict and {**verdict, "title": clean(n["title"]), "votes": n["votes"], "created": n["created"],
+                            "url": f"https://leetcode.com/discuss/post/{n['topicId']}/{urllib.parse.quote(n['slug'])}/"}
+
+    with ThreadPoolExecutor(6) as pool:
+        kept = [x for x in pool.map(judge, fresh[:250]) if x]
+    return sorted(kept, key=lambda x: x["quality"], reverse=True)[:KEEP]
+
+
+BLOG_TOPICS = re.compile(r"\b(postgres\w*|mysql|sqlite|databases?|redis|kafka|kubernetes|distributed|consensus|raft|latency|cach(e|ing)|sharding|replication|microservices?|system design|load balanc\w+|postmortem|concurrency|garbage collect\w+|jvm|java|b-?trees?|indexing|queues?|rate limit\w*|observability|api design)\b", re.I)
+OFF_TOPIC = re.compile(r"\b(show hn|ask hn|launch hn|llms?|gpt|claude|gemini|open-weight|breach|exposed|leaked|acquires?|raises|funding|layoffs?|outage)\b", re.I)
+# well known engineering blogs: a popular post from these counts even if the title has none of the topic words
+ENG_BLOGS = {"netflixtechblog.com", "engineering.fb.com", "blog.cloudflare.com", "github.blog", "slack.engineering", "dropbox.tech", "uber.com", "stripe.com", "shopify.engineering", "eng.lyft.com",
+             "figma.com", "discord.com", "jepsen.io", "brooker.co.za", "martin.kleppmann.com", "martinfowler.com", "planetscale.com", "clickhouse.com", "cockroachlabs.com", "tigerbeetle.com", "fly.io", "tailscale.com", "aws.amazon.com", "allthingsdistributed.com"}
+NOT_BLOGS = {"github.com", "twitter.com", "x.com", "youtube.com", "reddit.com", "news.ycombinator.com", "nytimes.com", "bloomberg.com", "reuters.com", "wsj.com", "theverge.com", "techcrunch.com", "arstechnica.com", "bbc.com", "cnbc.com", "arxiv.org"}
+
+
+def judge_blog(hit: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    url, title = hit.get("url") or "", hit.get("title") or ""
+    host = (urllib.parse.urlparse(url).hostname or "").removeprefix("www.")
+    if not url.startswith("https://") or not host or host in NOT_BLOGS or host.startswith("status.") or ".status." in host or OFF_TOPIC.search(title):
+        return None
+    if not (host in ENG_BLOGS or BLOG_TOPICS.search(title)):
+        return None
+    if (hit.get("points") or 0) < 80 or (hit.get("num_comments") or 0) < 15:
+        return None
+    return {"title": clean(title), "url": url, "site": host, "points": hit["points"], "comments": hit["num_comments"],
+            "created": hit["created_at_i"], "discussion": f"https://news.ycombinator.com/item?id={int(hit['objectID'])}"}
+
+
+def fetch_blogs() -> List[Dict[str, Any]]:
+    since = int(time.time()) - 120 * 86400
+
+    def page(n):
+        query = urllib.parse.urlencode({"tags": "story", "numericFilters": f"points>80,created_at_i>{since}", "hitsPerPage": 1000, "page": n})
+        return _json(f"{HN}?{query}")
+
+    first = page(0)
+    hits = first["hits"] + [h for n in range(1, min(first.get("nbPages", 1), 6)) for h in page(n)["hits"]]
+    kept = {b["url"]: b for b in map(judge_blog, hits) if b}
+    return sorted(kept.values(), key=lambda b: b["created"], reverse=True)[:KEEP]
+
+
+def store(kind: str, items: List[Dict[str, Any]]) -> None:
+    rank = "quality" if kind == "experiences" else "created"
+    with db.connect(shared=True) as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO feed_items (url, kind, title, created, rank, data) VALUES (?, ?, ?, ?, ?, ?)",
+            [(x["url"], kind, x["title"], x["created"], x[rank], json.dumps(x)) for x in items],
+        )
+        conn.execute(
+            "DELETE FROM feed_items WHERE kind = ? AND url NOT IN (SELECT url FROM feed_items WHERE kind = ? ORDER BY created DESC LIMIT ?)",
+            (kind, kind, MAX_STORED),
+        )
+
+
+def load(search: str = "") -> Dict[str, Any]:
+    out: Dict[str, Any] = {"updated": float(db.get_setting("feed.updated", "0", shared=True))}
+    for kind in ("experiences", "blogs"):
+        rows = db.query(
+            "SELECT data FROM feed_items WHERE kind = ? AND (? = '' OR instr(lower(data), lower(?)) > 0) ORDER BY rank DESC",
+            kind, search.strip(), search.strip(), shared=True,
+        )
+        out[kind] = [json.loads(r["data"]) for r in rows]
+    return out
+
+
+def refresh() -> List[str]:
+    """Fetch both feeds and add what is new to the archive. Returns the error messages."""
+    errors = []
+    for kind, name, fetch in (("experiences", "LeetCode", fetch_experiences), ("blogs", "Hacker News", fetch_blogs)):
+        try:
+            items = fetch()
+            if items:
+                store(kind, items)
+            else:
+                errors.append(f"{name} returned nothing that passed the filter.")
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            errors.append(f"Could not reach {name}: {e}")
+    if len(errors) < 2:
+        db.set_setting("feed.updated", time.time(), shared=True)
+    return errors
+
+
+_lock = threading.Lock()
+last_errors: List[str] = []
+
+
+def refreshing() -> bool:
+    return _lock.locked()
+
+
+def refresh_async() -> bool:
+    """Refresh in a background thread so nobody waits on the network. False if one is already running."""
+    if not _lock.acquire(blocking=False):
+        return False
+
+    def work():
+        try:
+            last_errors[:] = refresh()
+        finally:
+            _lock.release()
+
+    threading.Thread(target=work, daemon=True, name="feed-refresh").start()
+    return True

@@ -1,0 +1,264 @@
+import re
+import time
+
+import pytest
+from starlette.applications import Starlette
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+from starlette.testclient import TestClient
+
+from api import auth, db, mailer, users
+from ui import account
+
+
+@pytest.fixture
+def mails(monkeypatch):
+    sent = []
+    monkeypatch.setattr(mailer, "send", lambda to, template, **v: sent.append((to, template, v)) or True)
+    auth._fails.clear()
+    return sent
+
+
+@pytest.fixture
+def client(tmp_path, monkeypatch, mails):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "shared.db"))
+    monkeypatch.setattr(auth, "hash_password", lambda p: "plain:" + p)  # bcrypt is slow on purpose; it has its own test
+    monkeypatch.setattr(auth.bcrypt, "checkpw", lambda p, h: h.decode() == "plain:" + p.decode())
+    who = Route("/who", lambda request: JSONResponse({"user": request.state.user, "ctx": users.current.get()}))
+    return TestClient(Starlette(routes=[who, *account.routes], middleware=account.middleware), follow_redirects=False)
+
+
+def signup(client, mails, email="a@b.co", password="correct horse"):
+    assert client.post("/auth/register", json={"email": email, "password": password}).status_code == 200
+    return mails[-1][2]["code"]
+
+
+def test_passwords_are_stored_as_real_bcrypt_hashes():
+    h = auth.hash_password("secret-pass")
+    assert h.startswith("$2") and "secret-pass" not in h
+    assert auth.bcrypt.checkpw(b"secret-pass", h.encode()) and not auth.bcrypt.checkpw(b"nope", h.encode())
+
+
+def test_jwt_expires_after_ten_minutes_and_rejects_tampering(client):
+    token = auth.make_jwt({"id": 7, "email": "a@b.co"})
+    claims = auth.read_jwt(token)
+    assert claims["sub"] == "7" and claims["exp"] - claims["iat"] == 600
+    old = auth.make_jwt({"id": 7, "email": "a@b.co"}, now=time.time() - 601)
+    with pytest.raises(auth.AuthError, match="expired"):
+        auth.read_jwt(old)
+    head, body, sig = token.split(".")
+    for bad in (f"{head}.{body}x.{sig}", f"{head}.{body}.{sig[:-2]}AA", "garbage", head + ".." + sig):
+        with pytest.raises(auth.AuthError):
+            auth.read_jwt(bad)
+    none_alg = auth._b64(b'{"alg":"none","typ":"JWT"}')
+    with pytest.raises(auth.AuthError):
+        auth.read_jwt(f"{none_alg}.{body}.")
+
+
+def test_signup_needs_the_emailed_code_then_signs_in_with_cookies(client, mails):
+    assert client.get("/who").status_code == 401
+    code = signup(client, mails)
+    assert mails[-1][1] == "verify" and re.fullmatch(r"\d{6}", code)
+    assert client.post("/auth/login", json={"email": "a@b.co", "password": "correct horse"}).status_code == 403  # not confirmed yet
+    ok = client.post("/auth/verify", json={"email": "a@b.co", "code": code})
+    assert ok.status_code == 200 and {"access_token", "refresh_token", "expires_in"} <= set(ok.json())
+    assert client.get("/who").json()["user"] == 1 and client.get("/auth/me").json()["email"] == "a@b.co"
+    assert [m[1] for m in mails] == ["verify", "welcome"]  # the 403 login did not mail again: a code had just gone out
+
+
+def test_wrong_codes_lock_the_code_after_five_tries(client, mails):
+    code = signup(client, mails)
+    wrong = "000000" if code != "000000" else "111111"
+    for _ in range(5):
+        assert client.post("/auth/verify", json={"email": "a@b.co", "code": wrong}).json()["error"] == "That code is not right."
+    assert client.post("/auth/verify", json={"email": "a@b.co", "code": code}).status_code == 429
+
+
+def test_a_new_code_cannot_be_requested_every_second(client, mails):
+    signup(client, mails)
+    r = client.post("/auth/resend", json={"email": "a@b.co"})
+    assert r.status_code == 429 and "Wait" in r.json()["error"]
+
+
+def test_registering_a_taken_email_says_the_same_thing_and_warns_the_owner(client, mails):
+    client.post("/auth/verify", json={"email": "a@b.co", "code": signup(client, mails)})
+    auth._fails.clear()
+    r = client.post("/auth/register", json={"email": "A@B.co", "password": "another one"})
+    assert r.status_code == 200 and r.json() == {"ok": True} and mails[-1][1] == "already_registered"
+    assert client.post("/auth/login", json={"email": "a@b.co", "password": "another one"}).status_code == 401  # password was not replaced
+
+
+def test_password_rules_and_bad_email(client):
+    assert client.post("/auth/register", json={"email": "nope", "password": "long enough"}).status_code == 400
+    assert client.post("/auth/register", json={"email": "a@b.co", "password": "short"}).status_code == 400
+    assert client.post("/auth/register", json={"email": "a@b.co", "password": "x" * 73}).status_code == 400
+    assert client.post("/auth/register", content="email=a", headers={"content-type": "text/plain"}).status_code == 415
+
+
+def sign_in(client, mails):
+    client.post("/auth/verify", json={"email": "a@b.co", "code": signup(client, mails)})
+    return client.post("/auth/login", json={"email": "a@b.co", "password": "correct horse"}).json()
+
+
+def test_login_throttle(client, mails):
+    sign_in(client, mails)
+    for _ in range(8):
+        assert client.post("/auth/login", json={"email": "a@b.co", "password": "wrong"}).status_code == 401
+    assert client.post("/auth/login", json={"email": "a@b.co", "password": "correct horse"}).status_code == 429
+
+
+def test_refresh_gives_a_new_jwt_and_keeps_the_refresh_token_and_its_expiry(client, mails, monkeypatch):
+    first = sign_in(client, mails)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 3600)
+    second = client.post("/auth/refresh", json={"refresh_token": first["refresh_token"]}).json()
+    assert second["access_token"] != first["access_token"] and auth.read_jwt(second["access_token"])["exp"] - (now + 3600) > 590
+    assert second["refresh_token"] == first["refresh_token"]
+    assert abs(second["refresh_expires_in"] - (auth.REFRESH_TTL - 3600)) <= 2  # not a fresh day: still counted from sign-in
+
+
+def test_two_tabs_refreshing_together_both_succeed(client, mails):
+    first = sign_in(client, mails)
+    assert client.post("/auth/refresh", json={"refresh_token": first["refresh_token"]}).status_code == 200
+    assert client.post("/auth/refresh", json={"refresh_token": first["refresh_token"]}).status_code == 200
+
+
+def test_an_expired_refresh_token_forces_logout_and_clears_cookies(client, mails, monkeypatch):
+    sign_in(client, mails)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + auth.REFRESH_TTL + 5)
+    r = client.post("/auth/refresh")  # the browser sends the cookie, no body
+    assert r.status_code == 401 and "ended" in r.json()["error"]
+    assert 'li_access=""' in r.headers["set-cookie"] or "li_access=;" in r.headers["set-cookie"] or "Max-Age=0" in r.headers["set-cookie"]
+
+
+def test_the_session_is_not_extended_by_using_it(client, mails, monkeypatch):
+    first = sign_in(client, mails)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + auth.REFRESH_TTL - 100)  # almost out of time
+    assert client.post("/auth/refresh", json={"refresh_token": first["refresh_token"]}).status_code == 200
+    monkeypatch.setattr(time, "time", lambda: now + auth.REFRESH_TTL + 100)  # a day after sign-in, however busy the session was
+    assert client.post("/auth/refresh", json={"refresh_token": first["refresh_token"]}).status_code == 401
+
+
+def test_the_gate_reissues_an_expired_jwt_from_the_refresh_cookie(client, mails, monkeypatch):
+    sign_in(client, mails)
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 700)  # the JWT lapsed, the refresh token has most of its day left
+    r = client.get("/who", headers={"accept": "text/html"})
+    assert r.status_code == 200 and r.json() == {"user": 1, "ctx": 1}  # a page load or the event stream is not bounced to /login
+    assert "li_access=" in r.headers["set-cookie"] and "Max-Age=600" in r.headers["set-cookie"]
+    assert client.get("/who").status_code == 200  # and the new cookie works on its own
+    monkeypatch.setattr(time, "time", lambda: now + auth.REFRESH_TTL + 5)  # past the refresh token's day: now it is a real logout
+    client.cookies.delete("li_access", path="/")
+    r = client.get("/who", headers={"accept": "text/html"})
+    assert r.status_code == 307 and r.headers["location"].startswith("/login")
+    assert client.get("/who").status_code == 401
+
+
+def test_expired_access_token_without_a_refresh_cookie_is_refused_by_the_gate(client, mails, monkeypatch):
+    tokens = sign_in(client, mails)
+    client.cookies.clear()
+    now = time.time()
+    monkeypatch.setattr(time, "time", lambda: now + 601)
+    assert client.get("/who", headers={"authorization": "Bearer " + tokens["access_token"]}).status_code == 401
+
+
+def test_gate_redirects_pages_and_accepts_bearer_tokens(client, mails):
+    r = client.get("/who", headers={"accept": "text/html"})
+    assert r.status_code == 307 and r.headers["location"] == "/login?next=/who"
+    tokens = sign_in(client, mails)
+    client.cookies.clear()
+    assert client.get("/who").status_code == 401
+    assert client.get("/who", headers={"authorization": "Bearer " + tokens["access_token"]}).json() == {"user": 1, "ctx": 1}
+    assert client.get("/login").status_code == 200 and client.get("/login").text.startswith("<!doctype html>")
+
+
+def test_gradio_can_start_its_queue_before_anyone_signs_in():
+    # launch() calls /startup-events itself; if the gate refused it, every event in the app would wait in the queue forever
+    from starlette.testclient import TestClient as C
+
+    app = Starlette(routes=[Route("/startup-events", lambda request: JSONResponse(True))], middleware=account.middleware)
+    assert C(app).get("/startup-events").status_code == 200
+
+
+def test_logout_ends_the_session(client, mails):
+    tokens = sign_in(client, mails)
+    assert client.post("/auth/logout").status_code == 200
+    assert client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]}).status_code == 401
+
+
+def test_password_reset_signs_everyone_out(client, mails):
+    tokens = sign_in(client, mails)
+    auth._fails.clear()
+    assert client.post("/auth/forgot", json={"email": "nobody@b.co"}).json() == {"ok": True}  # same answer for an unknown address
+    assert not any(m[0] == "nobody@b.co" for m in mails)
+    client.post("/auth/forgot", json={"email": "a@b.co"})
+    assert mails[-1][1] == "reset"
+    assert client.post("/auth/reset", json={"email": "a@b.co", "code": "000000x", "password": "brand new pw"}).status_code == 400
+    r = client.post("/auth/reset", json={"email": "a@b.co", "code": mails[-1][2]["code"], "password": "brand new pw"})
+    assert r.status_code == 200 and mails[-1][1] == "password_changed"
+    assert client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]}).status_code == 401
+    auth._fails.clear()
+    assert client.post("/auth/login", json={"email": "a@b.co", "password": "brand new pw"}).status_code == 200
+
+
+def test_each_account_gets_its_own_database_and_the_first_inherits_the_old_one(tmp_path, monkeypatch):
+    monkeypatch.delenv("DB_PATH", raising=False)
+    monkeypatch.setattr(db, "DATA", tmp_path)
+    old = db.add_problem("coding", "Arrays", "Easy", "Old", "s", "m")  # written before accounts existed, to the shared file
+    db.execute("INSERT INTO users (email, pw_hash, verified, created) VALUES ('a@b.co', 'x', 1, 0)", shared=True)
+    auth.start_space(1, inherit=True)
+    auth.start_space(2)
+    token = users.current.set(1)
+    try:
+        assert [p["id"] for p in db.query("SELECT id FROM problems")] == [old]
+        assert db.query("SELECT COUNT(*) AS n FROM users")[0]["n"] == 0  # accounts are not copied into the user's file
+        db.add_problem("coding", "Trees", "Easy", "Mine", "s", "m")
+    finally:
+        users.current.reset(token)
+    token = users.current.set(2)
+    try:
+        assert db.query("SELECT id FROM problems") == []
+    finally:
+        users.current.reset(token)
+    assert len(db.query("SELECT id FROM problems", shared=True)) == 1 and (tmp_path / "users" / "2.db").exists()
+    db.set_setting("x", "shared", shared=True)
+    token = users.current.set(2)
+    try:
+        assert db.get_setting("x", "none") == "none" and db.get_setting("x", "none", shared=True) == "shared"
+    finally:
+        users.current.reset(token)
+
+
+def test_templates_render_and_escape(monkeypatch):
+    from resources.emails import render
+
+    subject, text, html = render("verify", code="123456", email="a@b.co")
+    assert subject.startswith("123456") and "123456" in text and "letter-spacing" in html
+    assert "&lt;b&gt;" in render("generic", subject="s", heading="<b>", body="x")[2]
+    for name in ("login", "reset", "password_changed", "welcome", "already_registered"):
+        assert render(name, code="1", email="e@x.co")[0]
+
+
+def test_mailer_prints_instead_of_sending_without_smtp_host(monkeypatch, caplog):
+    monkeypatch.delenv("SMTP_HOST", raising=False)
+    assert mailer.send_raw("a@b.co", "Subject", "Body") is False and "Body" in caplog.text
+
+
+def test_mailer_speaks_smtp(monkeypatch):
+    log = []
+
+    class Fake:
+        def __init__(self, host, port, timeout): log.append(("connect", host, port))
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self): log.append("starttls")
+        def login(self, u, p): log.append(("login", u))
+        def send_message(self, m): log.append(("send", m["To"], m["Subject"], m.get_body(("plain",)).get_content().strip(), m.get_body(("html",)) is not None))
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", Fake)
+    for k, v in {"SMTP_HOST": "smtp.test", "SMTP_PORT": "2525", "SMTP_USER": "u", "SMTP_PASSWORD": "p", "SMTP_FROM": "me@test"}.items():
+        monkeypatch.setenv(k, v)
+    assert mailer.send("a@b.co", "verify", code="654321") is True
+    assert log[:3] == [("connect", "smtp.test", 2525), "starttls", ("login", "u")] and log[3][:2] == ("send", "a@b.co") and log[3][4]

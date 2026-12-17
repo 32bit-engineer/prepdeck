@@ -1,0 +1,106 @@
+"""User-defined problem lists. A problem is referenced as 'bank:<slug>' (problem bank) or 'problem:<id>' (generated)."""
+
+import html
+import sqlite3
+import time
+from typing import Any, Dict, List
+
+from starlette.responses import JSONResponse
+from starlette.routing import Route
+
+from api import bank, db
+
+
+def canonical(ref: str) -> str:
+    """One reference per problem: an opened bank problem has a history id too, and must not be listed twice."""
+    kind, _, key = str(ref).partition(":")
+    if kind == "bank" and bank.get(key):
+        return f"bank:{key}"
+    if kind == "problem" and key.isascii() and key.isdigit():
+        p = db.get_problem(int(key))
+        if p:
+            return f"bank:{p['bank_slug']}" if p["bank_slug"] else f"problem:{p['id']}"
+    raise ValueError("That problem no longer exists.")
+
+
+def overview(ref: str = "") -> List[Dict[str, Any]]:
+    rows = db.query(
+        """SELECT l.id, l.name, COUNT(i.ref) AS count, COALESCE(MAX(i.ref = ?), 0) AS has
+           FROM lists l LEFT JOIN list_items i ON i.list_id = l.id GROUP BY l.id ORDER BY l.created, l.id""", ref)
+    return [{**r, "has": bool(r["has"])} for r in rows]
+
+
+def create(name: str) -> int:
+    name = " ".join(str(name or "").split())[:60]
+    if not name:
+        raise ValueError("Give the list a name.")
+    try:
+        return db.execute("INSERT INTO lists (name, created) VALUES (?,?)", name, time.time())
+    except sqlite3.IntegrityError:
+        raise ValueError(f'You already have a list called "{name}".')
+
+
+def delete(list_id: int) -> None:
+    with db.connect() as con:
+        con.execute("DELETE FROM list_items WHERE list_id = ?", (list_id,))
+        con.execute("DELETE FROM lists WHERE id = ?", (list_id,))
+
+
+def put(list_id: int, ref: str, on: bool) -> None:
+    if not db.query("SELECT 1 FROM lists WHERE id = ?", list_id):
+        raise ValueError("That list no longer exists.")
+    if on:
+        db.execute("INSERT OR IGNORE INTO list_items VALUES (?,?,?)", list_id, canonical(ref), time.time())
+    else:
+        db.execute("DELETE FROM list_items WHERE list_id = ? AND ref = ?", list_id, ref)
+
+
+def items(list_id: int) -> List[Dict[str, Any]]:
+    """The problems in a list, newest first. Ones that no longer exist are left out."""
+    solved_slugs = bank.solved()
+    out = []
+    for r in db.query("SELECT ref FROM list_items WHERE list_id = ? ORDER BY added DESC, rowid DESC", list_id):
+        kind, _, key = r["ref"].partition(":")
+        if kind == "bank":
+            p = bank.get(key)
+            if p:
+                out.append({"ref": r["ref"], "title": p["title"], "difficulty": p["difficulty"], "solved": key in solved_slugs, "act": "solve", "key": key})
+        else:
+            p = db.get_problem(int(key))
+            if p:
+                ok = db.query("""SELECT 1 FROM submissions s JOIN attempts a ON a.id = s.attempt_id
+                                 WHERE a.problem_id = ? AND s.verdict LIKE '%Accepted%' LIMIT 1""", p["id"])
+                out.append({"ref": r["ref"], "title": p["title"], "difficulty": p["difficulty"], "solved": bool(ok), "act": "retry", "key": key})
+    return out
+
+
+def button_html(ref: str, title: str) -> str:
+    return f'<button type="button" class="add-list" data-list="{html.escape(ref)}" data-title="{html.escape(title)}">Add to list</button>'
+
+
+def read(request) -> JSONResponse:
+    try:
+        return JSONResponse(overview(canonical(request.query_params.get("ref", ""))))
+    except ValueError as err:
+        return JSONResponse({"error": str(err)}, 400)
+
+
+async def write(request) -> JSONResponse:
+    # JSON only: another website can't send this content type here without a preflight
+    if request.headers.get("content-type", "").split(";")[0] != "application/json":
+        return JSONResponse({"error": "Expected JSON."}, 415)
+    try:
+        body = await request.json()
+        ref = canonical(body["ref"])
+        if body.get("name") is not None:
+            put(create(body["name"]), ref, True)
+        else:
+            put(int(body["list_id"]), ref, bool(body["on"]))
+    except (KeyError, TypeError):
+        return JSONResponse({"error": "That request was incomplete."}, 400)
+    except ValueError as err:
+        return JSONResponse({"error": str(err)}, 400)
+    return JSONResponse(overview(ref))
+
+
+routes = [Route("/lists", read, methods=["GET"]), Route("/lists", write, methods=["POST"])]

@@ -1,0 +1,210 @@
+"""Sign-in for the whole site: the /login page, the /auth/* API, and a gate in front of everything else.
+
+The JWT and the refresh token travel as HttpOnly cookies (so the pages just work) and are also returned in the JSON, and a
+"Authorization: Bearer <jwt>" header is accepted too. The gate puts the user's id in request.state.user and in api.users.current;
+for Gradio events, which run later on another task, hook_gradio() copies it from the request that started the event.
+"""
+
+import inspect
+import json
+from pathlib import Path
+from urllib.parse import quote
+
+import gradio as gr
+from starlette.middleware import Middleware
+from starlette.requests import Request
+from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
+from starlette.routing import Route
+
+from api import auth, users
+
+ASSETS = Path(__file__).parent / "assets"
+ACCESS, REFRESH = "li_access", "li_refresh"
+
+
+def _cookies(response, secure: bool, tokens=None, refresh: bool = True):
+    if tokens:
+        response.set_cookie(ACCESS, tokens["access_token"], max_age=auth.ACCESS_TTL, httponly=True, samesite="lax", secure=secure, path="/")
+        if refresh:  # sent with every request (path /), so the server can re-issue an expired JWT without the page's help
+            response.set_cookie(REFRESH, tokens["refresh_token"], max_age=tokens.get("refresh_expires_in", auth.REFRESH_TTL), httponly=True, samesite="lax", secure=secure, path="/")
+            response.delete_cookie(REFRESH, path="/auth")  # where earlier versions kept it
+    else:
+        response.delete_cookie(ACCESS, path="/")
+        response.delete_cookie(REFRESH, path="/")
+        response.delete_cookie(REFRESH, path="/auth")
+    return response
+
+
+def _cookie(headers: dict, name: str) -> str:
+    return next((p.strip()[len(name) + 1:] for p in headers.get("cookie", "").split(";") if p.strip().startswith(name + "=")), "")
+
+
+def _identify(headers: dict):
+    """The user id behind a Bearer token or the access cookie, or None."""
+    token = headers.get("authorization", "")[7:] if headers.get("authorization", "").lower().startswith("bearer ") else ""
+    if not token:
+        token = _cookie(headers, ACCESS)
+    try:
+        return int(auth.read_jwt(token)["sub"]) if token else None
+    except (auth.AuthError, ValueError):
+        return None
+
+
+async def _body(request: Request) -> dict:
+    if "application/json" not in request.headers.get("content-type", ""):
+        raise auth.AuthError("Send JSON.", 415)
+    try:
+        data = await request.json()
+    except ValueError:
+        raise auth.AuthError("Send JSON.", 400)
+    return data if isinstance(data, dict) else {}
+
+
+def _endpoint(fn):
+    """Wrap a handler: AuthError becomes a JSON error with its status."""
+    async def handler(request: Request):
+        try:
+            return await fn(request)
+        except auth.AuthError as e:
+            response = JSONResponse({"error": str(e), "needs_code": e.status == 403}, status_code=e.status)
+            return _cookies(response, request.url.scheme == "https") if e.status == 401 and request.url.path == "/auth/refresh" else response
+    return handler
+
+
+def _where(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _signed_in(request: Request, tokens: dict) -> JSONResponse:
+    return _cookies(JSONResponse(tokens), request.url.scheme == "https", tokens)
+
+
+async def register(request):
+    data = await _body(request)
+    auth.register(str(data.get("email", "")), str(data.get("password", "")))
+    return JSONResponse({"ok": True})
+
+
+async def verify(request):
+    data = await _body(request)
+    return _signed_in(request, auth.verify(str(data.get("email", "")), str(data.get("code", ""))))
+
+
+async def login(request):
+    data = await _body(request)
+    return _signed_in(request, auth.login(str(data.get("email", "")), str(data.get("password", "")), _where(request)))
+
+
+async def refresh(request):
+    data = {}
+    try:
+        data = await _body(request)
+    except auth.AuthError:
+        pass  # the browser sends no body: its refresh token is in the cookie
+    token = data.get("refresh_token") or request.cookies.get(REFRESH, "")
+    return _signed_in(request, auth.refresh(str(token)))
+
+
+async def logout(request):
+    auth.logout(request.cookies.get(REFRESH, ""))
+    return _cookies(JSONResponse({"ok": True}), request.url.scheme == "https")
+
+
+async def resend(request):
+    auth.resend(str((await _body(request)).get("email", "")))
+    return JSONResponse({"ok": True})
+
+
+async def forgot(request):
+    auth.forgot(str((await _body(request)).get("email", "")))
+    return JSONResponse({"ok": True})
+
+
+async def reset(request):
+    data = await _body(request)
+    auth.reset(str(data.get("email", "")), str(data.get("code", "")), str(data.get("password", "")))
+    return JSONResponse({"ok": True})
+
+
+async def me(request):
+    uid = _identify({k.lower(): v for k, v in request.headers.items()})
+    user = auth.user_by_id(uid) if uid else None
+    if not user:
+        return JSONResponse({"error": "Not signed in."}, status_code=401)
+    token = request.headers.get("authorization", "")[7:] or request.cookies.get(ACCESS, "")
+    return JSONResponse({"email": user["email"], "exp": auth.read_jwt(token)["exp"]})
+
+
+async def login_page(request):
+    if _identify({k.lower(): v for k, v in request.headers.items()}):
+        return RedirectResponse("/")
+    return HTMLResponse((ASSETS / "login.html").read_text(), headers={"Cache-Control": "no-store"})
+
+
+routes = [Route("/login", login_page)] + [Route(f"/auth/{name}", _endpoint(fn), methods=["POST"]) for name, fn in
+          (("register", register), ("resend", resend), ("verify", verify), ("login", login), ("refresh", refresh), ("logout", logout), ("forgot", forgot), ("reset", reset))] + [Route("/auth/me", _endpoint(me))]
+
+
+class AuthGate:
+    """Everything except the login page and /auth/* needs a valid JWT. Pages send you to /login, other requests get a 401."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        path = scope.get("path", "")
+        # /startup-events is how Gradio's own launch() starts its event queue: it calls it before anyone can be signed in
+        if scope["type"] != "http" or path in ("/login", "/favicon.ico", "/startup-events") or path.startswith("/auth/"):
+            return await self.app(scope, receive, send)
+        headers = {k.decode().lower(): v.decode() for k, v in scope["headers"]}
+        uid, fresh = _identify(headers), None
+        if uid is None and _cookie(headers, REFRESH):
+            # the JWT lapsed but the one-day refresh token is still good: re-issue the JWT here, on whatever request this is
+            # (a page load, the event stream, an upload), and only force a sign-in once the refresh token has expired too
+            try:
+                fresh = auth.refresh(_cookie(headers, REFRESH))
+                uid = int(auth.read_jwt(fresh["access_token"])["sub"])
+            except (auth.AuthError, ValueError):
+                fresh = None
+        if uid is None:
+            page = scope["method"] == "GET" and "text/html" in headers.get("accept", "")
+            response = RedirectResponse("/login?next=" + quote(path, safe="/")) if page else JSONResponse({"detail": "Not signed in."}, status_code=401)
+            return await response(scope, receive, send)
+        scope.setdefault("state", {})["user"] = uid
+        token = users.current.set(uid)
+
+        async def send_with_cookie(message):
+            if fresh and message["type"] == "http.response.start":
+                carrier = _cookies(Response(), scope.get("scheme") == "https", fresh, refresh=False)
+                message = {**message, "headers": [*message.get("headers", []), *(h for h in carrier.raw_headers if h[0] == b"set-cookie")]}
+            await send(message)
+
+        try:
+            await self.app(scope, receive, send_with_cookie)
+        finally:
+            users.current.reset(token)
+
+
+middleware = [Middleware(AuthGate)]
+
+
+def hook_gradio() -> None:
+    """Gradio runs events on its own task, after the request that started them: give each event the user of that request."""
+    original = gr.Blocks.call_function
+    if getattr(original, "_signed_in", False):
+        return
+    names = list(inspect.signature(original).parameters)
+
+    async def call_function(self, *args, **kwargs):
+        given = dict(zip(names, (self, *args)), **kwargs)
+        req = given.get("requests")
+        req = req[0] if isinstance(req, list) else req
+        uid = getattr(getattr(getattr(req, "request", None), "state", None), "user", None)
+        token = users.current.set(uid)
+        try:
+            return await original(self, *args, **kwargs)
+        finally:
+            users.current.reset(token)
+
+    call_function._signed_in = True
+    gr.Blocks.call_function = call_function

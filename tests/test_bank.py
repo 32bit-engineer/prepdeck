@@ -1,0 +1,230 @@
+import datetime as dt
+import io
+import json
+import shutil
+import urllib.error
+
+import pytest
+
+from api import bank, db, runner
+
+
+def record(slug, starter, cases, description="Do the thing.", difficulty="Easy"):
+    return {"task_id": slug, "question_id": 1, "difficulty": difficulty, "tags": ["Array"], "problem_description": description,
+            "starter_code": starter, "input_output": [{"input": i, "output": o} for i, o in cases]}
+
+
+def py(signature):
+    return "class Solution:\n    def " + signature + ":\n        "
+
+
+ADD = record("two-sum", py("add(self, nums: List[int], k: int) -> int"), [(f"nums = [{i},1], k = 2", str(i + 3)) for i in range(20)] + [("nums = [1], k = 1", "None")])
+DEPTH = record("maximum-depth-of-binary-tree", py("maxDepth(self, root: Optional[TreeNode]) -> int"), [("root = [1,null,2]", "2")] * 6 + [("root = []", "0")] * 6)
+REVERSE = record("reverse-linked-list", py("reverse(self, head: Optional[ListNode]) -> Optional[ListNode]"), [("head = [1,2,3]", "[3, 2, 1]")] * 6 + [("head = []", "None"), ("head = [7]", "[7]")] * 3)
+
+
+@pytest.fixture
+def filled(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.setenv("BANK_DB", str(tmp_path / "bank.db"))
+    for part, rows in (("train", [ADD, DEPTH]), ("test", [REVERSE])):
+        (tmp_path / f"LeetCodeDataset-{part}.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    assert bank.build(str(tmp_path)) == 3
+
+
+def test_signature_becomes_a_java_method():
+    p = bank.convert(ADD)
+    assert "public int add(int[] nums, int k)" in p["starter"]
+
+
+def test_cases_with_an_impossible_expected_value_are_dropped():
+    assert len(bank.convert(ADD)["cases"]) == 20
+
+
+def test_a_stray_overflowing_case_does_not_change_the_signature():
+    cases = [(f"nums = [{i}], k = 1", str(i)) for i in range(30)] + [("nums = [99999999999], k = 1", "1")]
+    p = bank.convert(record("x", py("f(self, nums: List[int], k: int) -> int"), cases))
+    assert "int[] nums" in p["starter"] and len(p["cases"]) == 30
+
+
+def test_problems_with_several_right_answers_are_left_out():
+    assert bank.convert({**ADD, "problem_description": "If there are several, return any of them."}) is None
+    assert bank.convert({**ADD, "problem_description": "You can return the answer in any order."}) is not None
+
+
+def test_unsupported_signatures_are_left_out():
+    assert bank.convert({**ADD, "starter_code": py("f(self, p: 'HtmlParser') -> int")}) is None
+
+
+def test_dataset_values_are_never_evaluated(tmp_path):
+    marker = tmp_path / "pwned"
+    evil = f"nums = __import__('pathlib').Path({str(marker)!r}).touch(), k = 1"
+    assert bank.convert({**ADD, "input_output": [{"input": evil, "output": "1"}] * 20}) is None
+    assert not marker.exists()
+
+
+def test_statement_formatting():
+    out = bank.markdown("T", "Add them.\nExample 1:\n\nInput: a = 1\nOutput: 2\n\nConstraints:\n\n1 <= n <= 105")
+    assert "```text\nInput: a = 1\nOutput: 2\n```" in out and "`1 <= n <= 10^5`" in out
+
+
+def test_opening_a_problem_twice_reuses_the_history_row(filled):
+    first = bank.open_problem("two-sum")
+    assert bank.open_problem("two-sum") == first
+    p = db.get_problem(first)
+    assert p["bank_slug"] == "two-sum" and p["topic"] == "Prefix Sums / Hashing" and p["tests"].count(" => ") == 3
+    with pytest.raises(ValueError):
+        bank.open_problem("nope")
+
+
+def test_search(filled):
+    rows, total, _ = bank.search("reverse", "All", "All", 0)
+    assert total == 1 and rows[0]["slug"] == "reverse-linked-list"
+    assert bank.search("", "Hard", "All", 0)[1] == 0
+
+
+def test_ladder_progress_and_revisit(filled, monkeypatch):
+    monkeypatch.setattr(bank, "LADDERS", [{"name": "P", "spot": "", "idea": "", "trap": "", "warmup": ["two-sum"], "build": ["maximum-depth-of-binary-tree"], "disguised": ["reverse-linked-list"]}])
+    pid = bank.open_problem("maximum-depth-of-binary-tree")
+    attempt = db.add_attempt(pid, "m")
+    db.add_submission(attempt, "code", "Wrong answer 3/12")
+    assert bank.all_ladders()[0]["done"] == 0
+    db.add_submission(attempt, "code", "Accepted 12/12")
+    l = bank.all_ladders()[0]
+    assert (l["done"], l["total"], l["revisit"]["solved"]) == (1, 4, False)
+    db.execute("UPDATE submissions SET created_at = created_at - ?", 8 * 86400)
+    db.add_submission(attempt, "code", "Accepted 12/12")
+    assert bank.all_ladders()[0]["revisit"]["solved"]
+
+
+def test_every_ladder_has_candidates_for_each_stage():
+    assert len(bank.LADDERS) == 23
+    for l in bank.LADDERS:
+        assert l["warmup"] and len(l["build"]) >= 2 and l["disguised"], l["name"]
+
+
+def test_disguised_title_stays_hidden_until_solved(filled, monkeypatch):
+    from ui.problems import ladder_html
+
+    monkeypatch.setattr(bank, "LADDERS", [{"name": "P", "spot": "", "idea": "", "trap": "", "warmup": ["two-sum"], "build": ["maximum-depth-of-binary-tree"], "disguised": ["reverse-linked-list"]}])
+    assert "Disguised problem" in ladder_html("P") and "Reverse Linked List" not in ladder_html("P")
+
+
+needs_java = pytest.mark.skipif(bool(runner.unavailable()), reason="no JDK")
+
+
+@needs_java
+def test_submit_runs_every_case_on_trees(filled):
+    code = "public class Solution { public int maxDepth(TreeNode r) { return r == null ? 0 : 1 + Math.max(maxDepth(r.left), maxDepth(r.right)); } }"
+    assert "12/12 tests passed" in bank.submit(code, "maximum-depth-of-binary-tree")
+
+
+@needs_java
+def test_submit_runs_every_case_on_linked_lists(filled):
+    code = "public class Solution { public ListNode reverse(ListNode h) { ListNode p = null; while (h != null) { ListNode n = h.next; h.next = p; p = h; h = n; } return p; } }"
+    assert "12/12 tests passed" in bank.submit(code, "reverse-linked-list")
+
+
+@needs_java
+def test_wrong_code_shows_expected_and_actual(filled):
+    out = bank.submit("public class Solution { public int add(int[] nums, int k) { return 0; } }", "two-sum")
+    assert "0/20 tests passed" in out and "expected: 3" in out and out.count("FAIL") == 3
+
+
+@needs_java
+def test_run_uses_the_cases_in_the_box(filled):
+    code = "public class Solution { public int add(int[] nums, int k) { return nums[0] + nums[1] + k; } }"
+    assert "1/1 tests passed" in bank.run(code, "add([10,5], 1) => 16", "two-sum")
+    assert "isn't written in this problem's format" in bank.run(code, "add(oops, 1) => 2", "two-sum")
+
+
+def test_plan_tasks_point_at_real_problems_and_tick_off_when_solved(filled, monkeypatch):
+    from api import plan
+
+    monkeypatch.setattr(bank, "LADDERS", [{"name": "Sliding Window", "tag": "", "spot": "", "idea": "", "trap": "", "warmup": ["two-sum"], "build": [], "disguised": []}])
+    outline = {"summary": "", "phases": [{"title": "p", "goal": "", "items": [{"kind": "practice", "type": "coding", "topic": "Sliding Window", "difficulty": "Easy", "count": 2}]}]}
+    today = dt.date.today()
+    plan.save({"name": "n", "days": 30, "minutes": 90, "weekdays": plan.WEEKDAYS}, outline, today)
+    first, second = plan.tasks()
+    assert first["data"]["slug"] == "two-sum" and "slug" not in second["data"]
+    db.execute("UPDATE plan_tasks SET created = created - 60")
+    attempt = db.add_attempt(bank.open_problem("two-sum"), "m")
+    db.add_submission(attempt, "code", "Accepted 20/20")
+    plan.sync(today)
+    assert next(t for t in plan.tasks() if t["id"] == first["id"])["status"] == "done"
+
+
+def test_similar_problems_share_the_pattern_and_are_unsolved(filled, monkeypatch):
+    monkeypatch.setattr(bank, "LADDERS", [{"name": "P", "tag": "Array", "spot": "", "idea": "", "trap": "", "warmup": ["two-sum"], "build": [], "disguised": []}])
+    attempt = db.add_attempt(bank.open_problem("two-sum"), "m")
+    db.add_submission(attempt, "code", "Accepted 20/20")
+    [group] = bank.similar()
+    assert group["because"] == "Two Sum" and group["problems"] and "two-sum" not in [p["slug"] for p in group["problems"]]
+
+
+def test_every_ladder_has_a_pattern_guide():
+    from ui import problems
+    for l in bank.LADDERS:
+        g = problems.GUIDE[l["name"]]
+        assert g["what"] and g["remember"] and len(g["signs"]) >= 3 and len(g["examples"]) >= 3
+        assert g["what"][:20] in problems.guide_html(l["name"])
+    assert problems.guide_html("No such pattern") == ""
+
+
+# ---- first run: the bank is downloaded and built by the app itself
+
+class Served:
+    def __init__(self, data: bytes):
+        self.data, self.headers = io.BytesIO(data), {"Content-Length": str(len(data))}
+
+    def read(self, n=-1):
+        return self.data.read(n)
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return False
+
+
+@pytest.fixture
+def first_run(tmp_path, monkeypatch):
+    monkeypatch.setenv("BANK_DB", str(tmp_path / "data" / "bank.db"))
+    monkeypatch.delenv("BANK_AUTO_DOWNLOAD", raising=False)
+    monkeypatch.setattr(bank, "status", {"state": "idle", "message": ""})
+    return tmp_path
+
+
+def test_setup_downloads_and_builds_the_bank(first_run, monkeypatch):
+    files = {bank.DATASET.format("train"): "\n".join(map(json.dumps, [ADD, DEPTH])), bank.DATASET.format("test"): json.dumps(REVERSE)}
+    monkeypatch.setattr(bank.urllib.request, "urlopen", lambda url, timeout=0: Served(files[url].encode()))
+    assert bank.count() == 0
+    bank.setup()
+    assert bank.status["state"] == "ready" and bank.count() == 3
+    assert not (first_run / "data" / "bank-download").exists()  # the downloaded files are cleaned up
+
+
+def test_offline_first_start_says_so_and_can_be_retried(first_run, monkeypatch):
+    def offline(url, timeout=0):
+        raise urllib.error.URLError("no network")
+
+    monkeypatch.setattr(bank.urllib.request, "urlopen", offline)
+    bank.setup()
+    assert bank.status["state"] == "failed" and "internet" in bank.status["message"] and bank.count() == 0
+
+
+def test_a_damaged_download_is_discarded(first_run, monkeypatch):
+    monkeypatch.setattr(bank.urllib.request, "urlopen", lambda url, timeout=0: Served(b"not json at all"))
+    bank.setup()
+    assert bank.status["state"] == "failed" and not (first_run / "data" / "bank-download").exists()
+
+
+def test_auto_download_can_be_turned_off(first_run, monkeypatch):
+    monkeypatch.setenv("BANK_AUTO_DOWNLOAD", "0")
+    assert bank.ensure_async() == "failed" and "BANK_AUTO_DOWNLOAD" in bank.status["message"]
+
+
+def test_an_existing_bank_is_left_alone(filled, monkeypatch):
+    monkeypatch.setattr(bank, "status", {"state": "idle", "message": ""})
+    monkeypatch.setattr(bank.urllib.request, "urlopen", lambda *a, **k: pytest.fail("must not download"))
+    assert bank.ensure_async() == "ready"

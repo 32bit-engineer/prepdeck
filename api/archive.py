@@ -1,0 +1,185 @@
+"""Self-contained offline copies of articles: HTML with its stylesheets and images inlined, gzipped into the database.
+
+Pages are untrusted. They are only ever displayed through reader(), a sandboxed iframe that cannot run scripts."""
+
+import base64
+import gzip
+import html
+import ipaddress
+import json
+import re
+import socket
+import urllib.request
+from typing import Optional, Tuple
+from urllib.parse import urljoin, urlparse
+
+from markdown_it import MarkdownIt
+
+MAX_PAGE = 4_000_000
+MAX_CSS = 1_500_000
+MAX_IMAGES = 3_000_000
+MAX_IMAGE = 800_000
+AGENT = "Mozilla/5.0 (compatible; prepdeck)"
+
+
+class ArchiveError(Exception):
+    pass
+
+
+def _check_public(url: str) -> None:
+    """The server does the fetching, so a link must not be able to point it at this machine or the local network."""
+    parts = urlparse(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ArchiveError("Only http and https links can be saved.")
+    for info in socket.getaddrinfo(parts.hostname, None):
+        if not ipaddress.ip_address(info[4][0].split("%")[0]).is_global:
+            raise ArchiveError("That link points to a private address.")
+
+
+class _PublicRedirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_public(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_PublicRedirects)
+
+
+def fetch(url: str, limit: int) -> Tuple[bytes, str, str]:
+    """(body, content type, final url). Raises ArchiveError if it is larger than limit."""
+    _check_public(url)
+    with _opener.open(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=15) as r:
+        body = r.read(limit + 1)
+        if len(body) > limit:
+            raise ArchiveError("That file is too large to save.")
+        return body, r.headers.get_content_type(), r.geturl()
+
+
+def markdown_page(text: str, base: str = "") -> str:
+    body = MarkdownIt("commonmark", {"html": True}).enable("table").render(text)
+    return _document(f"<style>{READER_CSS}</style><article>{body}</article>", base)
+
+
+READER_CSS = """
+body { margin: 0; background: #141416; color: #e7e7ea; font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+article { max-width: 50rem; margin: 0 auto; padding: 1.5rem 1.5rem 4rem; }
+h1, h2, h3, h4 { line-height: 1.3; margin: 1.6em 0 .6em; } h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
+a { color: #6ea8ff; } img { max-width: 100%; height: auto; background: #fff; border-radius: 8px; }
+pre { background: #0f0f10; border: 1px solid #242428; border-radius: 8px; padding: .75rem 1rem; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; } :not(pre) > code { background: #232327; padding: .1em .35em; border-radius: 5px; font-size: .9em; }
+table { border-collapse: collapse; display: block; overflow-x: auto; } th, td { border: 1px solid #2d2d33; padding: .4rem .65rem; text-align: left; }
+blockquote { margin: 1em 0; padding: .1em 1em; border-left: 3px solid #2f7df6; color: #b9b9c0; }
+"""
+
+
+def _document(inner: str, base: str) -> str:
+    csp = "default-src 'none'; style-src 'unsafe-inline'; img-src data: https:; font-src data: https:; form-action 'none'; upgrade-insecure-requests"
+    base_tag = f'<base href="{html.escape(base)}" target="_blank">' if base else '<base target="_blank">'
+    return f'<!doctype html><html><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="{csp}">{base_tag}</head><body>{inner}</body></html>'
+
+
+def _attr(tag: str, name: str) -> Optional[str]:
+    m = re.search(rf"""\b{name}\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))""", tag, re.I)
+    return html.unescape(next(g for g in m.groups() if g is not None)) if m else None
+
+
+def _absolute_css(css: str, base: str) -> str:
+    return re.sub(r"""url\(\s*(['"]?)(?!data:)([^'")]+)\1\s*\)""", lambda m: f'url("{urljoin(base, m[2])}")', css).replace("</", "<\\/")
+
+
+def self_contained(page: str, url: str) -> str:
+    page = re.sub(r"<!--.*?-->", "", page, flags=re.S)
+    page = re.sub(r"<(script|noscript|iframe|object|template)\b.*?</\1\s*>", "", page, flags=re.S | re.I)
+    page = re.sub(r"<(?:base|meta|embed)\b[^>]*>", "", page, flags=re.I)
+    css_left = [MAX_CSS]
+
+    def stylesheet(m):
+        tag = m[0]
+        href = _attr(tag, "href")
+        if "stylesheet" not in (_attr(tag, "rel") or "").lower() or not href:
+            return ""
+        try:
+            body, _, final = fetch(urljoin(url, href), css_left[0])
+        except (ArchiveError, OSError, ValueError):
+            return ""
+        css_left[0] -= len(body)
+        return "<style>" + _absolute_css(body.decode("utf-8", "replace"), final) + "</style>"
+
+    page = re.sub(r"<link\b[^>]*>", stylesheet, page, flags=re.I)
+    images_left = [MAX_IMAGES]
+
+    def image(m):
+        tag = m[0]
+        src = _attr(tag, "src") or _attr(tag, "data-src")
+        if not src or src.startswith("data:") or images_left[0] <= 0:
+            return tag
+        full = urljoin(url, src)
+        try:
+            body, kind, _ = fetch(full, min(MAX_IMAGE, images_left[0]))
+            if not kind.startswith("image/"):
+                raise ArchiveError("not an image")
+            images_left[0] -= len(body)
+            full = f"data:{kind};base64," + base64.b64encode(body).decode()
+        except (ArchiveError, OSError, ValueError):
+            pass  # keep the remote link
+        alt = html.escape(_attr(tag, "alt") or "")
+        return f'<img src="{html.escape(full)}" alt="{alt}" style="max-width:100%;height:auto">'
+
+    page = re.sub(r"<img\b[^>]*>", image, page, flags=re.I)
+    page = re.sub(r"</?(?:!doctype|html|head|body)\b[^>]*>", "", page, flags=re.I)
+    return _document(page, url)
+
+
+def visible_text(page: str) -> str:
+    text = re.sub(r"<(style|script|svg)\b.*?</\1\s*>", " ", page, flags=re.S | re.I)
+    return " ".join(html.unescape(re.sub(r"<[^>]+>", " ", text)).split())
+
+
+def _leetcode_post(url: str, topic_id: str) -> str:
+    query = "query($t: ID!) { ugcArticleDiscussionArticle(topicId: $t) { title content } }"
+    req = urllib.request.Request(
+        "https://leetcode.com/graphql/", data=json.dumps({"query": query, "variables": {"t": topic_id}}).encode(),
+        headers={"User-Agent": AGENT, "Content-Type": "application/json", "Referer": "https://leetcode.com/"},
+    )
+    with urllib.request.urlopen(req, timeout=15) as r:
+        post = json.load(r)["data"]["ugcArticleDiscussionArticle"]
+    if not post or not post.get("content"):
+        raise ArchiveError("LeetCode did not return the text of this post. It may have been deleted.")
+    content = post["content"]
+    if "\n" not in content:
+        content = content.replace("\\n", "\n")
+    return markdown_page(f"# {post['title']}\n\n{content}\n\n---\n\n[Original post]({url})", url)
+
+
+def capture(url: str) -> str:
+    """A self-contained HTML document for the article at url."""
+    try:
+        m = re.match(r"https://leetcode\.com/discuss/(?:post|topic)/(\d+)", url)
+        if m:
+            return _leetcode_post(url, m[1])
+        body, kind, final = fetch(url, MAX_PAGE)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise ArchiveError(f"Could not download it: {e}")
+    if kind not in ("text/html", "application/xhtml+xml"):
+        raise ArchiveError(f"That link is a {kind} file, not an article.")
+    charset = re.search(rb"""charset=["']?([\w-]+)""", body[:2048])
+    try:
+        page = body.decode(charset[1].decode() if charset else "utf-8", "replace")
+    except LookupError:
+        page = body.decode("utf-8", "replace")
+    out = self_contained(page, final)
+    if len(visible_text(out)) < 400:
+        raise ArchiveError("This site builds its pages with JavaScript, so there is no text to save. Open the original instead.")
+    return out
+
+
+def pack(page: str) -> bytes:
+    return gzip.compress(page.encode(), 6)
+
+
+def unpack(blob: bytes) -> str:
+    return gzip.decompress(blob).decode()
+
+
+def reader(page: str) -> str:
+    return f'<iframe class="reader" sandbox="allow-popups allow-popups-to-escape-sandbox" referrerpolicy="no-referrer" srcdoc="{html.escape(page, quote=True)}"></iframe>'

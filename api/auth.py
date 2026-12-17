@@ -1,0 +1,303 @@
+"""Accounts: email + password (bcrypt), email OTP, a 10-minute JWT and a refresh token that is good for 1 day from sign-in.
+The refresh token is never extended: once its day is up the person has to sign in again. Until then an expired JWT is simply re-issued.
+
+Everything here lives in the shared database. Nothing in this module knows about HTTP; ui/account.py does the routes.
+"""
+
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import time
+from contextlib import closing
+from typing import Any, Dict, Optional
+
+import bcrypt
+
+from api import db, mailer
+
+ACCESS_TTL = 600  # seconds: the JWT
+REFRESH_TTL = 86400  # seconds: the refresh token, counted from sign-in and never extended
+OTP_TTL, OTP_TRIES, OTP_RESEND = 600, 5, 60
+EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}")
+_fails: Dict[str, list] = {}
+
+
+class AuthError(Exception):
+    def __init__(self, message: str, status: int = 400):
+        super().__init__(message)
+        self.status = status
+
+
+def _shared(sql: str, *args):
+    return db.query(sql, *args, shared=True)
+
+
+def _run(sql: str, *args) -> int:
+    return db.execute(sql, *args, shared=True)
+
+
+def secret() -> bytes:
+    """JWT_SECRET from .env, otherwise one random key generated on first use and kept in the shared database."""
+    key = os.getenv("JWT_SECRET") or db.get_setting("jwt.secret", "", shared=True)
+    if not key:
+        key = secrets.token_hex(32)
+        db.set_setting("jwt.secret", key, shared=True)
+    return key.encode()
+
+
+def _hash(value: str) -> str:
+    return hmac.new(secret(), value.encode(), hashlib.sha256).hexdigest()
+
+
+# ---- JWT (HS256) ----
+def _b64(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def _unb64(text: str) -> bytes:
+    return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
+
+
+def make_jwt(user: Dict[str, Any], now: Optional[float] = None) -> str:
+    now = int(now or time.time())
+    head = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
+    body = _b64(json.dumps({"sub": str(user["id"]), "email": user["email"], "iat": now, "exp": now + ACCESS_TTL, "jti": secrets.token_hex(8)}, separators=(",", ":")).encode())
+    sig = hmac.new(secret(), f"{head}.{body}".encode(), hashlib.sha256).digest()
+    return f"{head}.{body}.{_b64(sig)}"
+
+
+def read_jwt(token: str) -> Dict[str, Any]:
+    """The claims of a valid, unexpired token. Raises AuthError(401) otherwise."""
+    try:
+        head, body, sig = token.split(".")
+        good = hmac.new(secret(), f"{head}.{body}".encode(), hashlib.sha256).digest()
+        if json.loads(_unb64(head)).get("alg") != "HS256" or not hmac.compare_digest(good, _unb64(sig)):
+            raise ValueError
+        claims = json.loads(_unb64(body))
+    except (ValueError, TypeError, KeyError):
+        raise AuthError("Invalid token.", 401)
+    if claims.get("exp", 0) <= time.time():
+        raise AuthError("Token expired.", 401)
+    return claims
+
+
+# ---- passwords ----
+def check_password_rules(password: str) -> None:
+    if len(password) < 8:
+        raise AuthError("Use at least 8 characters for the password.")
+    if len(password.encode()) > 72:
+        raise AuthError("The password is too long (72 bytes at most).")
+
+
+def hash_password(password: str) -> str:
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+DUMMY = hash_password("x" * 12)  # compared against when the email is unknown, so timing doesn't reveal which emails exist
+
+
+def normalize(email: str) -> str:
+    email = (email or "").strip().lower()
+    if not EMAIL.fullmatch(email) or len(email) > 254:
+        raise AuthError("Enter a valid email address.")
+    return email
+
+
+def throttle(key: str, limit: int = 8, window: int = 600) -> None:
+    """Too many failures for this key (email, or email + address) in the window: refuse for a while."""
+    now = time.time()
+    hits = [t for t in _fails.get(key, []) if now - t < window]
+    if len(hits) >= limit:
+        raise AuthError("Too many attempts. Wait a few minutes and try again.", 429)
+    _fails[key] = hits
+
+
+def failed(key: str) -> None:
+    _fails.setdefault(key, []).append(time.time())
+
+
+# ---- one-time codes ----
+def send_otp(email: str, purpose: str, template: str) -> None:
+    """Email a fresh 6-digit code. One per minute per address and purpose."""
+    row = _shared("SELECT sent FROM otps WHERE email = ? AND purpose = ?", email, purpose)
+    if row and time.time() - row[0]["sent"] < OTP_RESEND:
+        raise AuthError(f"A code was just sent. Wait {int(OTP_RESEND - (time.time() - row[0]['sent']))} seconds to ask for another.", 429)
+    code = f"{secrets.randbelow(10**6):06d}"
+    _run("INSERT OR REPLACE INTO otps (email, purpose, hash, expires, tries, sent) VALUES (?,?,?,?,0,?)", email, purpose, _hash(f"{email}|{purpose}|{code}"), time.time() + OTP_TTL, time.time())
+    try:
+        mailer.send(email, template, code=code, minutes=OTP_TTL // 60)
+    except OSError as e:  # smtplib's errors are OSErrors too
+        mailer.log.error("Could not send the %s email: %s: %s", template, type(e).__name__, e)
+        _run("DELETE FROM otps WHERE email = ? AND purpose = ?", email, purpose)
+        raise AuthError("The email could not be sent. Try again in a moment.", 503)
+
+
+def check_otp(email: str, purpose: str, code: str) -> None:
+    row = _shared("SELECT * FROM otps WHERE email = ? AND purpose = ?", email, purpose)
+    code = re.sub(r"\D", "", code or "")
+    if not row or row[0]["expires"] < time.time():
+        raise AuthError("That code has expired. Ask for a new one.")
+    if row[0]["tries"] >= OTP_TRIES:
+        _run("DELETE FROM otps WHERE email = ? AND purpose = ?", email, purpose)
+        raise AuthError("Too many wrong codes. Ask for a new one.", 429)
+    if not hmac.compare_digest(row[0]["hash"], _hash(f"{email}|{purpose}|{code}")):
+        _run("UPDATE otps SET tries = tries + 1 WHERE email = ? AND purpose = ?", email, purpose)
+        raise AuthError("That code is not right.")
+    _run("DELETE FROM otps WHERE email = ? AND purpose = ?", email, purpose)
+
+
+# ---- sessions ----
+def issue(user: Dict[str, Any]) -> Dict[str, Any]:
+    """A new JWT and a new refresh token for this user (expired refresh tokens are cleaned up on the way)."""
+    now = time.time()
+    _run("DELETE FROM refresh_tokens WHERE expires < ?", now)
+    refresh = secrets.token_urlsafe(48)
+    _run("INSERT INTO refresh_tokens (hash, user_id, expires) VALUES (?,?,?)", _hash(refresh), user["id"], now + REFRESH_TTL)
+    return {"access_token": make_jwt(user, now), "expires_in": ACCESS_TTL, "refresh_token": refresh, "refresh_expires_in": REFRESH_TTL, "email": user["email"]}
+
+
+def refresh(token: str) -> Dict[str, Any]:
+    """Trade a live refresh token for a new JWT. The refresh token itself is unchanged and keeps its original expiry.
+    401 means it has expired (or was signed out): sign in again."""
+    row = _shared("SELECT * FROM refresh_tokens WHERE hash = ?", _hash(token or ""))
+    now = time.time()
+    if row and row[0]["expires"] <= now:
+        _run("DELETE FROM refresh_tokens WHERE hash = ?", row[0]["hash"])
+        row = []
+    account = _shared("SELECT * FROM users WHERE id = ? AND verified = 1", row[0]["user_id"]) if row else []
+    if not account:
+        raise AuthError("Your session has ended. Sign in again.", 401)
+    return {"access_token": make_jwt(account[0], now), "expires_in": ACCESS_TTL, "refresh_token": token,
+            "refresh_expires_in": max(1, int(row[0]["expires"] - now)), "email": account[0]["email"]}
+
+
+def logout(token: str) -> None:
+    _run("DELETE FROM refresh_tokens WHERE hash = ?", _hash(token or ""))
+
+
+# ---- accounts ----
+def register(email: str, password: str) -> None:
+    """Create the account (unverified) and email a code. An address that is already registered gets the same answer, and a notice."""
+    email = normalize(email)
+    check_password_rules(password)
+    throttle("reg:" + email, limit=5)
+    failed("reg:" + email)
+    row = _shared("SELECT * FROM users WHERE email = ?", email)
+    if row and row[0]["verified"]:
+        try:
+            mailer.send(email, "already_registered")
+        except OSError:
+            pass
+        return
+    if row:
+        _run("UPDATE users SET pw_hash = ? WHERE id = ?", hash_password(password), row[0]["id"])
+    else:
+        _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hash_password(password), time.time())
+    send_otp(email, "verify", "verify")
+
+
+def verify(email: str, code: str) -> Dict[str, Any]:
+    email = normalize(email)
+    throttle("otp:" + email, limit=15)
+    try:
+        check_otp(email, "verify", code)
+    except AuthError:
+        failed("otp:" + email)
+        raise
+    user = _shared("SELECT * FROM users WHERE email = ?", email)
+    if not user:
+        raise AuthError("That code has expired. Ask for a new one.")
+    first = not _shared("SELECT 1 FROM users WHERE verified = 1 LIMIT 1")
+    _run("UPDATE users SET verified = 1 WHERE id = ?", user[0]["id"])
+    start_space(user[0]["id"], inherit=first)
+    try:
+        mailer.send(email, "welcome")
+    except OSError:
+        pass  # the welcome note is a courtesy
+    return issue(user[0])
+
+
+def login(email: str, password: str, where: str = "") -> Dict[str, Any]:
+    email = normalize(email)
+    for key in ("login:" + email, f"login:{where}"):
+        throttle(key, limit=8 if "@" in key else 30)
+    row = _shared("SELECT * FROM users WHERE email = ?", email)
+    good = bcrypt.checkpw((password or "").encode()[:72], (row[0]["pw_hash"] if row else DUMMY).encode())
+    if not row or not good:
+        failed("login:" + email)
+        failed(f"login:{where}")
+        raise AuthError("Email or password is not right.", 401)
+    if not row[0]["verified"]:
+        try:
+            send_otp(email, "verify", "verify")
+        except AuthError:
+            pass  # a code went out a moment ago
+        raise AuthError("Confirm your email first: we sent you a code.", 403)
+    return issue(row[0])
+
+
+def resend(email: str) -> None:
+    """A new confirmation code for an account that is still waiting for one. Says nothing about whether the account exists."""
+    email = normalize(email)
+    if _shared("SELECT 1 FROM users WHERE email = ? AND verified = 0", email):
+        send_otp(email, "verify", "verify")
+
+
+def forgot(email: str) -> None:
+    """Email a reset code if the account exists. Says nothing either way."""
+    email = normalize(email)
+    throttle("forgot:" + email, limit=5)
+    failed("forgot:" + email)
+    if _shared("SELECT 1 FROM users WHERE email = ? AND verified = 1", email):
+        try:
+            send_otp(email, "reset", "reset")
+        except AuthError:
+            pass
+
+
+def reset(email: str, code: str, password: str) -> None:
+    email = normalize(email)
+    check_password_rules(password)
+    throttle("otp:" + email, limit=15)
+    try:
+        check_otp(email, "reset", code)
+    except AuthError:
+        failed("otp:" + email)
+        raise
+    user = _shared("SELECT id FROM users WHERE email = ? AND verified = 1", email)
+    if not user:
+        raise AuthError("That code has expired. Ask for a new one.")
+    _run("UPDATE users SET pw_hash = ? WHERE id = ?", hash_password(password), user[0]["id"])
+    _run("DELETE FROM refresh_tokens WHERE user_id = ?", user[0]["id"])  # every device signs in again
+    try:
+        mailer.send(email, "password_changed")
+    except OSError:
+        pass
+
+
+def start_space(user_id: int, inherit: bool = False) -> None:
+    """Create the user's own database. The first account to be confirmed takes over the data that existed before accounts did."""
+    target = db.DATA / "users" / f"{user_id}.db"
+    if target.exists() or os.getenv("DB_PATH"):
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    legacy = db.DATA / "interviews.db"
+    if inherit and legacy.exists():
+        with closing(sqlite3.connect(legacy)) as src, closing(sqlite3.connect(target)) as dst:
+            src.backup(dst)
+            for table in ("users", "refresh_tokens", "otps", "feed_items", "learn_pages"):  # accounts and shared content stay in the shared file
+                dst.execute(f"DELETE FROM {table}")
+            dst.execute("DELETE FROM settings WHERE key IN ('jwt.secret', 'feed.updated')")
+            dst.commit()
+    else:
+        sqlite3.connect(target).close()
+
+
+def user_by_id(user_id) -> Optional[Dict[str, Any]]:
+    rows = _shared("SELECT id, email FROM users WHERE id = ? AND verified = 1", user_id)
+    return rows[0] if rows else None

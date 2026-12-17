@@ -1,0 +1,1512 @@
+{
+ "dsa": [
+  [
+   "You need the longest substring with at most k distinct characters. Which technique fits first?",
+   "Sliding window with a frequency map",
+   [
+    "Binary search on the string",
+    "Union-Find",
+    "Topological sort"
+   ],
+   "The answer is a contiguous range and validity changes monotonically as the window grows or shrinks."
+  ],
+  [
+   "Time complexity of building a binary heap from n unsorted elements with bottom-up heapify?",
+   "O(n)",
+   [
+    "O(n log n)",
+    "O(log n)",
+    "O(n^2)"
+   ],
+   "Most nodes are near the leaves and sift down only a little, so the sum is linear."
+  ],
+  [
+   "Dijkstra's algorithm can give wrong answers when the graph has:",
+   "Negative edge weights",
+   [
+    "Cycles",
+    "Disconnected components",
+    "Parallel edges"
+   ],
+   "It finalizes a node when popped, which assumes no later edge can make that path cheaper."
+  ],
+  [
+   "Next greater element for every index of an array, in O(n):",
+   "Monotonic stack",
+   [
+    "Min-heap of size k",
+    "Prefix sums",
+    "Trie"
+   ],
+   "Each index is pushed once and popped once."
+  ],
+  [
+   "Count subarrays whose sum is exactly k, where values may be negative:",
+   "Prefix sums with a hash map of counts",
+   [
+    "Sliding window",
+    "Two pointers from both ends",
+    "Sort, then binary search"
+   ],
+   "Negatives break the monotonicity a sliding window needs. Count earlier prefixes equal to prefix - k."
+  ],
+  [
+   "'Minimum capacity to ship all packages within D days.' The key observation is:",
+   "Feasibility is monotonic in capacity, so binary search the answer",
+   [
+    "Sort packages by weight first",
+    "It is a 0/1 knapsack",
+    "Use BFS over the days"
+   ],
+   "If capacity C works, every capacity above C works too."
+  ],
+  [
+   "Which detects a cycle in a directed graph?",
+   "DFS tracking nodes on the current recursion path",
+   [
+    "DFS with only a global visited set",
+    "Counting edges and comparing with n - 1",
+    "Sorting nodes by degree"
+   ],
+   "Reaching a visited node is fine in a DAG. Reaching a node still on the current path is a cycle."
+  ],
+  [
+   "An LRU cache with O(1) get and put is usually built from:",
+   "Hash map + doubly linked list",
+   [
+    "Hash map + min-heap",
+    "Balanced BST",
+    "Two stacks"
+   ],
+   "The map finds the node and the list moves it to the front or evicts the tail in O(1)."
+  ],
+  [
+   "Inorder traversal of a valid BST produces:",
+   "Values in ascending order",
+   [
+    "Values in level order",
+    "Values in descending order of depth",
+    "A heap ordering"
+   ],
+   "Left subtree < node < right subtree, applied recursively."
+  ],
+  [
+   "In 0/1 knapsack with a 1D DP array, why iterate capacity from high to low?",
+   "So each item is used at most once",
+   [
+    "To reduce time complexity",
+    "To avoid integer overflow",
+    "Because weights are sorted"
+   ],
+   "Going upward would read states that already include the current item, which is unbounded knapsack."
+  ],
+  [
+   "Amortized cost of find with path compression and union by rank:",
+   "Nearly O(1), inverse Ackermann",
+   [
+    "O(n)",
+    "O(sqrt n)",
+    "O(n log n)"
+   ],
+   "The two optimizations together keep the trees almost flat."
+  ],
+  [
+   "A greedy solution passes the samples. What is the standard way to argue it is correct?",
+   "An exchange argument: any optimal solution can be transformed into the greedy one without getting worse",
+   [
+    "Show it runs in O(n log n)",
+    "Show it works on sorted input",
+    "Test it on the largest input"
+   ],
+   "Passing examples proves nothing for greedy. The exchange argument does."
+  ],
+  [
+   "Merge k sorted lists with N elements in total. A good time complexity is:",
+   "O(N log k) with a min-heap",
+   [
+    "O(N k^2)",
+    "O(N^2)",
+    "O(k log N) always"
+   ],
+   "The heap holds one head per list, so each of the N pops costs log k."
+  ],
+  [
+   "You need the k-th largest value in a stream that never ends. Keep:",
+   "A min-heap of size k",
+   [
+    "A max-heap of every value",
+    "A sorted array of every value",
+    "A stack of size k"
+   ],
+   "The smallest of the k largest sits on top, which is the answer."
+  ],
+  [
+   "BFS gives the shortest path only when:",
+   "All edges have the same weight",
+   [
+    "The graph is a tree",
+    "There are no cycles",
+    "Edge weights are positive"
+   ],
+   "BFS counts edges. With different weights, fewer edges can cost more."
+  ],
+  [
+   "A problem asks for all valid combinations and n is at most 15. That constraint hints at:",
+   "Backtracking or bitmask enumeration",
+   [
+    "Binary search",
+    "Union-Find",
+    "A monotonic queue"
+   ],
+   "Tiny n is a strong signal that exponential search is intended."
+  ],
+  [
+   "Detecting a cycle in a linked list with O(1) extra space uses:",
+   "Fast and slow pointers",
+   [
+    "A hash set",
+    "Recursion",
+    "Sorting the nodes"
+   ],
+   "If there is a loop, the fast pointer laps the slow one."
+  ],
+  [
+   "In binary search, `mid = (lo + hi) / 2` can be wrong in Java because:",
+   "lo + hi can overflow an int",
+   [
+    "Integer division is not allowed",
+    "mid must be a long",
+    "It never terminates"
+   ],
+   "Use lo + (hi - lo) / 2."
+  ],
+  [
+   "Task A must finish before B, and you need any valid order of all tasks. Use:",
+   "Topological sort",
+   [
+    "Dijkstra",
+    "Kruskal",
+    "Floyd-Warshall"
+   ],
+   "Dependencies form a directed graph and a valid order is a topological order."
+  ],
+  [
+   "A trie beats a hash set of words when you need to:",
+   "Query by prefix",
+   [
+    "Check exact membership only",
+    "Use less memory in every case",
+    "Count distinct words"
+   ],
+   "All words sharing a prefix share a path."
+  ],
+  [
+   "`x & (x - 1)` does what?",
+   "Clears the lowest set bit of x",
+   [
+    "Doubles x",
+    "Checks whether x is odd",
+    "Sets the highest bit"
+   ],
+   "It is the basis of bit counting and the power-of-two check."
+  ],
+  [
+   "Merging overlapping intervals usually starts by:",
+   "Sorting by start time",
+   [
+    "Sorting by length",
+    "Building a trie",
+    "Binary searching the answer"
+   ],
+   "After sorting, an interval can only overlap the one being built."
+  ],
+  [
+   "Your recursive DP is correct but times out, and the same arguments appear repeatedly. First fix:",
+   "Memoise on the arguments",
+   [
+    "Convert to BFS",
+    "Sort the input",
+    "Increase the stack size"
+   ],
+   "Overlapping subproblems are exactly what memoisation removes."
+  ],
+  [
+   "Lowest common ancestor in a BST can be found by:",
+   "Walking down until the two values fall on different sides",
+   [
+    "Sorting the tree",
+    "Running Dijkstra",
+    "Comparing subtree sizes"
+   ],
+   "While both values are smaller go left, while both are larger go right."
+  ],
+  [
+   "Trapping rain water with two pointers, you always move the pointer at:",
+   "The shorter wall",
+   [
+    "The taller wall",
+    "The left end",
+    "The higher index"
+   ],
+   "The shorter side bounds the water level, so its cell can be settled now."
+  ],
+  [
+   "Longest increasing subsequence in O(n log n) maintains:",
+   "The smallest possible tail for each length",
+   [
+    "A heap of all elements",
+    "Prefix sums",
+    "A union of intervals"
+   ],
+   "That array stays sorted, so each element is placed by binary search."
+  ],
+  [
+   "Counting islands in a grid is fundamentally:",
+   "Counting connected components",
+   [
+    "A shortest path problem",
+    "A knapsack problem",
+    "A topological sort"
+   ],
+   "DFS, BFS or Union-Find all work."
+  ],
+  [
+   "The space complexity of recursive DFS on a binary tree of height h is:",
+   "O(h)",
+   [
+    "O(1)",
+    "O(n log n)",
+    "O(2^h)"
+   ],
+   "The call stack holds one frame per level on the current path."
+  ],
+  [
+   "`LinkedHashMap` with access order enabled is a ready-made base for:",
+   "An LRU cache",
+   [
+    "A min-heap",
+    "A trie",
+    "A bloom filter"
+   ],
+   "It keeps entries in recency order and can evict the eldest."
+  ],
+  [
+   "Before coding in an interview, stating the brute force is valuable because:",
+   "It confirms you understood the problem and gives a baseline to improve",
+   [
+    "It is usually accepted as the answer",
+    "It saves writing tests",
+    "It avoids complexity analysis"
+   ],
+   "Interviewers want to see the path from working to good."
+  ]
+ ],
+ "lld": [
+  [
+   "A class computes invoices, formats them as PDF and emails them. Which principle is most directly violated?",
+   "Single responsibility",
+   [
+    "Liskov substitution",
+    "Interface segregation",
+    "Dependency inversion"
+   ],
+   "It has three unrelated reasons to change."
+  ],
+  [
+   "Square extends Rectangle and breaks callers that set width and height independently. This violates:",
+   "Liskov substitution",
+   [
+    "Open/closed",
+    "Single responsibility",
+    "Interface segregation"
+   ],
+   "A subtype must be usable wherever its base type is expected."
+  ],
+  [
+   "Adding a new payment method requires editing a switch in five classes. The best refactor:",
+   "Put each method behind a common interface and add a new implementation",
+   [
+    "Move the switch into a static utility",
+    "Make the classes singletons",
+    "Add a boolean flag per method"
+   ],
+   "Open for extension, closed for modification: new behavior arrives as a new class."
+  ],
+  [
+   "Two users try to book the last seat at the same moment. What must the design guarantee?",
+   "The check and the reservation happen atomically",
+   [
+    "The seat list is sorted",
+    "Each user gets their own Show object",
+    "Bookings are logged first"
+   ],
+   "A separate check-then-set is a race condition."
+  ],
+  [
+   "In a parking lot design, pricing rules change by city and season. Where should pricing live?",
+   "Behind a PricingStrategy interface injected into the billing flow",
+   [
+    "Inside the Vehicle class",
+    "As constants in ParkingSpot",
+    "In the ParkingLot constructor"
+   ],
+   "Rules that vary independently of the entities belong in a strategy."
+  ],
+  [
+   "When should you prefer composition over inheritance?",
+   "When behavior needs to vary or combine at runtime",
+   [
+    "When the subclass is truly a kind of the parent and never changes",
+    "Only for performance",
+    "Never in Java"
+   ],
+   "Inheritance fixes the combination at compile time and multiplies subclasses."
+  ],
+  [
+   "An elevator is IDLE, MOVING or MAINTENANCE and each reacts differently to the same request. A natural fit:",
+   "State pattern",
+   [
+    "Flyweight",
+    "Prototype",
+    "Facade"
+   ],
+   "Behavior depends on the current state and transitions are explicit."
+  ],
+  [
+   "In an LLD interview, what should you do before writing any class?",
+   "Clarify requirements and scope, and state what you will not build",
+   [
+    "Draw the database schema",
+    "Pick the design patterns",
+    "Write unit tests for edge cases"
+   ],
+   "A good design for the wrong problem scores poorly."
+  ],
+  [
+   "How should money amounts be represented?",
+   "Integer minor units or BigDecimal, with a currency",
+   [
+    "double",
+    "float with rounding at display time",
+    "String"
+   ],
+   "Binary floating point cannot represent most decimal fractions exactly."
+  ],
+  [
+   "A service does `new MySqlOrderRepository()` internally and cannot be unit tested. Apply:",
+   "Dependency inversion: depend on a repository interface and inject it",
+   [
+    "Singleton",
+    "Make the method static",
+    "Template method"
+   ],
+   "Injecting the abstraction lets tests pass a fake."
+  ],
+  [
+   "A client may retry `POST /payments` after a timeout. What prevents a double charge?",
+   "An idempotency key checked before processing",
+   [
+    "A larger thread pool",
+    "A synchronized getter",
+    "Returning 202"
+   ],
+   "The same key returns the original result and does not run the operation again."
+  ],
+  [
+   "Seats are held for 10 minutes during checkout. What is easy to forget?",
+   "Releasing the hold on expiry or payment failure",
+   [
+    "Sorting seats by row",
+    "Making Seat serializable",
+    "Adding a Builder"
+   ],
+   "Every temporary state needs a defined way out."
+  ],
+  [
+   "A `Notification` class has `sendEmail`, `sendSms`, `sendPush`, and Slack is next. Better:",
+   "A Channel interface with one implementation per channel",
+   [
+    "Add sendSlack to the class",
+    "A boolean per channel",
+    "Static helper methods"
+   ],
+   "New channels then arrive without editing existing code."
+  ],
+  [
+   "Clients of a `Printer` interface are forced to implement `fax()` they don't support. This violates:",
+   "Interface segregation",
+   [
+    "Dependency inversion",
+    "Single responsibility",
+    "Open/closed"
+   ],
+   "Split fat interfaces so clients depend only on what they use."
+  ],
+  [
+   "In Splitwise, simplifying who pays whom starts from:",
+   "Each person's net balance",
+   [
+    "The order expenses were added",
+    "The largest single expense",
+    "The group size"
+   ],
+   "Once you have net balances, match debtors with creditors."
+  ],
+  [
+   "A vending machine must not dispense before payment completes. The cleanest model is:",
+   "Explicit states with allowed transitions",
+   [
+    "A list of booleans",
+    "A global lock only",
+    "One big if-else in the UI"
+   ],
+   "Illegal actions become impossible to express in the wrong state."
+  ],
+  [
+   "A thread-safe counter used by many threads in Java should be:",
+   "AtomicLong or LongAdder",
+   [
+    "A plain long",
+    "A volatile long with ++",
+    "A static int"
+   ],
+   "volatile gives visibility, but ++ is still a read and a write."
+  ],
+  [
+   "An in-process rate limiter that allows short bursts but caps the average rate is:",
+   "Token bucket",
+   [
+    "Round robin",
+    "LRU",
+    "Two-phase commit"
+   ],
+   "Tokens accumulate up to the bucket size, which is the burst allowance."
+  ],
+  [
+   "A `User` object with only getters and setters, and all rules in `UserService`, is called:",
+   "An anemic domain model",
+   [
+    "A rich aggregate",
+    "A facade",
+    "A value object"
+   ],
+   "Invariants are easier to protect when behavior lives with the data."
+  ],
+  [
+   "`Money(100, INR)` compared by value and never modified is best modelled as:",
+   "An immutable value object",
+   [
+    "An entity with an id",
+    "A singleton",
+    "A mutable bean"
+   ],
+   "It has no identity beyond its values."
+  ],
+  [
+   "Two methods lock accounts A then B, and B then A. The risk is:",
+   "Deadlock",
+   [
+    "Starvation of the heap",
+    "Integer overflow",
+    "A cache miss"
+   ],
+   "Always acquire locks in one global order, for example by account id."
+  ],
+  [
+   "A logging framework that supports console, file and Kafka outputs at once needs:",
+   "A logger that writes to a list of appender implementations",
+   [
+    "One subclass of Logger per combination",
+    "A static file path",
+    "A recursive logger"
+   ],
+   "Outputs compose at runtime instead of multiplying subclasses."
+  ],
+  [
+   "An interviewer asks, 'What if we add EV charging spots?' A good design lets you:",
+   "Add a new spot type and its allocation rule with little change elsewhere",
+   [
+    "Rewrite ParkingLot",
+    "Add a flag to every method",
+    "Duplicate the service"
+   ],
+   "Extension questions test where you put the seams."
+  ],
+  [
+   "In an elevator system, choosing which car answers a call should be:",
+   "A replaceable scheduling strategy",
+   [
+    "Hard-coded in Button",
+    "A property of Floor",
+    "Decided by the UI"
+   ],
+   "Scheduling policy changes independently of how a car moves."
+  ],
+  [
+   "`equals()` is overridden but `hashCode()` is not. What breaks?",
+   "Lookups in HashMap and HashSet",
+   [
+    "Compilation",
+    "Serialization only",
+    "Sorting"
+   ],
+   "Equal objects must have equal hashes."
+  ],
+  [
+   "A cron-like scheduler needs to run the task due soonest. The natural structure is:",
+   "A priority queue keyed by next run time",
+   [
+    "A stack",
+    "A trie",
+    "A linked list in insertion order"
+   ],
+   "Peek gives the next task, and reinserting after a run is log n."
+  ],
+  [
+   "Repository interfaces exist mainly to:",
+   "Keep domain logic independent of the storage technology",
+   [
+    "Make SQL faster",
+    "Replace transactions",
+    "Avoid writing tests"
+   ],
+   "You can swap or fake persistence without touching business rules."
+  ],
+  [
+   "An order can be CREATED, PAID, SHIPPED or CANCELLED. Where is the rule 'a shipped order cannot be cancelled' enforced?",
+   "In the order's own state transition logic",
+   [
+    "In the frontend",
+    "In a nightly job",
+    "In the logger"
+   ],
+   "Invariants belong where every caller has to pass."
+  ],
+  [
+   "In a pub-sub design, a slow subscriber should not:",
+   "Block the publisher or other subscribers",
+   [
+    "Receive messages",
+    "Acknowledge messages",
+    "Have its own queue"
+   ],
+   "Give each subscriber its own buffer and apply backpressure or drop policy."
+  ],
+  [
+   "You have 35 minutes for a machine-coding round. The best order is:",
+   "A working core flow first, then extensions and edge cases",
+   [
+    "All classes fully, then wiring",
+    "Tests for everything first",
+    "UI first"
+   ],
+   "A runnable thin slice beats a beautiful half-built design."
+  ]
+ ],
+ "hld": [
+  [
+   "A read-heavy service has a 100:1 read to write ratio and the database is saturated. First lever to consider:",
+   "Caching and read replicas",
+   [
+    "Sharding by primary key",
+    "Moving to microservices",
+    "A message queue for reads"
+   ],
+   "They target reads directly and are far cheaper than sharding."
+  ],
+  [
+   "Why use consistent hashing for a distributed cache?",
+   "Adding or removing a node remaps only a small share of keys",
+   [
+    "It guarantees no hot keys",
+    "It makes reads strongly consistent",
+    "It removes the need for replication"
+   ],
+   "With modulo hashing, changing N remaps almost every key."
+  ],
+  [
+   "During a network partition, CAP says a system must choose between:",
+   "Consistency and availability",
+   [
+    "Latency and throughput",
+    "Durability and cost",
+    "Sharding and replication"
+   ],
+   "Partitions will happen, so the real choice is how to behave during one."
+  ],
+  [
+   "You must update the database and publish a Kafka event, and neither may be lost. Use:",
+   "Transactional outbox",
+   [
+    "Publish first, then write",
+    "Write first, then publish in a finally block",
+    "A distributed cache"
+   ],
+   "The event is stored in the same transaction as the data and relayed afterwards."
+  ],
+  [
+   "A popular cache key expires and thousands of requests hit the database at once. This is:",
+   "A cache stampede",
+   [
+    "Split brain",
+    "Head-of-line blocking",
+    "Write amplification"
+   ],
+   "Mitigate with request coalescing, locks, jittered TTLs or early refresh."
+  ],
+  [
+   "For a chat app, the usual way to push messages to online clients is:",
+   "Persistent WebSocket connections",
+   [
+    "Clients polling the database",
+    "DNS updates",
+    "Server-side cron"
+   ],
+   "Low latency, bidirectional, and no repeated connection setup."
+  ],
+  [
+   "In a news feed, fan-out on write becomes a problem when:",
+   "A user with millions of followers posts",
+   [
+    "Most users have few followers",
+    "Reads are rare",
+    "Posts are short"
+   ],
+   "One post triggers millions of writes. Hybrid designs fan out on read for those accounts."
+  ],
+  [
+   "Roughly how many requests per second is 100 million requests per day, on average?",
+   "About 1,200",
+   [
+    "About 100",
+    "About 12,000",
+    "About 1 million"
+   ],
+   "A day has about 86,400 seconds. Then plan for a peak of a few times the average."
+  ],
+  [
+   "A downstream service is timing out and your threads are piling up waiting on it. Add:",
+   "Timeouts plus a circuit breaker",
+   [
+    "More retries with no delay",
+    "A bigger connection pool only",
+    "A second load balancer"
+   ],
+   "Fail fast and stop sending traffic until it recovers. Unbounded retries make it worse."
+  ],
+  [
+   "Which is the riskiest shard key for an orders table?",
+   "Creation date",
+   [
+    "Hashed order id",
+    "Hashed customer id",
+    "Hashed merchant id plus order id"
+   ],
+   "All new writes go to the newest shard, creating a permanent hotspot."
+  ],
+  [
+   "A distributed rate limiter across 20 app servers most commonly keeps its counters in:",
+   "A shared fast store such as Redis, updated atomically",
+   [
+    "Each server's local memory only",
+    "The browser",
+    "A nightly batch job"
+   ],
+   "Local counters would allow roughly 20 times the limit."
+  ],
+  [
+   "Kafka gives ordering guarantees:",
+   "Within a single partition",
+   [
+    "Across all topics",
+    "Across all partitions of a topic",
+    "Only with one consumer group"
+   ],
+   "Key events by the entity whose order matters so they land in the same partition."
+  ],
+  [
+   "A URL shortener needs unique short codes across many servers without a hot central lock. A common answer:",
+   "Hand each server a range of ids and base62-encode them",
+   [
+    "Random 3-character strings",
+    "MD5 of the current time",
+    "One global mutex"
+   ],
+   "Ranges make allocation local while keeping codes unique."
+  ],
+  [
+   "p99 latency matters more than average because:",
+   "The slowest requests are what many users actually experience",
+   [
+    "It is easier to compute",
+    "Averages are always higher",
+    "It ignores outliers"
+   ],
+   "One page can fan out into dozens of calls, so tails compound."
+  ],
+  [
+   "A CDN helps most with:",
+   "Static or cacheable content served to distant users",
+   [
+    "Strongly consistent writes",
+    "Database joins",
+    "Background jobs"
+   ],
+   "It moves bytes close to the user and off your origin."
+  ],
+  [
+   "Exactly-once delivery across services is hard, so the usual design is:",
+   "At-least-once delivery with idempotent consumers",
+   [
+    "At-most-once everywhere",
+    "Disabling retries",
+    "Larger timeouts"
+   ],
+   "Duplicates happen. Make processing them harmless."
+  ],
+  [
+   "For typeahead over millions of queries with tight latency, you typically precompute:",
+   "Top suggestions per prefix",
+   [
+    "Every possible query result at read time",
+    "A full table scan",
+    "Daily emails"
+   ],
+   "Reads become a lookup on the prefix."
+  ],
+  [
+   "A follower replica is 3 seconds behind. A user edits their profile and reloads, seeing old data. The fix:",
+   "Read-your-writes routing, for example read from the leader briefly after a write",
+   [
+    "Add more followers",
+    "Disable indexes",
+    "Increase the cache TTL"
+   ],
+   "Replication lag is visible unless you route around it."
+  ],
+  [
+   "Flash sale: 100k users, 500 tickets. Protecting inventory usually involves:",
+   "A queue in front and atomic decrements on the count",
+   [
+    "Checking stock in the browser",
+    "A nightly reconciliation only",
+    "One read replica"
+   ],
+   "Admit work at a rate the system can handle and make the decrement atomic."
+  ],
+  [
+   "Web crawler: avoiding fetching the same URL twice at huge scale is often done with:",
+   "A bloom filter in front of a persistent seen-store",
+   [
+    "A linked list in memory",
+    "DNS round robin",
+    "Sorting URLs by length"
+   ],
+   "A bloom filter answers 'definitely new' cheaply."
+  ],
+  [
+   "Video streaming serves different network speeds using:",
+   "Several encodings split into segments, chosen adaptively by the player",
+   [
+    "One large file per video",
+    "WebSockets for every frame",
+    "Client-side compression"
+   ],
+   "The player switches bitrate between segments."
+  ],
+  [
+   "Horizontal scaling of a web tier is easiest when servers are:",
+   "Stateless",
+   [
+    "Bound to one user each",
+    "Running on one disk",
+    "Sharing local files"
+   ],
+   "Any server can take any request."
+  ],
+  [
+   "A message keeps failing and blocks its partition. Standard handling:",
+   "Retry a bounded number of times, then move it to a dead-letter queue",
+   [
+    "Retry forever",
+    "Delete the topic",
+    "Restart the database"
+   ],
+   "Poison messages need a way out that keeps them inspectable."
+  ],
+  [
+   "Payments: your call to the gateway timed out. You should:",
+   "Treat the outcome as unknown and reconcile with the same idempotency key",
+   [
+    "Assume it failed and charge again",
+    "Assume it succeeded and ship",
+    "Delete the order"
+   ],
+   "A timeout says nothing about whether the charge happened."
+  ],
+  [
+   "Which is the strongest reason to pick a relational database for an orders service?",
+   "Multi-row transactions and constraints",
+   [
+    "It never needs indexes",
+    "It scales writes infinitely",
+    "It needs no schema"
+   ],
+   "Orders and payments usually need invariants held together."
+  ],
+  [
+   "Ride hailing needs 'drivers near me'. A suitable index is:",
+   "A geospatial index such as geohash cells",
+   [
+    "A full-text index",
+    "A hash of the driver name",
+    "A B-tree on phone number"
+   ],
+   "Nearby points share cells, so search touches few cells."
+  ],
+  [
+   "Retries from thousands of clients hit a recovering service at the same instant. Add:",
+   "Exponential backoff with jitter",
+   [
+    "Shorter fixed intervals",
+    "More threads per client",
+    "A bigger payload"
+   ],
+   "Jitter spreads the retries out."
+  ],
+  [
+   "In a metrics platform, raw per-second data from a year ago is usually:",
+   "Downsampled into coarser rollups",
+   [
+    "Kept in memory",
+    "Joined with user tables",
+    "Re-ingested daily"
+   ],
+   "Old data is queried at coarse granularity, and rollups cut storage massively."
+  ],
+  [
+   "Multi-tenant SaaS: the most important invariant in every query path is:",
+   "Scoping data access by tenant",
+   [
+    "Sorting by creation date",
+    "Using UUIDs in URLs",
+    "Caching the logo"
+   ],
+   "One missing tenant filter is a data breach."
+  ],
+  [
+   "In the first five minutes of an HLD interview you should:",
+   "Agree on scope, scale and the main use cases",
+   [
+    "Draw microservices",
+    "Choose a message broker",
+    "Estimate the cloud bill in detail"
+   ],
+   "The numbers and scope decide the architecture."
+  ]
+ ],
+ "patterns": [
+  [
+   "An object has 12 constructor parameters, most of them optional. Which pattern?",
+   "Builder",
+   [
+    "Prototype",
+    "Bridge",
+    "Observer"
+   ],
+   "It names each value at the call site and builds the object in one final step."
+  ],
+  [
+   "You must call a vendor SDK whose interface doesn't match yours and you can't change it. Which pattern?",
+   "Adapter",
+   [
+    "Decorator",
+    "Mediator",
+    "Flyweight"
+   ],
+   "An adapter translates one interface into another."
+  ],
+  [
+   "Add compression, then encryption, to a stream without subclassing for every combination:",
+   "Decorator",
+   [
+    "Factory method",
+    "State",
+    "Singleton"
+   ],
+   "Decorators wrap the same interface and stack. Java I/O streams work this way."
+  ],
+  [
+   "State and Strategy have nearly the same structure. The main difference?",
+   "State changes itself as transitions happen; Strategy is chosen by the client",
+   [
+    "Strategy cannot use interfaces",
+    "State is creational",
+    "Strategy requires inheritance from a concrete class"
+   ],
+   "The intent differs: lifecycle versus interchangeable algorithm."
+  ],
+  [
+   "When an order is paid, email, analytics and inventory must react, and more listeners will come. Which pattern?",
+   "Observer",
+   [
+    "Composite",
+    "Proxy",
+    "Template method"
+   ],
+   "The publisher doesn't need to know who is listening."
+  ],
+  [
+   "A file system where folders contain files and other folders, all treated uniformly:",
+   "Composite",
+   [
+    "Facade",
+    "Command",
+    "Bridge"
+   ],
+   "Leaves and containers share one interface."
+  ],
+  [
+   "A request passes through auth, rate limiting and validation, and any step may stop it. Which pattern?",
+   "Chain of responsibility",
+   [
+    "Abstract factory",
+    "Iterator",
+    "Flyweight"
+   ],
+   "Each handler decides to process, reject or pass on. Servlet filters are an example."
+  ],
+  [
+   "Undo and redo in a text editor is the classic use of:",
+   "Command",
+   [
+    "Adapter",
+    "Singleton",
+    "Factory method"
+   ],
+   "Each action is an object that knows how to execute and how to reverse itself."
+  ],
+  [
+   "`@Transactional` in Spring is implemented using which pattern?",
+   "Proxy",
+   [
+    "Builder",
+    "Prototype",
+    "Visitor"
+   ],
+   "Spring wraps the bean in a proxy that opens and commits the transaction, which is also why self-invocation skips it."
+  ],
+  [
+   "A game renders a million trees that share mesh and texture but differ in position. Which pattern?",
+   "Flyweight",
+   [
+    "Composite",
+    "Mediator",
+    "State"
+   ],
+   "Share the intrinsic state and pass the extrinsic state in."
+  ],
+  [
+   "The main argument against Singleton in application code:",
+   "It is hidden global state that makes testing and reasoning harder",
+   [
+    "It cannot be made thread-safe",
+    "It uses too much memory",
+    "Java does not support it"
+   ],
+   "Prefer one instance managed and injected by a container."
+  ],
+  [
+   "A long transaction spans order, payment and inventory services, with compensating actions on failure:",
+   "Saga",
+   [
+    "Facade",
+    "Flyweight",
+    "Template method"
+   ],
+   "A sequence of local transactions, each with a compensation."
+  ],
+  [
+   "A client should create a family of matching UI widgets for macOS or Windows without knowing the classes. Which pattern?",
+   "Abstract factory",
+   [
+    "Adapter",
+    "Memento",
+    "Proxy"
+   ],
+   "It creates families of related objects behind one interface."
+  ],
+  [
+   "Copying a configured object is cheaper than building it from scratch. Which pattern?",
+   "Prototype",
+   [
+    "Facade",
+    "Observer",
+    "State"
+   ],
+   "New instances are cloned from a prototype."
+  ],
+  [
+   "Checkout needs one simple call that coordinates inventory, payment, shipping and email. Which pattern?",
+   "Facade",
+   [
+    "Flyweight",
+    "Iterator",
+    "Prototype"
+   ],
+   "A facade offers a simple entry point over a complex subsystem."
+  ],
+  [
+   "Shapes can be circles or squares, rendered in SVG or Canvas, and both dimensions grow independently. Which pattern?",
+   "Bridge",
+   [
+    "Singleton",
+    "Command",
+    "Composite"
+   ],
+   "It separates the abstraction from the implementation so each varies on its own."
+  ],
+  [
+   "Chat users send messages through a room and never reference each other directly. Which pattern?",
+   "Mediator",
+   [
+    "Decorator",
+    "Factory method",
+    "Template method"
+   ],
+   "The mediator owns the interaction between colleagues."
+  ],
+  [
+   "Every report does open, render body, close, but only the body differs. Which pattern?",
+   "Template method",
+   [
+    "Strategy by inheritance of data",
+    "Proxy",
+    "Builder"
+   ],
+   "The base class fixes the skeleton and subclasses fill in a step."
+  ],
+  [
+   "Callers should loop over a collection without knowing if it is a tree or an array. Which pattern?",
+   "Iterator",
+   [
+    "Adapter",
+    "Saga",
+    "Abstract factory"
+   ],
+   "Traversal is exposed without exposing the structure."
+  ],
+  [
+   "A shopping cart's price rules (festival, member, coupon) are chosen at runtime. Which pattern?",
+   "Strategy",
+   [
+    "Singleton",
+    "Composite",
+    "Prototype"
+   ],
+   "Each rule is an interchangeable algorithm."
+  ],
+  [
+   "A base class declares `createParser()` and subclasses decide which parser to return. Which pattern?",
+   "Factory method",
+   [
+    "Builder",
+    "Flyweight",
+    "Mediator"
+   ],
+   "Instantiation is deferred to subclasses."
+  ],
+  [
+   "Reads hit a denormalised view while writes go through a command model. Which pattern?",
+   "CQRS",
+   [
+    "Circuit breaker",
+    "Facade",
+    "Chain of responsibility"
+   ],
+   "Command Query Responsibility Segregation splits the two models."
+  ],
+  [
+   "State is rebuilt by replaying every change that ever happened to an account. Which pattern?",
+   "Event sourcing",
+   [
+    "Proxy",
+    "Template method",
+    "Adapter"
+   ],
+   "The event log is the source of truth."
+  ],
+  [
+   "After five consecutive failures, calls to a payment API fail immediately for 30 seconds. Which pattern?",
+   "Circuit breaker",
+   [
+    "Saga",
+    "Observer",
+    "Bridge"
+   ],
+   "It stops hammering a dependency that is already down."
+  ],
+  [
+   "Business logic depends only on ports, and databases or HTTP plug in as adapters. Which architecture?",
+   "Hexagonal",
+   [
+    "Layered with shared DB models",
+    "Big ball of mud",
+    "Pipe and filter"
+   ],
+   "Dependencies point inward to the domain."
+  ],
+  [
+   "An object that loads a 50 MB image only when it is first displayed is a:",
+   "Virtual proxy",
+   [
+    "Flyweight",
+    "Decorator",
+    "Singleton"
+   ],
+   "The proxy controls access and delays the expensive work."
+  ],
+  [
+   "Decorator and Proxy look alike. The difference in intent is:",
+   "Decorator adds behavior, Proxy controls access",
+   [
+    "Proxy adds behavior, Decorator caches",
+    "Decorator needs inheritance only",
+    "There is no difference at all"
+   ],
+   "Same shape, different reason for existing."
+  ],
+  [
+   "`Collections.unmodifiableList(list)` is closest to which pattern?",
+   "Proxy",
+   [
+    "Builder",
+    "Mediator",
+    "Prototype"
+   ],
+   "It stands in for the list and refuses some operations."
+  ],
+  [
+   "`Runnable` objects handed to an executor are an everyday example of:",
+   "Command",
+   [
+    "Flyweight",
+    "Bridge",
+    "Facade"
+   ],
+   "An action is packaged as an object to be run later."
+  ],
+  [
+   "You reach for a pattern in an interview. What should you always be able to say?",
+   "Which future change it makes easy and what it costs",
+   [
+    "Which book it comes from",
+    "How many classes it has",
+    "That it is industry standard"
+   ],
+   "A pattern without a reason is just extra code."
+  ]
+ ],
+ "googliness": [
+  [
+   "'Tell me about a time you disagreed with your manager.' The strongest answer shows:",
+   "Your evidence, how you raised it, what was decided and how you committed to it",
+   [
+    "That you were right and they were wrong",
+    "That you never disagree with leadership",
+    "That you escalated immediately to their manager"
+   ],
+   "They are testing whether you can disagree with data and still commit."
+  ],
+  [
+   "You find a serious bug you shipped, and nobody has noticed. What do you do?",
+   "Report it, size the impact, mitigate, then fix the process that let it through",
+   [
+    "Fix it silently in the next release",
+    "Wait to see if a customer reports it",
+    "Ask QA to take ownership"
+   ],
+   "Ownership and transparency, followed by prevention."
+  ],
+  [
+   "A teammate is repeatedly missing deadlines that block you. Your first step?",
+   "Talk to them privately to understand why, and see what would help",
+   [
+    "Raise it in the team meeting",
+    "Email their manager",
+    "Quietly do their work for them"
+   ],
+   "Assume good intent and go direct first. Escalate if that doesn't work."
+  ],
+  [
+   "In the STAR structure, where should most of your speaking time go?",
+   "Action: what you personally did",
+   [
+    "Situation: the company background",
+    "Task: the ticket description",
+    "Result: listing every metric"
+   ],
+   "Keep the setup short. They are hiring you for your decisions and actions."
+  ],
+  [
+   "'Tell me about a failure.' Which answer is weakest?",
+   "'I can't really think of one, I plan carefully.'",
+   [
+    "'I underestimated a migration and we rolled back. I now rehearse on a copy first.'",
+    "'I shipped without load testing and we had an outage. I added a load test gate.'",
+    "'I built the wrong thing because I skipped talking to users.'"
+   ],
+   "Claiming no failures reads as low self-awareness."
+  ],
+  [
+   "The requirements are vague and the deadline is fixed. What signals comfort with ambiguity?",
+   "Write down assumptions, validate the riskiest ones early and ship in slices",
+   [
+    "Refuse to start until requirements are final",
+    "Build everything that might be asked for",
+    "Ask your manager to decide each detail"
+   ],
+   "Progress and risk reduction at the same time."
+  ],
+  [
+   "A junior engineer's PR works but is hard to maintain. A good review response:",
+   "Explain the concern with a concrete example, separate blocking points from suggestions",
+   [
+    "Rewrite it yourself and merge",
+    "Approve it to avoid discouraging them",
+    "Reject it with 'needs cleanup'"
+   ],
+   "Protect the codebase and grow the person."
+  ],
+  [
+   "You and another team both think you own a failing service during an incident. Best move?",
+   "Help mitigate now and settle ownership after it is stable",
+   [
+    "Wait until ownership is confirmed",
+    "Open a ticket for the other team and log off",
+    "Roll back their recent work without telling them"
+   ],
+   "User impact first, process second."
+  ],
+  [
+   "When describing team work in a behavioral round, you should:",
+   "Credit the team and be precise about which parts were yours",
+   [
+    "Say 'we' throughout so you sound humble",
+    "Say 'I' for everything to sound senior",
+    "Avoid mentioning other people"
+   ],
+   "Interviewers need to isolate your contribution, and they notice if you erase others."
+  ],
+  [
+   "Your product manager wants a feature that collects more user data than it needs. You:",
+   "Raise the privacy risk and propose a version that collects only what is required",
+   [
+    "Build it, since it is their decision",
+    "Refuse and stop responding",
+    "Build it but hide it behind a flag without telling them"
+   ],
+   "Doing right by users, while offering a way forward."
+  ],
+  [
+   "'Why do you want to leave your current company?' The best framing:",
+   "What you want to move towards, tied to this role",
+   [
+    "What is wrong with your manager",
+    "That the pay is bad",
+    "That the codebase is terrible"
+   ],
+   "Forward-looking and specific. Criticism of an employer makes them imagine the same about them."
+  ],
+  [
+   "The interviewer pushes back on your answer with a point you hadn't considered. You:",
+   "Acknowledge it, think aloud about what it changes and adjust if it holds",
+   [
+    "Defend your original answer to stay consistent",
+    "Agree immediately and drop your answer",
+    "Change the subject"
+   ],
+   "Intellectual humility with a spine: update on reasons, not on pressure."
+  ],
+  [
+   "You are asked to review a design you think is over-engineered, written by a senior colleague. You:",
+   "Ask what requirement drives the complexity and propose a simpler option with trade-offs",
+   [
+    "Approve it because they are senior",
+    "Say it is over-engineered in a public channel",
+    "Rewrite it over the weekend"
+   ],
+   "Curiosity first, then a concrete alternative."
+  ],
+  [
+   "'Tell me about your most impactful project.' The result should be framed as:",
+   "What changed for users or the business, with a number",
+   [
+    "How many lines of code you wrote",
+    "Which frameworks you used",
+    "How late you stayed"
+   ],
+   "Impact is measured outside your editor."
+  ],
+  [
+   "A new joiner asks a question that is answered in the docs. You:",
+   "Answer briefly, link the doc and ask whether anything in it was unclear",
+   [
+    "Reply 'read the docs'",
+    "Ignore it so they learn to search",
+    "Escalate to their manager"
+   ],
+   "Helping them and improving the docs are the same move."
+  ],
+  [
+   "You realise halfway through a sprint that the deadline is impossible. You:",
+   "Raise it now with options for cutting scope or moving the date",
+   [
+    "Work nights and say nothing",
+    "Wait for the deadline to pass",
+    "Ship without tests"
+   ],
+   "Early bad news is useful. Late bad news is expensive."
+  ],
+  [
+   "A colleague presents your idea as theirs in a meeting. Best first step:",
+   "Talk to them privately and give them the benefit of the doubt",
+   [
+    "Call them out in the meeting",
+    "Stop sharing ideas with the team",
+    "Email leadership"
+   ],
+   "Start with the smallest effective action."
+  ],
+  [
+   "'What is your biggest weakness?' A strong answer contains:",
+   "A real weakness, its effect and what you are doing about it",
+   [
+    "A strength in disguise",
+    "No weakness",
+    "A weakness core to the job with no plan"
+   ],
+   "They are testing self-awareness and growth."
+  ],
+  [
+   "Production is down and you know who caused it. In the incident channel you:",
+   "Focus on mitigation and keep the discussion blameless",
+   [
+    "Name the person so it doesn't repeat",
+    "Wait for them to fix it alone",
+    "Start writing the postmortem first"
+   ],
+   "Blame slows recovery and hides causes."
+  ],
+  [
+   "Two valid technical options divide your team for a week. You:",
+   "Write down criteria, time-box a small experiment and decide",
+   [
+    "Pick yours and start coding",
+    "Wait for consensus however long it takes",
+    "Flip a coin in secret"
+   ],
+   "Turn opinion into evidence, then commit."
+  ],
+  [
+   "You are given a task far outside your expertise. A good answer describes:",
+   "How you broke it down, who you learned from and what you shipped first",
+   [
+    "That you declined it",
+    "That you learned everything before starting",
+    "That you delegated all of it"
+   ],
+   "They want to see how you learn."
+  ],
+  [
+   "An interviewer asks, 'What would your teammates say is hard about working with you?' You:",
+   "Give a real example and how you adjust for it",
+   [
+    "Say nothing is hard about it",
+    "Blame a past team",
+    "Change the subject to your skills"
+   ],
+   "Honesty plus adaptation."
+  ],
+  [
+   "A feature works but is unusable with a screen reader. Launch is Friday. You:",
+   "Raise it as a launch risk and propose the smallest fix or a dated follow-up",
+   [
+    "Ship and hope nobody notices",
+    "Block all work indefinitely",
+    "Remove the feature silently"
+   ],
+   "Users with disabilities are users. Keep a path forward."
+  ],
+  [
+   "You disagreed with a decision, lost the argument and the decision stands. You:",
+   "Commit fully and help it succeed",
+   [
+    "Do it slowly to prove a point",
+    "Keep relitigating it in every meeting",
+    "Quietly build your version"
+   ],
+   "Disagree and commit."
+  ],
+  [
+   "In a behavioral round, your story is interrupted with 'What did you do, specifically?' It usually means:",
+   "You have been saying 'we' and they cannot find your contribution",
+   [
+    "They are not listening",
+    "They want technical code",
+    "The round is over"
+   ],
+   "Switch to your own decisions and actions."
+  ],
+  [
+   "How long should a typical STAR answer run before follow-ups?",
+   "About two to three minutes",
+   [
+    "Fifteen seconds",
+    "Ten minutes",
+    "Until they stop you"
+   ],
+   "Long enough for substance, short enough to leave room for questions."
+  ],
+  [
+   "You find a flaky test in code you don't own that wastes your team's time daily. You:",
+   "Gather evidence, file it with the owners and offer a fix",
+   [
+    "Delete the test",
+    "Rerun CI forever",
+    "Complain in standup only"
+   ],
+   "Ownership doesn't stop at your directory."
+  ],
+  [
+   "A stakeholder asks for an estimate on something you have never done. You:",
+   "Give a range, name the unknowns and offer a short spike to narrow it",
+   [
+    "Give one precise date",
+    "Refuse to estimate",
+    "Double your guess and hide it"
+   ],
+   "Make the uncertainty visible."
+  ],
+  [
+   "'Why this company?' The weakest answer is:",
+   "'It pays well and it's a big name.'",
+   [
+    "'Your team runs payments at a scale I want to learn.'",
+    "'I use the product and have opinions on X.'",
+    "'Your engineering blog on Y changed how I built Z.'"
+   ],
+   "Show something specific you know and care about."
+  ],
+  [
+   "After you answer, the interviewer asks 'What would you do differently?' You:",
+   "Name one concrete change and why, from what you know now",
+   [
+    "Say nothing, it went perfectly",
+    "Criticise your teammates' work",
+    "List ten changes"
+   ],
+   "It is an invitation to show reflection."
+  ]
+ ]
+}

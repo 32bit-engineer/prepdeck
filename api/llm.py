@@ -1,0 +1,547 @@
+import os
+import re
+import glob
+import time
+import logging
+from typing import List, Dict, Generator, Optional, Tuple, Any
+
+from openai import OpenAI
+from api import langs
+from utils.errors import APIError
+
+try:
+    import anthropic
+except ImportError:  # optional
+    anthropic = None
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _env(name: str, default: str = "") -> str:
+    v = os.getenv(name)
+    return default if v is None else v.strip()
+
+
+THINK_RE = re.compile(r"<think>.*?</think>\s*", re.S)
+OPEN_THINK_RE = re.compile(r"^\s*<think>.*?(</think>|$)\s*", re.S)
+
+
+def strip_think(text: str) -> str:
+    """Drop inline <think>...</think> blocks some OpenAI-compatible servers put in content."""
+    if not text or "<think>" not in text:
+        return text
+    return OPEN_THINK_RE.sub("", THINK_RE.sub("", text))
+
+
+class ThinkFilter:
+    """Streaming version of strip_think (handles tags split across chunks)."""
+
+    def __init__(self):
+        self.buf = ""
+        self.in_think = False
+        self.started = False
+
+    def feed(self, chunk: str) -> str:
+        self.buf += chunk
+        out = ""
+        while True:
+            if self.in_think:
+                i = self.buf.find("</think>")
+                if i < 0:
+                    self.buf = self.buf[-8:]  # keep a partial closing tag
+                    return out
+                self.buf = self.buf[i + len("</think>"):].lstrip()
+                self.in_think = False
+                continue
+            i = self.buf.find("<think>")
+            if i >= 0 and (self.started or not self.buf[:i].strip()):
+                out += self.buf[:i]
+                self.buf = self.buf[i + len("<think>"):]
+                self.in_think = True
+                self.started = True
+                continue
+            # hold back a possible partial "<think>" at the end
+            keep = 0
+            for k in range(min(6, len(self.buf)), 0, -1):
+                if "<think>".startswith(self.buf[-k:]):
+                    keep = k
+                    break
+            emit = self.buf[: len(self.buf) - keep] if keep else self.buf
+            self.buf = self.buf[len(emit):]
+            if emit.strip():
+                self.started = True
+            return out + emit
+
+    def flush(self) -> str:
+        rest = "" if self.in_think else self.buf
+        self.buf = ""
+        return rest
+
+CODE_MARK = "\nMY NOTES AND CODE:\n"
+NOTES_MARK = "#NOTES#"
+GROUP_RULES = (
+    "\n\nThis interview had {n} problems. Grade the whole loop as ONE interview: one verdict, one scores table, one list of mistakes with each tagged by problem number. "
+    "Judge the candidate's decision making across the problems (how they split their time, what they skipped or abandoned and when they moved on), "
+    "how they used the interviewer (the quality of their questions and prompts, every hint they needed), and the JUDGE RESULTS of every solution they submitted: "
+    "those are facts from compiling and running their code. A problem that was never started counts as a failure. "
+    "Right after the scores table, add one line per attempted problem, exactly `PROBLEM <n>: <1-5>/5`."
+)
+COACH_REMINDER = (
+    "\n\n[Reminder to interviewer: you never help with the solution. Do not name any data structure, algorithm, traversal or technique "
+    "(for example hash map, two pointers, heap, DP, BFS, DFS, level order, recursion) unless the candidate already said it themselves. No code, no steps, no fix. "
+    "If they ask for the answer, say they give up, or have not described an attempt yet, give NO hint at all: refuse in a few words and ask what they have tried "
+    "or what they notice in the first example. Otherwise reply with ONE short question.]"
+)
+SIM_MARK = "deliberately limited assistant"
+SIM_REMINDER = (
+    "\n\n[Reminder: you only explain what the problem statement means, or show a language feature in under 10 lines using an unrelated toy subject. "
+    "No classes, fields, methods, patterns, steps or code for this problem. If they ask whether an idea, class or approach is right, good or enough, do not agree or disagree: reply exactly \"That is a design decision, so it is yours to make and defend.\" Refuse anything else in one sentence.]"
+)
+SIM_MAX_CODE_LINES = 20
+
+
+def hide_long_code(text: str) -> str:
+    """Backstop for the limited assistant: a small model that ignores its prompt still can't show an implementation."""
+
+    def check(m):
+        return m[0] if m[1].count("\n") <= SIM_MAX_CODE_LINES else "(Code removed: this assistant only shows short examples of language features.)"
+
+    return re.sub(r"```[^\n]*\n(.*?)(?:```|\Z)", check, text, flags=re.S)
+
+
+def load_resume_text(path: Optional[str] = None) -> str:
+    """Read resume text from an uploaded file, RESUME_PATH, or the first file in ./resume/."""
+    candidates = []
+    if path:
+        candidates.append(path)
+    if os.getenv("RESUME_PATH"):
+        candidates.append(os.getenv("RESUME_PATH"))
+    for ext in ("pdf", "md", "txt"):
+        candidates += sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(__file__)), "resume", f"*.{ext}")))
+    for p in candidates:
+        if not p or not os.path.isfile(p):
+            continue
+        if p.lower().endswith(".pdf"):
+            from pypdf import PdfReader
+
+            text = "\n".join((pg.extract_text() or "") for pg in PdfReader(p).pages)
+        else:
+            with open(p, encoding="utf-8", errors="ignore") as fh:
+                text = fh.read()
+        text = re.sub(r"[ \t]+", " ", text)
+        text = re.sub(r"\n\s*\n+", "\n", text).strip()
+        limit = _env_int("RESUME_MAX_CHARS", 6000)  # ~1.5k tokens max, sent once per session
+        return text[:limit]
+    return ""
+
+
+class PromptManager:
+    def __init__(self, prompts: Dict[str, str]):
+        self.prompts = prompts
+        self.limit = os.getenv("DEMO_WORD_LIMIT")
+
+    def get_system_prompt(self, key: str) -> str:
+        prompt = self.prompts[key]
+        if self.limit:
+            prompt += f" Keep responses under {self.limit} words."
+        return prompt
+
+
+class LLMManager:
+    """LLM wrapper. LLM_TYPE=ANTHROPIC_API uses the Anthropic SDK; anything else is treated as an
+    OpenAI-compatible endpoint (OpenAI, Ollama, LM Studio, OpenRouter, Groq, Gemini, DeepSeek, vLLM...).
+
+    Provider quirks (verified against vendor docs, Dec 2026):
+    - Claude 5.5: temperature/top_p/top_k -> 400, so they are not sent unless LLM_SEND_TEMPERATURE=1.
+      Thinking is adaptive and on by default; thinking tokens count toward max_tokens, so a reasoning
+      budget is added on top of the reply cap. Effort via output_config.effort.
+    - OpenAI (api.openai.com): GPT-6 family uses max_completion_tokens; temperature only allowed when
+      reasoning_effort is "none". reasoning_effort is configurable (LLM_REASONING_EFFORT).
+    - Ollama OpenAI-compat: reasoning_effort "none" disables thinking (non-thinking models ignore it).
+    - DeepSeek V4: thinking on by default; disabled via extra_body {"thinking": {"type": "disabled"}}.
+    - Gemini OpenAI-compat: reasoning_effort "none" is not supported; "minimal"/"low" is the lowest.
+    """
+
+    def __init__(self, config: Any, prompts: Dict[str, str]):
+        self.config = config
+        self.llm_type = (config.llm.type or "OPENAI_API").upper()
+        self.temperature = float(os.getenv("LLM_TEMPERATURE", "0.5"))
+        self.max_tokens_chat = _env_int("MAX_TOKENS_CHAT", 400)
+        self.max_tokens_problem = _env_int("MAX_TOKENS_PROBLEM", 600)
+        self.max_tokens_feedback = _env_int("MAX_TOKENS_FEEDBACK", 2000)
+        self.history_messages = _env_int("HISTORY_MESSAGES", 10)  # last N user/assistant messages sent per turn
+        self.sessions_dir = os.getenv("SESSIONS_DIR", os.path.join(os.path.dirname(os.path.dirname(__file__)), "sessions"))
+        self.model = config.llm.name or ""
+        self.provider = self._detect_provider(self.llm_type, config.llm.url or "", self.model)
+        self.effort = self._resolve_effort()
+        self.send_temperature = self._resolve_send_temperature()
+        logging.info(f"LLM provider={self.provider} model={self.model} effort={self.effort or '-'} temperature={'on' if self.send_temperature else 'off'}")
+        if self.llm_type == "ANTHROPIC_API":
+            if anthropic is None:
+                raise RuntimeError("pip install anthropic")
+            kwargs = {"api_key": config.llm.key}
+            if config.llm.url and "anthropic.com" not in config.llm.url:
+                kwargs["base_url"] = config.llm.url
+            self.client = anthropic.Anthropic(**kwargs)
+        else:
+            self.client = OpenAI(base_url=config.llm.url, api_key=config.llm.key or "none")
+        self.prompt_manager = PromptManager(prompts)
+        self.status = self.test_llm()
+        self.streaming = self.status and os.getenv("LLM_STREAM", "1") != "0"
+
+    # ------------------------------------------------------- provider config
+    @staticmethod
+    def _detect_provider(llm_type: str, url: str, model: str) -> str:
+        forced = _env("LLM_PROVIDER").lower()
+        if forced and forced != "auto":
+            return forced
+        if llm_type == "ANTHROPIC_API":
+            return "anthropic"
+        host = url.lower()
+        if "api.openai.com" in host:
+            return "openai"
+        if ":11434" in host or "ollama" in host:
+            return "ollama"
+        if "api.deepseek.com" in host:
+            return "deepseek"
+        if "generativelanguage.googleapis.com" in host:
+            return "gemini"
+        if "openrouter.ai" in host:
+            return "openrouter"
+        return "openai_compat"
+
+    def _resolve_effort(self) -> str:
+        """Effective reasoning setting (lowercase), '' = don't send anything."""
+        e = _env("LLM_REASONING_EFFORT", "auto").lower()
+        m = self.model.lower()
+        if e == "default":
+            return ""  # never send; use the provider/model default
+        if e in ("", "auto"):
+            if self.provider == "anthropic":
+                return _env("ANTHROPIC_EFFORT", "low").lower()
+            if self.provider == "openai":
+                return "low" if re.search(r"(^|-)sol", m) else "none"  # sol models reject "none"
+            if self.provider == "ollama":
+                return "none"
+            if self.provider == "deepseek":
+                return "none"  # = thinking disabled
+            return ""  # gemini, openrouter, groq, lm studio: leave defaults alone
+        if self.provider == "openai" and e == "none" and re.search(r"(^|-)sol", m):
+            logging.warning("This OpenAI model rejects reasoning_effort=none; using low")
+            return "low"
+        if self.provider == "gemini" and e == "none":
+            return "minimal"
+        return e
+
+    def _resolve_send_temperature(self) -> bool:
+        flag = _env("LLM_SEND_TEMPERATURE", "auto").lower()
+        if flag in ("1", "true", "yes"):
+            return True
+        if flag in ("0", "false", "no"):
+            return False
+        if self.provider == "anthropic":
+            return False  # Claude 5.5 returns 400 for temperature/top_p/top_k
+        if self.provider == "openai" and re.match(r"(gpt-[56]|o\d)", self.model.lower()):
+            return self.effort == "none"  # GPT-6 rejects temperature unless reasoning effort is none
+        if self.provider == "deepseek" and self.effort not in ("none", "off", "disabled"):
+            return False  # ignored in DeepSeek thinking mode
+        return True
+
+    def reasoning_on(self) -> bool:
+        if self.provider == "anthropic":
+            return _env("ANTHROPIC_THINKING", "auto").lower() != "disabled"  # adaptive is on by default
+        if self.provider in ("openai", "ollama", "deepseek", "gemini", "openrouter"):
+            if self.effort:
+                return self.effort not in ("none", "off", "disabled")
+            # nothing sent -> provider default; assume reasoning for OpenAI reasoning models / DeepSeek
+            if self.provider == "openai":
+                return bool(re.match(r"(gpt-[56]|o\d)", self.model.lower()))
+            return self.provider == "deepseek"
+        return False
+
+    def reasoning_budget(self) -> int:
+        if not self.reasoning_on():
+            return 0
+        e = self.effort or "default"
+        table = {"low": 1024, "minimal": 512, "medium": 2048, "high": 4096, "xhigh": 8192, "max": 8192, "default": 2048}
+        return _env_int("REASONING_TOKEN_BUDGET", table.get(e, 2048))
+
+    # ------------------------------------------------------------------ core
+    def get_text(self, messages: List[Dict[str, str]], stream: Optional[bool] = None, max_tokens: Optional[int] = None) -> Generator[str, None, None]:
+        if stream is None:
+            stream = self.streaming
+        max_tokens = max_tokens or self.max_tokens_chat
+        try:
+            if self.llm_type == "ANTHROPIC_API":
+                yield from self._get_text_anthropic(messages, stream, max_tokens)
+            else:
+                yield from self._get_text_openai(messages, stream, max_tokens)
+        except Exception as e:
+            raise APIError(f"LLM Get Text Error: {e}")
+
+    def build_openai_kwargs(self, messages, max_tokens: int) -> Dict[str, Any]:
+        kw: Dict[str, Any] = dict(model=self.model, messages=messages)
+        limit = max_tokens + self.reasoning_budget()
+        if self.provider == "openai":
+            kw["max_completion_tokens"] = limit
+            if self.effort:
+                kw["reasoning_effort"] = self.effort
+        else:
+            kw["max_tokens"] = limit
+            if self.provider == "ollama" and self.effort:
+                kw["extra_body"] = {"reasoning_effort": self.effort}
+            elif self.provider == "deepseek":
+                if self.effort in ("none", "off", "disabled"):
+                    kw["extra_body"] = {"thinking": {"type": "disabled"}}
+                elif self.effort:
+                    kw["reasoning_effort"] = self.effort
+            elif self.provider in ("gemini", "openrouter") and self.effort:
+                kw["reasoning_effort"] = self.effort
+            elif self.effort and _env("LLM_SEND_REASONING_EFFORT", "0") == "1":
+                kw["reasoning_effort"] = self.effort
+        if self.send_temperature:
+            kw["temperature"] = self.temperature
+        return kw
+
+    def _get_text_openai(self, messages, stream, max_tokens):
+        kw = self.build_openai_kwargs(messages, max_tokens)
+        if not stream:
+            r = self.client.chat.completions.create(**kw)
+            msg = r.choices[0].message
+            text = strip_think(msg.content or "").strip()
+            if not text and getattr(msg, "reasoning", None):
+                logging.warning("Empty reply but reasoning present: the cap was likely spent on thinking")
+            yield text
+        else:
+            f = ThinkFilter()
+            for chunk in self.client.chat.completions.create(stream=True, **kw):
+                if chunk.choices and chunk.choices[0].delta.content:
+                    piece = f.feed(chunk.choices[0].delta.content)
+                    if piece:
+                        yield piece
+            rest = f.flush()
+            if rest:
+                yield rest
+
+    def build_anthropic_kwargs(self, messages, max_tokens: int) -> Dict[str, Any]:
+        system, msgs = self._prepare_anthropic_messages(messages)
+        kw: Dict[str, Any] = dict(model=self.model, max_tokens=max_tokens + self.reasoning_budget(), messages=msgs)
+        if self.send_temperature:  # only for older Claude models, if LLM_SEND_TEMPERATURE=1
+            kw["extra_body"] = {"temperature": self.temperature}
+        if self.effort:
+            kw["output_config"] = {"effort": self.effort}
+        thinking = _env("ANTHROPIC_THINKING", "auto").lower()
+        if thinking in ("adaptive", "disabled", "between_tools"):
+            kw["thinking"] = {"type": thinking}
+        if system:
+            # prompt caching: only kicks in for long prefixes, harmless otherwise
+            kw["system"] = [{"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}]
+        return kw
+
+    @staticmethod
+    def anthropic_text(content) -> str:
+        """Join text blocks only (skip thinking / redacted_thinking blocks)."""
+        parts = []
+        for b in content or []:
+            btype = b.get("type") if isinstance(b, dict) else getattr(b, "type", None)
+            if btype == "text":
+                parts.append((b.get("text") if isinstance(b, dict) else getattr(b, "text", "")) or "")
+        return "".join(parts).strip()
+
+    def _get_text_anthropic(self, messages, stream, max_tokens):
+        kw = self.build_anthropic_kwargs(messages, max_tokens)
+        if not stream:
+            r = self.client.messages.create(**kw)
+            yield self.anthropic_text(r.content)
+        else:
+            with self.client.messages.stream(**kw) as s:
+                yield from s.text_stream
+
+    @staticmethod
+    def _prepare_anthropic_messages(messages) -> Tuple[Optional[str], List[Dict[str, str]]]:
+        system, out = None, []
+        for m in messages:
+            if m["role"] == "system":
+                system = m["content"] if system is None else system + "\n" + m["content"]
+            elif out and out[-1]["role"] == m["role"]:
+                out[-1]["content"] += "\n" + m["content"]
+            else:
+                out.append(dict(m))
+        if out and out[0]["role"] != "user":
+            out.insert(0, {"role": "user", "content": "(start)"})
+        return system, out
+
+    def test_llm(self) -> bool:
+        if os.getenv("SKIP_LLM_TEST", "0") == "1":
+            return True
+        try:
+            list(self.get_text([{"role": "user", "content": "Reply with: ok"}], stream=False, max_tokens=_env_int("LLM_TEST_MAX_TOKENS", 32)))
+            return True
+        except Exception as e:
+            logging.error(f"LLM test failed: {e}")
+            return False
+
+    # ------------------------------------------------------- token frugality
+    @staticmethod
+    def _strip_code(text: str) -> str:
+        return text.split(CODE_MARK)[0] + (" [code omitted - see latest]" if CODE_MARK in text else "")
+
+    @staticmethod
+    def _strip_notes(text: str) -> str:
+        return text.split(NOTES_MARK)[0].strip()
+
+    def compact_history(self, chat_history: List[Dict[str, str]]) -> List[Dict[str, str]]:
+        """System prompt + last N messages. Older private notes are folded into one short memo,
+        old code snapshots are dropped (only the latest code is kept)."""
+        if not chat_history:
+            return chat_history
+        system, rest = chat_history[0], chat_history[1:]
+        n = max(2, self.history_messages)
+        old, recent = rest[:-n], rest[-n:]
+        last_code_idx = max((i for i, m in enumerate(recent) if m["role"] == "user" and CODE_MARK in m["content"]), default=-1)
+        out = []
+        for i, m in enumerate(recent):
+            c = m["content"]
+            if m["role"] == "assistant":
+                c = self._strip_notes(c)
+            elif CODE_MARK in c and i != last_code_idx:
+                c = self._strip_code(c)
+            out.append({"role": m["role"], "content": c})
+        sys_content = system["content"]
+        if old:
+            notes = [m["content"].split(NOTES_MARK, 1)[1].strip() for m in old if m["role"] == "assistant" and NOTES_MARK in m["content"]]
+            asked = [self._strip_notes(m["content"])[:120] for m in old if m["role"] == "assistant"]
+            memo = "Earlier (omitted) - questions already asked: " + " | ".join(asked)
+            if notes:
+                memo += "\nYour earlier private notes: " + " | ".join(notes)
+            sys_content += "\n\n" + memo[: _env_int("MEMO_MAX_CHARS", 1500)]
+        if last_code_idx == -1:
+            # make sure the latest code is still visible even if it was sent long ago
+            for m in reversed(old):
+                if m["role"] == "user" and CODE_MARK in m["content"]:
+                    sys_content += "\n\nLatest candidate code/notes:\n" + m["content"].split(CODE_MARK, 1)[1][: _env_int("CODE_MAX_CHARS", 4000)]
+                    break
+        return [{"role": "system", "content": sys_content}] + out
+
+    def chat(self, chat_history: List[Dict[str, str]]) -> Generator[str, None, None]:
+        messages = self.compact_history(chat_history)
+        limited = bool(messages) and SIM_MARK in messages[0]["content"]
+        if messages and messages[-1]["role"] == "user":  # small models only reliably follow what is near the end
+            messages[-1] = {"role": "user", "content": messages[-1]["content"] + (SIM_REMINDER if limited else COACH_REMINDER)}
+        if limited:  # not streamed: the whole reply has to be checked before any of it is shown
+            return iter([hide_long_code("".join(self.get_text(messages, stream=False, max_tokens=self.max_tokens_chat)))])
+        return self.get_text(messages, max_tokens=self.max_tokens_chat)
+
+    # ------------------------------------------------------------- interview
+    def init_bot(self, problem: str, interview_type: str = "coding") -> List[Dict[str, str]]:
+        system_prompt = self.prompt_manager.get_system_prompt(f"{interview_type}_interviewer_prompt")
+        return [{"role": "system", "content": f"{system_prompt}\n\nPROBLEM:\n{problem}"}]
+
+    def get_problem_prepare_messages(self, requirements, difficulty, topic, interview_type, resume_file=None):
+        system_prompt = self.prompt_manager.get_system_prompt(f"{interview_type}_problem_generation_prompt")
+        user = f"Difficulty: {difficulty}. Topic: {topic}."
+        if requirements:
+            user += f" Extra requirements: {requirements}"
+        if interview_type == "resume":
+            resume = load_resume_text(resume_file)
+            if not resume:
+                raise APIError("No resume found. Upload one in the UI or put a PDF/MD/TXT in the resume/ folder (or set RESUME_PATH).")
+            user += f"\n\nRESUME:\n{resume}"
+        return [{"role": "system", "content": system_prompt}, {"role": "user", "content": user}]
+
+    def get_problem(self, requirements, difficulty, topic, interview_type, resume_file=None) -> Generator[str, None, None]:
+        messages = self.get_problem_prepare_messages(requirements, difficulty, topic, interview_type, resume_file)
+        problem = ""
+        for text in self.get_text(messages, max_tokens=self.max_tokens_problem):
+            problem += text
+            yield problem
+
+    def get_starter_code(self, problem: str, interview_type: str, lang: str = "java") -> Tuple[str, str]:
+        """Skeleton for the editor (Java unless another language is asked for). Returned twice (code, previous_code) so it is only sent to the interviewer once edited."""
+        what = (langs.starter_rule(lang, interview_type) if lang != "java" else None) or {
+            "coding": "a class Solution with the single method signature this problem needs, body empty except a '// your code here' comment and a placeholder return so it compiles as is. TreeNode and ListNode already exist; define any other custom type the signature needs below the class, without 'public'",
+            "lld": "only the public entry-point class or interface named after the problem, with a '// your design here' comment. No fields, methods or other classes: designing those is the exercise",
+        }.get(interview_type)
+        if not what:
+            return "", ""
+        imports = "Import only types that appear in the signature. " if lang == "java" else ""
+        messages = [
+            {"role": "system", "content": f"Output ONLY {langs.label(lang)} starter code for the interview problem: {what}. {imports}Never solve or hint at the solution. No markdown, no explanation."},
+            {"role": "user", "content": problem},
+        ]
+        try:
+            text = "".join(self.get_text(messages, stream=False, max_tokens=300)).strip()
+            fenced = re.search(r"```[^\n]*\n(.*?)(?:```|\Z)", text, re.S)
+            code = (fenced.group(1) if fenced else text).strip()
+        except APIError as e:
+            logging.error(f"Starter code generation failed: {e}")
+            code = ""
+        code = (code or langs.fallback_starter(lang, interview_type).rstrip()) + "\n"
+        return code, code
+
+    def update_chat_history(self, code, previous_code, chat_history, chat_display):
+        message = chat_display[-1][0] or ""
+        if code != previous_code:
+            message += CODE_MARK + code
+        chat_history.append({"role": "user", "content": message})
+        return chat_history
+
+    def end_interview_prepare_messages(self, problem_description, chat_history, interview_type):
+        # keep only the final code snapshot in the transcript to save tokens
+        last_code = None
+        for m in chat_history[1:]:
+            if m["role"] == "user" and CODE_MARK in m["content"]:
+                last_code = m["content"].split(CODE_MARK, 1)[1]
+        lines = []
+        for m in chat_history[1:]:
+            c = m["content"].split(CODE_MARK)[0] if m["role"] == "user" else m["content"]
+            lines.append(f"{'Interviewer' if m['role'] == 'assistant' else 'Candidate'}: {c}")
+        transcript = "\n".join(lines)
+        if last_code:
+            transcript += f"\n\nCANDIDATE'S FINAL CODE/NOTES:\n{last_code}"
+        system_prompt = self.prompt_manager.get_system_prompt(f"{interview_type}_grading_feedback_prompt")
+        return [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": f"PROBLEM:\n{problem_description}\n\nTRANSCRIPT:\n{transcript}\n\nGrade it now."},
+        ]
+
+    def end_interview(self, problem_description, chat_history, interview_type="coding") -> Generator[str, None, None]:
+        if not any(m["role"] == "user" for m in chat_history):
+            yield "No interview history available"
+            return
+        messages = self.end_interview_prepare_messages(problem_description, chat_history, interview_type)
+        feedback = ""
+        for text in self.get_text(messages, max_tokens=self.max_tokens_feedback):
+            feedback += text
+            yield feedback
+        self._save_session(problem_description, chat_history, interview_type, feedback)
+
+    def grade_interview(self, sections: str, interview_type: str, count: int) -> Generator[str, None, None]:
+        """One verdict for a multi-problem interview. sections holds every problem with its transcript, judge results and final code."""
+        system = self.prompt_manager.get_system_prompt(f"{interview_type}_grading_feedback_prompt") + GROUP_RULES.format(n=count)
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": f"{sections}\n\nGrade it now."}]
+        feedback = ""
+        for text in self.get_text(messages, max_tokens=self.max_tokens_feedback):
+            feedback += text
+            yield feedback
+        self._save_session(f"{count}-problem interview", [], interview_type, feedback)
+
+    def _save_session(self, problem, chat_history, interview_type, feedback):
+        """Write each finished interview to sessions/ so you can revise without spending tokens."""
+        try:
+            os.makedirs(self.sessions_dir, exist_ok=True)
+            ts = time.strftime("%Y-%m-%d_%H%M")
+            path = os.path.join(self.sessions_dir, f"{ts}_{interview_type}.md")
+            body = [f"# {interview_type} - {ts}", f"Model: {self.config.llm.name}", "## Problem", problem, "## Debrief", feedback, "## Transcript"]
+            for m in chat_history[1:]:
+                who = "Interviewer" if m["role"] == "assistant" else "Me"
+                body.append(f"**{who}:** {m['content']}")
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write("\n\n".join(body))
+        except Exception as e:
+            logging.error(f"Could not save session: {e}")
