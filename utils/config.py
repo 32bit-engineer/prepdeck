@@ -3,6 +3,7 @@ import shutil
 from pathlib import Path
 from typing import Optional
 
+import os
 from dotenv import load_dotenv
 
 
@@ -30,7 +31,7 @@ class Config:
         root = Path(__file__).resolve().parent.parent
         if not (root / ".env").exists() and (root / ".env.example").exists():  # first run: start from the example settings
             shutil.copy(root / ".env.example", root / ".env")
-        load_dotenv(override=True)
+        load_dotenv(os.getenv("ENV_FILE") or None, override=True)  # ENV_FILE: another settings file (the end-to-end tests use one)
         self.llm: ServiceConfig = ServiceConfig("LLM_URL", "LLM_TYPE", "LLM_NAME")
         self.stt: ServiceConfig = ServiceConfig("STT_URL", "STT_TYPE", "STT_NAME")
         self.tts: ServiceConfig = ServiceConfig("TTS_URL", "TTS_TYPE", "TTS_NAME")

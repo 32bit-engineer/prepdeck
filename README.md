@@ -146,7 +146,9 @@ Anyone with access to the app can sign up with an email and password. A 6-digit 
   ```
 
   Gmail needs the full address as `SMTP_USER` and a 16-character App Password (an account with 2-step verification), not your normal password.
-- **Sessions:** the login token lasts 10 minutes and is renewed automatically. The refresh token lasts 1 day from sign-in and is never extended, so you sign in again once a day.
+- **Sessions:** the login token lasts 10 minutes and is renewed automatically, on any request, by the server. The refresh token lasts 1 day from sign-in and is never extended, so you sign in again once a day. Changing `JWT_SECRET` or restarting the app does not sign anyone out.
+- **Running more than one copy:** browsers keep one set of cookies per host, not per port, so each copy names its session cookies after its port (`li_access_7860`) and refuses tokens signed by another copy. Two copies on `localhost` no longer sign each other out.
+- **Behind HTTPS:** set `COOKIE_SECURE=1` so the session cookies are marked Secure. Every response carries `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and `Permissions-Policy`; sign-in pages and `/auth/*` are never cached.
 - **Your data is per account.** The first account you create inherits any history already in `data/interviews.db`.
 - Passwords are stored as bcrypt hashes. The login signing key (`JWT_SECRET`) is generated for you; set it in `.env` only if you want to control it.
 
@@ -210,6 +212,8 @@ The container binds to all interfaces (`GRADIO_SERVER_NAME=0.0.0.0`), and the ap
 python dev.py                                        # hot reload on code changes
 python -m pytest tests -q --ignore=tests/test_simulation.py
 ```
+
+`tests/e2e/` starts real servers on free ports with a throwaway data folder and tests sessions and security over HTTP: tokens expiring and being renewed, forced sign-out when the refresh token's day is up, server restarts, two copies on one host, forged tokens, files that must never be served, password guessing and headers. It takes about a minute: `python -m pytest tests/e2e -q`.
 
 A few tests need real speech or model services and fail without them (`test_models.py` connection checks).
 

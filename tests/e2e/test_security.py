@@ -1,0 +1,169 @@
+"""Attacks against a running server: forged and expired tokens, routes without a sign-in, files that must never be served,
+bad input, guessing passwords, and the headers every response should carry."""
+
+import base64
+import hashlib
+import hmac
+import json
+import re
+import subprocess
+import time
+from pathlib import Path
+
+import httpx
+import pytest
+
+from tests.e2e.harness import PAGE, REPO, browser, sign_in
+
+SECRET = "e2e-shared-secret"
+
+
+def b64(raw) -> str:
+    raw = raw if isinstance(raw, bytes) else json.dumps(raw, separators=(",", ":")).encode()
+    return base64.urlsafe_b64encode(raw).rstrip(b"=").decode()
+
+
+def forge(server, secret=SECRET, alg="HS256", **claims) -> str:
+    now = int(time.time())
+    from api import auth  # only for the instance id, which depends on the data folder: set it to the server's own
+    body = {"sub": "1", "email": "a@example.test", "iat": now, "exp": now + 600, "iss": hashlib.sha256(str(server.data.resolve()).encode()).hexdigest()[:10], **claims}
+    head = b64({"alg": alg, "typ": "JWT"})
+    payload = b64(body)
+    sig = hmac.new(secret.encode(), f"{head}.{payload}".encode(), hashlib.sha256).digest() if alg == "HS256" else b""
+    return f"{head}.{payload}.{b64(sig)}"
+
+
+def status(server, token, path="/auth/me"):
+    return httpx.get(server.url + path, headers={"authorization": "Bearer " + token}, timeout=10).status_code
+
+
+def test_the_forging_helper_makes_tokens_the_server_accepts(servers):
+    assert status(servers["a"], forge(servers["a"])) == 200  # so the refusals below mean something
+
+
+@pytest.mark.parametrize("name, build", [
+    ("alg none", lambda s: forge(s, alg="none")),
+    ("signed with another secret", lambda s: forge(s, secret="guessed")),
+    ("expired", lambda s: forge(s, exp=int(time.time()) - 5)),
+    ("another installation's id", lambda s: forge(s, iss="0123456789")),
+    ("no installation id", lambda s: forge(s, iss=None)),
+    ("changed claims, old signature", lambda s: ".".join([forge(s).split(".")[0], b64({"sub": "2", "exp": 9999999999, "iss": "x"}), forge(s).split(".")[2]])),
+    ("garbage", lambda s: "not.a.jwt"),
+    ("two parts", lambda s: "abc.def"),
+    ("huge", lambda s: "a" * 100000),
+])
+def test_forged_and_broken_tokens_are_refused(servers, name, build):
+    a = servers["a"]
+    token = build(a)
+    if name == "huge":  # the HTTP server refuses a header this size itself (an error answer, or the connection closed): either is fine, and it stays up
+        try:
+            assert httpx.get(a.url + "/auth/me", headers={"authorization": "Bearer " + token}, timeout=10).status_code in (400, 401, 431)
+        except httpx.TransportError:
+            pass
+        assert status(a, forge(a)) == 200
+        return
+    assert status(a, token) == 401, name
+    assert status(a, token, "/config") == 401, name
+    assert httpx.get(a.url + "/", headers={"authorization": "Bearer " + token, **PAGE}, timeout=10).status_code == 307, name
+
+
+ROUTES = ["/", "/config", "/info", "/queue/data?session_hash=x", "/game/state", "/problem/two-sum", "/theme.css", "/file=/etc/hosts", "/file=.env", "/file=data/interviews.db",
+          "/static/img/logo.svg", "/assets/index.js", "/gradio_api/config", "/run/predict", "/upload"]
+
+
+@pytest.mark.parametrize("path", ROUTES)
+def test_nothing_but_the_sign_in_pages_is_served_to_strangers(servers, path):
+    r = httpx.request("POST" if path in ("/run/predict", "/upload") else "GET", servers["a"].url + path, headers=PAGE if path == "/" else {}, timeout=10)
+    assert r.status_code in (307, 401), (path, r.status_code)
+
+
+@pytest.mark.parametrize("path", ["/file=/etc/hosts", "/file=/etc/passwd", "/file=.env", "/file=../.env", "/file=data/interviews.db", "/file=%2e%2e/%2e%2e/etc/passwd",
+                                  "/file=/private/etc/hosts", "/file=api/auth.py", "/file=app.py", "/file=/proc/self/environ", "/file=tests/e2e/harness.py"])
+def test_a_signed_in_user_cannot_read_files_off_the_machine(servers, path):
+    a = servers["a"]
+    with browser() as c:
+        sign_in(c, a, "a@example.test")
+        r = c.get(a.url + path)
+        body = r.text[:4000]
+        assert r.status_code in (403, 404, 307, 400), (path, r.status_code, body[:200])
+        assert "JWT_SECRET" not in body and "root:" not in body and "SQLite format" not in body and "localhost" not in body[:200].lower() or r.status_code != 200
+
+
+def test_sensitive_files_are_not_under_a_served_folder(servers):
+    a = servers["a"]
+    with browser() as c:
+        sign_in(c, a, "a@example.test")
+        for path in ("/file=" + str(REPO / ".env"), "/file=" + str(a.data / "interviews.db"), "/file=" + str(a.data / "users" / "1.db"), "/file=" + str(REPO / "data" / "interviews.db")):
+            assert c.get(a.url + path).status_code != 200, path
+
+
+@pytest.mark.parametrize("body", [
+    {"email": "x' OR '1'='1", "password": "whatever-long"},
+    {"email": "a@example.test'; DROP TABLE users;--", "password": "whatever-long"},
+    {"email": ["a@example.test"], "password": "x"},
+    {"email": None, "password": None},
+    {"email": "a@example.test", "password": "p" * 5000},
+    {"email": "a" * 400 + "@example.test", "password": "whatever-long"},
+    {},
+    [],
+    "text",
+])
+def test_odd_sign_in_input_is_answered_with_a_client_error_never_a_crash(servers, body):
+    a = servers["a"]
+    r = httpx.post(a.url + "/auth/login", json=body, timeout=15)
+    assert 400 <= r.status_code < 500, (body, r.status_code, r.text[:200])
+    assert "Traceback" not in r.text and "sqlite" not in r.text.lower()
+
+
+def test_the_auth_api_only_takes_json(servers):
+    a = servers["a"]
+    for path in ("login", "register", "forgot", "reset", "verify", "resend"):
+        assert httpx.post(a.url + f"/auth/{path}", data={"email": "a@example.test", "password": "Correct-horse-9"}, timeout=10).status_code == 415  # a cross-site HTML form cannot send JSON
+    assert httpx.get(a.url + "/auth/login").status_code == 405
+
+
+def test_an_unknown_account_and_a_wrong_password_look_the_same(servers):
+    a = servers["a"]
+    known = httpx.post(a.url + "/auth/login", json={"email": "a@example.test", "password": "wrong-password-1"})
+    unknown = httpx.post(a.url + "/auth/login", json={"email": "nobody@example.test", "password": "wrong-password-1"})
+    assert (known.status_code, known.json()) == (unknown.status_code, unknown.json())
+
+
+def test_guessing_passwords_is_stopped(servers):
+    b = servers["b"]  # an account of its own, so the lock-out does not reach the tests that sign in as b@
+    codes = [httpx.post(b.url + "/auth/login", json={"email": "victim@example.test", "password": f"wrong-password-{i}"}, timeout=15).status_code for i in range(11)]
+    assert codes[:8] == [401] * 8 and 429 in codes[8:]
+    assert httpx.post(b.url + "/auth/login", json={"email": "victim@example.test", "password": "Correct-horse-9"}, timeout=15).status_code == 429  # even the right one waits
+    assert httpx.post(b.url + "/auth/login", json={"email": "b@example.test", "password": "Correct-horse-9"}, timeout=15).status_code == 200  # other accounts are not affected
+
+
+def test_security_headers_are_on_every_kind_of_response(servers):
+    a = servers["a"]
+    with browser() as c:
+        responses = [c.get(a.url + "/login"), c.get(a.url + "/", headers=PAGE), c.get(a.url + "/nope"), c.post(a.url + "/auth/login", json={})]
+        sign_in(c, a, "a@example.test")
+        responses += [c.get(a.url + "/", headers=PAGE), c.get(a.url + "/auth/me"), c.get(a.url + "/config")]
+        for r in responses:
+            assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "SAMEORIGIN", r.url
+            assert r.headers["referrer-policy"] == "same-origin" and "camera=()" in r.headers["permissions-policy"], r.url
+        for r in (responses[0], responses[3], responses[5]):
+            assert "no-store" in r.headers["cache-control"], r.url  # the sign-in page and auth answers are never cached
+
+
+def test_tokens_are_not_readable_by_page_scripts_or_sent_across_sites(servers):
+    a = servers["a"]
+    r = httpx.post(a.url + "/auth/login", json={"email": "a@example.test", "password": "Correct-horse-9"})
+    for header in (h for h in r.headers.get_list("set-cookie") if h.startswith(("li_access_", "li_refresh_"))):
+        assert "HttpOnly" in header and "SameSite=lax" in header
+
+
+def test_the_login_page_only_redirects_to_this_site():
+    html = (REPO / "ui/assets/login.html").read_text()
+    snippet = re.search(r"const next = \(\(\) => \{.*?\n  \}\)\(\);", html, re.S).group(0)
+    script = ("const location = {origin: 'http://localhost:7860', search: '', hash: ''}; const sessionStorage = {getItem: () => ''};\n" + snippet +
+              "\nconsole.log(next);")
+    cases = {"/": "/", "/?resume=5#interview": "/?resume=5#interview", "/\\evil.example": "/", "//evil.example": "/", "https://evil.example/x": "/", "http://localhost:7860.evil.example/": "/",
+             "javascript:alert(1)": "/", "/%5Cevil.example": "/%5Cevil.example", "\\\\evil.example": "/", "/\t/evil.example": "/", " //evil.example": "/", "data:text/html,x": "/"}
+    for given, want in cases.items():
+        out = subprocess.run(["node", "-e", script.replace("search: ''", f"search: {json.dumps('?next=' + __import__('urllib.parse').parse.quote(given, safe=''))}")], capture_output=True, text=True, timeout=20)
+        assert out.stdout.strip() == want, (given, out.stdout, out.stderr)

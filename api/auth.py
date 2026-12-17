@@ -20,8 +20,8 @@ import bcrypt
 
 from api import db, mailer
 
-ACCESS_TTL = 600  # seconds: the JWT
-REFRESH_TTL = 86400  # seconds: the refresh token, counted from sign-in and never extended
+ACCESS_TTL = int(os.getenv("ACCESS_TTL_SECONDS") or 600)  # seconds: the JWT (shortened only by the tests)
+REFRESH_TTL = int(os.getenv("REFRESH_TTL_SECONDS") or 86400)  # seconds: the refresh token, counted from sign-in and never extended
 OTP_TTL, OTP_TRIES, OTP_RESEND = 600, 5, 60
 EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}")
 _fails: Dict[str, list] = {}
@@ -41,13 +41,32 @@ def _run(sql: str, *args) -> int:
     return db.execute(sql, *args, shared=True)
 
 
+_secrets: Dict[Any, bytes] = {}
+
+
 def secret() -> bytes:
-    """JWT_SECRET from .env, otherwise one random key generated on first use and kept in the shared database."""
-    key = os.getenv("JWT_SECRET") or db.get_setting("jwt.secret", "", shared=True)
-    if not key:
-        key = secrets.token_hex(32)
-        db.set_setting("jwt.secret", key, shared=True)
-    return key.encode()
+    """JWT_SECRET from .env, otherwise one random key generated on first use and kept in the shared database.
+    Read once per process. Two requests racing to create it keep the same key: the first insert wins and both read it back."""
+    where = (os.getenv("JWT_SECRET"), str(db.DATA))
+    if where not in _secrets:
+        key = where[0] or db.get_setting("jwt.secret", "", shared=True)
+        if not key:
+            db.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", "jwt.secret", secrets.token_hex(32), shared=True)
+            key = db.get_setting("jwt.secret", "", shared=True)
+        _secrets[where] = key.encode()
+    return _secrets[where]
+
+
+def instance() -> str:
+    """Which installation signed a token: a short hash of where its data lives. Two copies of the app that share a JWT_SECRET (the same .env)
+    still refuse each other's tokens, so a token from one can never log you in to another, or into someone else's data."""
+    return hashlib.sha256(str(db.DATA.resolve()).encode()).hexdigest()[:10]
+
+
+def _token_hash(token: str) -> str:
+    """How a refresh token is stored. Not keyed with the JWT secret: changing or regenerating that secret then only invalidates the
+    10-minute JWTs, which the refresh token replaces, and nobody is signed out."""
+    return hashlib.sha256((token or "").encode()).hexdigest()
 
 
 def _hash(value: str) -> str:
@@ -66,7 +85,7 @@ def _unb64(text: str) -> bytes:
 def make_jwt(user: Dict[str, Any], now: Optional[float] = None) -> str:
     now = int(now or time.time())
     head = _b64(json.dumps({"alg": "HS256", "typ": "JWT"}, separators=(",", ":")).encode())
-    body = _b64(json.dumps({"sub": str(user["id"]), "email": user["email"], "iat": now, "exp": now + ACCESS_TTL, "jti": secrets.token_hex(8)}, separators=(",", ":")).encode())
+    body = _b64(json.dumps({"sub": str(user["id"]), "email": user["email"], "iat": now, "exp": now + ACCESS_TTL, "iss": instance(), "jti": secrets.token_hex(8)}, separators=(",", ":")).encode())
     sig = hmac.new(secret(), f"{head}.{body}".encode(), hashlib.sha256).digest()
     return f"{head}.{body}.{_b64(sig)}"
 
@@ -80,6 +99,8 @@ def read_jwt(token: str) -> Dict[str, Any]:
             raise ValueError
         claims = json.loads(_unb64(body))
     except (ValueError, TypeError, KeyError):
+        raise AuthError("Invalid token.", 401)
+    if claims.get("iss") != instance():
         raise AuthError("Invalid token.", 401)
     if claims.get("exp", 0) <= time.time():
         raise AuthError("Token expired.", 401)
@@ -157,14 +178,14 @@ def issue(user: Dict[str, Any]) -> Dict[str, Any]:
     now = time.time()
     _run("DELETE FROM refresh_tokens WHERE expires < ?", now)
     refresh = secrets.token_urlsafe(48)
-    _run("INSERT INTO refresh_tokens (hash, user_id, expires) VALUES (?,?,?)", _hash(refresh), user["id"], now + REFRESH_TTL)
+    _run("INSERT INTO refresh_tokens (hash, user_id, expires) VALUES (?,?,?)", _token_hash(refresh), user["id"], now + REFRESH_TTL)
     return {"access_token": make_jwt(user, now), "expires_in": ACCESS_TTL, "refresh_token": refresh, "refresh_expires_in": REFRESH_TTL, "email": user["email"]}
 
 
 def refresh(token: str) -> Dict[str, Any]:
     """Trade a live refresh token for a new JWT. The refresh token itself is unchanged and keeps its original expiry.
     401 means it has expired (or was signed out): sign in again."""
-    row = _shared("SELECT * FROM refresh_tokens WHERE hash = ?", _hash(token or ""))
+    row = _shared("SELECT * FROM refresh_tokens WHERE hash IN (?, ?)", _token_hash(token), _hash(token or ""))  # the second: how earlier versions stored them
     now = time.time()
     if row and row[0]["expires"] <= now:
         _run("DELETE FROM refresh_tokens WHERE hash = ?", row[0]["hash"])
@@ -177,7 +198,7 @@ def refresh(token: str) -> Dict[str, Any]:
 
 
 def logout(token: str) -> None:
-    _run("DELETE FROM refresh_tokens WHERE hash = ?", _hash(token or ""))
+    _run("DELETE FROM refresh_tokens WHERE hash IN (?, ?)", _token_hash(token), _hash(token or ""))
 
 
 # ---- accounts ----
