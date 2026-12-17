@@ -130,7 +130,14 @@ def fetch_blogs() -> List[Dict[str, Any]]:
     return sorted(kept.values(), key=lambda b: b["created"], reverse=True)[:KEEP]
 
 
+def web_url(url: Any) -> str:
+    """The address if it is an http(s) link, otherwise "". A link from another site must never be javascript:, data: and the like."""
+    url = str(url or "").strip()
+    return url if url.lower().startswith(("http://", "https://")) else ""
+
+
 def store(kind: str, items: List[Dict[str, Any]]) -> None:
+    items = [x for x in items if web_url(x.get("url"))]  # an item with no web link is dropped
     rank = "quality" if kind == "experiences" else "created"
     with db.connect(shared=True) as conn:
         conn.executemany(

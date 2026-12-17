@@ -87,7 +87,12 @@
 <script>
 (() => {
   const $ = (s) => document.querySelector(s), card = $("#card"), msg = $("#msg");
-  const next = (() => { const n = new URLSearchParams(location.search).get("next") || "/"; const ok = n.startsWith("/") && !n.startsWith("//") ? n : "/"; return ok.includes("#") ? ok : ok + (sessionStorage.getItem("lastPage") || ""); })();
+  // where to go after signing in: only a path on this site (a backslash or a second slash would make it another site), plus the page you were on
+  const next = (() => {
+    let n = "/";
+    try { const u = new URL(new URLSearchParams(location.search).get("next") || "/", location.origin); if (u.origin === location.origin) n = u.pathname + u.search + u.hash; } catch { /* keep "/" */ }
+    return n.includes("#") ? n : n + (location.hash || sessionStorage.getItem("lastPage") || "");  // the browser keeps #page across the redirect to this page
+  })();
   let email = "";
   const SUB = { signin: "Sign in to your practice space.", signup: "Your problems, attempts and plans stay in your own space.", verify: "", forgot: "We will email you a code to choose a new password.", reset: "" };
 

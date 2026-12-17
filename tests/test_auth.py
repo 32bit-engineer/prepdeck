@@ -129,7 +129,7 @@ def test_an_expired_refresh_token_forces_logout_and_clears_cookies(client, mails
     monkeypatch.setattr(time, "time", lambda: now + auth.REFRESH_TTL + 5)
     r = client.post("/auth/refresh")  # the browser sends the cookie, no body
     assert r.status_code == 401 and "ended" in r.json()["error"]
-    assert 'li_access=""' in r.headers["set-cookie"] or "li_access=;" in r.headers["set-cookie"] or "Max-Age=0" in r.headers["set-cookie"]
+    assert "Max-Age=0" in r.headers["set-cookie"] and "li_access_80" in r.headers["set-cookie"]
 
 
 def test_the_session_is_not_extended_by_using_it(client, mails, monkeypatch):
@@ -147,10 +147,10 @@ def test_the_gate_reissues_an_expired_jwt_from_the_refresh_cookie(client, mails,
     monkeypatch.setattr(time, "time", lambda: now + 700)  # the JWT lapsed, the refresh token has most of its day left
     r = client.get("/who", headers={"accept": "text/html"})
     assert r.status_code == 200 and r.json() == {"user": 1, "ctx": 1}  # a page load or the event stream is not bounced to /login
-    assert "li_access=" in r.headers["set-cookie"] and "Max-Age=600" in r.headers["set-cookie"]
+    assert "li_access_80=" in r.headers["set-cookie"] and "Max-Age=600" in r.headers["set-cookie"]
     assert client.get("/who").status_code == 200  # and the new cookie works on its own
     monkeypatch.setattr(time, "time", lambda: now + auth.REFRESH_TTL + 5)  # past the refresh token's day: now it is a real logout
-    client.cookies.delete("li_access", path="/")
+    client.cookies.delete("li_access_80", path="/")
     r = client.get("/who", headers={"accept": "text/html"})
     assert r.status_code == 307 and r.headers["location"].startswith("/login")
     assert client.get("/who").status_code == 401
@@ -262,3 +262,61 @@ def test_mailer_speaks_smtp(monkeypatch):
         monkeypatch.setenv(k, v)
     assert mailer.send("a@b.co", "verify", code="654321") is True
     assert log[:3] == [("connect", "smtp.test", 2525), "starttls", ("login", "u")] and log[3][:2] == ("send", "a@b.co") and log[3][4]
+
+
+def test_refresh_tokens_do_not_depend_on_the_jwt_secret(client, mails, monkeypatch):
+    tokens = sign_in(client, mails)
+    auth._secrets.clear()
+    monkeypatch.setenv("JWT_SECRET", "a-new-secret")  # .env edited, or the stored key regenerated
+    with pytest.raises(auth.AuthError):
+        auth.read_jwt(tokens["access_token"])  # the old JWT no longer verifies ...
+    assert auth.read_jwt(auth.refresh(tokens["refresh_token"])["access_token"])["email"] == "a@b.co"  # ... but nobody is signed out
+
+
+def test_refresh_tokens_stored_by_earlier_versions_still_work(client, mails):
+    tokens = sign_in(client, mails)
+    db.execute("UPDATE refresh_tokens SET hash = ? WHERE hash = ?", auth._hash(tokens["refresh_token"]), auth._token_hash(tokens["refresh_token"]), shared=True)  # how they used to be stored
+    assert auth.refresh(tokens["refresh_token"])["email"] == "a@b.co"
+    auth.logout(tokens["refresh_token"])
+    with pytest.raises(auth.AuthError):
+        auth.refresh(tokens["refresh_token"])
+
+
+def test_the_secret_is_created_once_and_kept(client, monkeypatch):
+    monkeypatch.delenv("JWT_SECRET", raising=False)
+    auth._secrets.clear()
+    first = auth.secret()
+    auth._secrets.clear()
+    assert auth.secret() == first == db.get_setting("jwt.secret", "", shared=True).encode()
+
+
+def test_a_token_carries_the_installation_and_other_installations_are_refused(client, mails, monkeypatch):
+    tokens = sign_in(client, mails)
+    assert auth.read_jwt(tokens["access_token"])["iss"] == auth.instance()
+    monkeypatch.setattr(auth.db, "DATA", auth.db.DATA / "another-copy")
+    with pytest.raises(auth.AuthError):
+        auth.read_jwt(tokens["access_token"])
+
+
+def test_cookies_are_named_after_the_port_and_secure_on_request(client, mails, monkeypatch):
+    sign_in(client, mails)
+    assert sorted(c.name for c in client.cookies.jar) == ["li_access_80", "li_refresh_80"]
+    monkeypatch.setenv("COOKIE_SECURE", "1")  # behind an HTTPS proxy the app itself sees plain http
+    r = client.post("/auth/login", json={"email": "a@b.co", "password": "correct horse"})
+    assert all("Secure" in h for h in r.headers.get_list("set-cookie") if h.startswith("li_access_80"))
+
+
+def test_a_busy_database_is_not_a_sign_out(client, mails, monkeypatch):
+    import sqlite3
+    sign_in(client, mails)
+    client.cookies.delete("li_access_80")
+    monkeypatch.setattr(auth, "refresh", lambda token: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
+    r = client.get("/who", headers={"accept": "text/html"})
+    assert r.status_code == 503 and "location" not in r.headers  # try again, not /login
+
+
+def test_responses_carry_security_headers(client):
+    for path in ("/login", "/who", "/auth/me"):
+        h = client.get(path).headers
+        assert h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "SAMEORIGIN" and h["referrer-policy"] == "same-origin"
+    assert "no-store" in client.get("/auth/me").headers["cache-control"]
