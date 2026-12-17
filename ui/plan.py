@@ -6,7 +6,7 @@ import json
 
 import gradio as gr
 
-from api import bank, models, plan
+from api import bank, models, plan, sprints
 from ui.problems import link
 from utils.errors import APIError
 
@@ -23,7 +23,7 @@ def button(label: str, bridge: str, act: str, key, go: str = "", cls: str = "", 
     return f'<button type="button" class="{cls}" data-bridge="{bridge}" data-act="{act}" data-key="{e(str(key))}"{extra}>{e(label)}</button>'
 
 
-def task_html(t, actions: bool) -> str:
+def task_html(t, actions: bool, today: str = "") -> str:
     d = t["data"]
     kind = {"practice": "Practice", "read": "Read", "quiz": "Quiz"}[t["kind"]]
     check, right = '<span class="check"></span>', ""
@@ -44,8 +44,19 @@ def task_html(t, actions: bool) -> str:
         else:
             open_ = button("Take quiz", "quiz_bridge", "start", d["category"], "#quiz", "primary")
         right = button("I'm stuck", "plan_bridge", "struggled", t["id"], cls="ghost") + open_
-    return (f'<div class="task {t["status"]}">{check}<div class="task-main"><span>{e(t["title"])}</span>'
-            f'<i><b class="kind k-{t["kind"]}">{kind}</b>{t["minutes"]} min{reward}</i></div><div class="task-actions">{right}</div></div>')
+    if t["kind"] == "practice" and d.get("slug"):
+        title = link(t["title"], "solve", d["slug"], cls="task-link")  # a problem's name opens it in the coding canvas
+    elif t["kind"] == "practice" and d["type"] == "coding":  # not tied to one problem yet: the next unsolved one for this pattern is picked when you click
+        title = f'<a class="task-link" href="#plan" data-bridge="plan_bridge" data-act="open" data-key="{t["id"]}" data-guard="Leaves your running interview. Click again">{e(t["title"])}</a>'
+    else:
+        title = e(t["title"])
+    when = ""
+    if today and t["status"] == "todo":
+        when = f'<b class="when{" late" if t["day"] < today else " now" if t["day"] == today else ""}">{"Today" if t["day"] == today else nice(t["day"])}</b>'
+    elif t["done_day"]:
+        when = f'<b class="when">Finished {"today" if t["done_day"] == today else nice(t["done_day"])}</b>'
+    return (f'<div class="task {t["status"]}">{check}<div class="task-main"><span>{title}</span>'
+            f'<i><b class="kind k-{t["kind"]}">{kind}</b>{when}{t["minutes"]} min{reward}</i></div><div class="task-actions">{right}</div></div>')
 
 
 LABELS = {"submissions": ("submission", "submissions"), "interviews": ("interview", "interviews"), "read": ("article", "articles"), "quiz": ("quiz", "quizzes")}
@@ -146,9 +157,64 @@ def adjust_html(p) -> str:
         <p class="pf-hint">Tasks you have finished stay as they are.</p></div></div></details>'''
 
 
+def stars(value: float) -> str:
+    """Five stars filled to the given value (drawn in CSS, so the half star is exact)."""
+    return f'<span class="stars" style="--v:{value / 5 * 100:g}%" role="img" aria-label="{value:g} out of 5"></span>'
+
+
+def rating_html(r, perf) -> str:
+    note = "" if r["reviewed"] else '<span class="muted small">from your problems only, not reviewed yet</span>'
+    return f'<div class="sprint-rating">{stars(r["stars"])}<u>{r["stars"]:g} / 5</u><span>{e(r["label"])}</span>{note}</div>'
+
+
+def review_html(n: int, s, perf, saved) -> str:
+    """The two reviewers, or the button that asks for them."""
+    if not perf["finished"]:
+        return '<p class="muted small sprint-hint">Finish a task and you can ask the Product Owner and the Engineering Lead to review this sprint.</p>'
+    done = sprints.state(s, dt.date.today()) == "done"
+    if not saved:
+        label = "Get the sprint review" if done else "Review my progress so far"
+        return (f'<div class="sprint-ask"><div>{button(label, "plan_bridge", "review", n, cls="primary")}</div>'
+                '<p class="muted small">An AI Product Owner and an AI Engineering Lead read what you did and rate the sprint. It takes about half a minute.</p></div>')
+    cols = ""
+    for key, (name, _) in sprints.REVIEWERS.items():
+        r = saved["reviews"][key]
+        block = "".join(
+            f'<h5>{title}</h5><ul>{"".join(f"<li>{e(x)}</li>" for x in r[field])}</ul>'
+            for title, field in (("What went well", "went_well"), ("What went wrong", "went_wrong"), ("How to improve", "improve")) if r[field])
+        cols += (f'<div class="reviewer"><div class="reviewer-head"><b>{e(name)}</b><span class="badge {"green" if r["score"] >= 4 else "amber" if r["score"] >= 2.5 else "red"}">{r["score"]:g} / 5</span></div>'
+                 f'<p class="reviewer-say">{e(r["summary"])}</p>{block}</div>')
+    stale = ""
+    if saved["finished"] != perf["finished"]:
+        stale = f'<p class="plan-note">You have done more since this review. {button("Update the review", "plan_bridge", "review", n, cls="ghost")}</p>'
+    return f'<div class="reviews">{cols}</div>{stale}'
+
+
+def sprint_html(s, saved, today: dt.date, now: bool) -> str:
+    """One sprint: its rating, counts, tasks and review. The one being worked on is open, the others fold away."""
+    perf = sprints.performance(s)
+    r = sprints.rating(perf, saved["reviews"] if saved else None)
+    iso = today.isoformat()
+    state = sprints.state(s, today)
+    head = "Current sprint" if now else "Completed" if state == "done" else "Coming up"
+    facts = (f'<span><b>{perf["finished"]}</b> of {perf["tasks"]} tasks</span><span><b>{perf["solved"]}</b> of {perf["problems"]} problems solved</span>'
+             + (f'<span><b>{perf["struggled"]}</b> need revision</span>' if perf["struggled"] else "") + f'<span>{s["minutes"]} min</span>')
+    when = f'{nice(s["start"])} to {nice(s["end"])}'
+    body = (f'<div class="sprint-facts">{facts}</div>'
+            + "".join(task_html(t, True, iso) for t in s["tasks"])
+            + (review_html(s["n"], s, perf, saved) if state != "open" or now or perf["finished"] else ""))
+    top = (f'<div class="sprint-head"><div><div class="eyebrow">Sprint {s["n"]} · {head}</div><div class="sprint-title">{when}</div></div>'
+           f'{rating_html(r, perf) if perf["finished"] or state == "done" else ""}</div>')
+    if now:
+        return f'<div class="card sprint now tasks">{top}{body}</div>'
+    summary = (f'<summary><span><b>Sprint {s["n"]}</b> · {when}</span><i>{perf["finished"]} of {perf["tasks"]} tasks'
+               + (f' · {stars(r["stars"])} {r["stars"]:g}' if perf["finished"] else "") + "</i></summary>")
+    return f'<details class="card sprint tasks{" past" if state == "done" else ""}">{summary}{body}</details>'
+
+
 def plan_html(today: dt.date, moved: int = 0) -> str:
     p = plan.current()
-    head = '<div class="page-head"><h1>Plan</h1><p>A study plan written for you. It moves with you when you miss a day or get stuck.</p></div>'
+    head = '<div class="page-head"><h1>Plan</h1><p>Your study plan, run as weekly sprints. Each sprint is rated on how you solved its problems and reviewed by an AI Product Owner and an AI Engineering Lead.</p></div>'
     if not p:
         return f'<div class="page">{head}</div>'
     every = plan.tasks()
@@ -167,26 +233,22 @@ def plan_html(today: dt.date, moved: int = 0) -> str:
       <div class="hero-main"><div class="eyebrow">Your plan</div><div class="hero-title">{e(p["goal"])}</div>
         <div class="hero-meta">{finish_note}<span>{finished} of {len(every)} tasks</span><span>Finishes {nice(end)}</span><span>{p["minutes"]} min a day · {", ".join(plan.WEEKDAYS[i] for i in p["weekdays"])}</span></div></div>
       <div class="hero-streak"><b>{streak}</b><span>day streak</span></div></div>''')
-    todays = [t for t in every if t["done_day"] == iso] + [t for t in todo if t["day"] <= iso]
-    if todays:
-        body = "".join(task_html(t, True) for t in todays)
-    elif todo:
-        body = f'<p class="empty">Nothing scheduled today. Next up on {nice(todo[0]["day"])}.</p>'
+    made = sprints.build(p, every)
+    saved = sprints.reviews()
+    now = next((x["n"] for x in made if sprints.state(x, today) != "done"), None)
+    if now is None:
+        out.append('<div class="card tasks"><p class="empty">You finished every task in this plan.</p></div>')
     else:
-        body = '<p class="empty">You finished every task in this plan.</p>'
-    out.append(f'<div class="card tasks"><h3>Today</h3>{body}</div>')
+        out.append(sprint_html(next(x for x in made if x["n"] == now), saved.get(now), today, True))
     out.append(revision_html())
     out.append(outline_html(p, every))
     out.append(heatmap(plan.daily(), today))
-    ahead = {}
-    for t in todo:
-        if t["day"] > iso:
-            ahead.setdefault(t["day"], []).append(t)
-    if ahead:
-        keys = sorted(ahead)
-        rows = "".join(f'<details{" open" if i == 0 else ""}><summary>{nice(k)}<i>{len(ahead[k])} task{"s" if len(ahead[k]) != 1 else ""}</i></summary>{"".join(task_html(t, True) for t in ahead[k])}</details>' for i, k in enumerate(keys[:10]))
-        more = f'<p class="muted small">And {len(keys) - 10} more study days after these.</p>' if len(keys) > 10 else ""
-        out.append(f'<div class="card tasks"><h3>Coming up</h3>{rows}{more}</div>')
+    closed = [x for x in made if sprints.state(x, today) == "done"]
+    if closed:
+        out.append('<div class="sprint-list"><h3>Finished sprints</h3>' + "".join(sprint_html(x, saved.get(x["n"]), today, False) for x in reversed(closed)) + "</div>")
+    later = [x for x in made if now is not None and x["n"] > now]
+    if later:
+        out.append('<div class="sprint-list"><h3>Coming up</h3>' + "".join(sprint_html(x, saved.get(x["n"]), today, False) for x in later[:8]) + (f'<p class="muted small">And {len(later) - 8} more sprints after these.</p>' if len(later) > 8 else "") + "</div>")
     out.append(adjust_html(p))
     out.append('<div class="plan-foot">' + button("Delete this plan", "plan_bridge", "delete", "", cls="danger", confirm="Click again to delete the plan") + "</div>")
     return f'<div class="page">{"".join(out)}</div>'
@@ -261,6 +323,7 @@ def get_plan_ui(demo: gr.Blocks, router) -> None:
         with gr.Column(visible=False, elem_id="plan_form") as form:
             gr.HTML(form_html())
         below = gr.HTML()
+        url = gr.Textbox(show_label=False, container=False, elem_classes=["offscreen"])  # the problem to open: a State is not visible to the page script
         bridge = gr.Textbox(show_label=False, container=False, elem_id="plan_bridge", elem_classes=["offscreen"])
         go = gr.Button(elem_id="plan_bridge_go", elem_classes=["offscreen"])
 
@@ -271,15 +334,25 @@ def get_plan_ui(demo: gr.Blocks, router) -> None:
             extra = f'<div class="page">{revision_html()}{heatmap(plan.daily(), today)}</div>' if empty else ""
             return plan_html(today, plan.moved_today(today)), gr.update(visible=empty), extra
 
+        def practice_link(task_id: int) -> str:
+            slug = plan.next_problem(task_id)
+            if not slug:
+                t = next((x for x in plan.tasks() if x["id"] == task_id), None)
+                if t and t["kind"] == "practice" and t["data"].get("type") == "coding":
+                    raise gr.Error(f"There is no unsolved {t['data']['topic']} problem left in the problem bank. Try another pattern from Problems.")
+                return ""
+            return f"/?retry={bank.open_problem(slug, next(x for x in plan.tasks() if x['id'] == task_id)['data']['topic'])}#interview"
+
         def llm():
             return router.get(models.grader_for(models.assigned("coding")))
 
         def act(message):
+            """Returns the page, the form, the extra cards, and a link to open (a problem to practise) or ""."""
             try:
                 m = json.loads(message)
                 action, key = m["act"], m["key"]
             except (ValueError, KeyError, TypeError):
-                return gr.update(), gr.update(), gr.update()
+                return gr.update(), gr.update(), gr.update(), ""
             today = dt.date.today()
             try:
                 if action == "create":
@@ -299,6 +372,11 @@ def get_plan_ui(demo: gr.Blocks, router) -> None:
                     gr.Info("Plan updated.")
                 elif action == "delete":
                     plan.delete()
+                elif action == "open" and str(key).isdigit():
+                    return (gr.update(), gr.update(), gr.update(), practice_link(int(key)))
+                elif action == "review" and str(key).isdigit():
+                    sprints.review(llm(), int(key), today)
+                    gr.Info("The sprint review is ready.")
                 elif action in ("done", "struggled") and str(key).isdigit():
                     plan.finish(int(key), action, today)
                     if action == "struggled":
@@ -309,8 +387,10 @@ def get_plan_ui(demo: gr.Blocks, router) -> None:
                 raise gr.Error("Fill in the plan details and try again.")
             except ValueError as err:
                 raise gr.Error(str(err), duration=10)
-            return show()
+            return (*show(), "")
 
-        go.click(act, inputs=[bridge], outputs=[view, form, below], show_progress="hidden")
+        go.click(act, inputs=[bridge], outputs=[view, form, below, url], show_progress="hidden").then(
+            fn=None, inputs=[url], js="(u) => { if (u) window.openPractice(u); }"
+        )
         tab.select(show, outputs=[view, form, below])
         demo.load(show, outputs=[view, form, below])
