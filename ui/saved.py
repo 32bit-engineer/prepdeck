@@ -5,7 +5,7 @@ import json
 
 import gradio as gr
 
-from api import archive, db, learn, saved
+from api import archive, db, feed, learn, saved
 from ui.dashboard import ago
 
 KINDS = {"Blogs and experiences": "post", "Problems": "problem", "Topics": "topic"}
@@ -34,7 +34,7 @@ def list_html(kind: str) -> str:
 
 
 def detail_html(row) -> str:
-    link = f'<p><a href="{html.escape(row["url"])}" target="_blank" rel="noopener noreferrer">Open the original</a></p>' if row["url"] else ""
+    link = f'<p><a href="{html.escape(feed.web_url(row["url"]))}" target="_blank" rel="noopener noreferrer">Open the original</a></p>' if feed.web_url(row["url"]) else ""
     if row["kind"] == "topic":
         try:
             return archive.reader(learn.page(row["key"]))

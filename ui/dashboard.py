@@ -95,14 +95,14 @@ def feed_html(view: str, search: str = "") -> str:
     notes = "".join(f'<p class="warn">{e(x)}</p>' for x in errors)
     if view == "Engineering blogs":
         items = [
-            f'<div class="item"><a href="{e(b["url"])}" target="_blank" rel="noopener noreferrer">{e(b["title"])}</a>'
+            f'<div class="item"><a href="{e(feed.web_url(b["url"]) or "#")}" target="_blank" rel="noopener noreferrer">{e(b["title"])}</a>'
             f'<div class="item-meta"><span>{e(b["site"])}</span><span>{b["points"]} points</span>'
-            f'<a href="{e(b["discussion"])}" target="_blank" rel="noopener noreferrer">{b["comments"]} comments</a><span>{ago(b["created"])}</span>{save_button(b["url"], done)}</div></div>'
+            f'<a href="{e(feed.web_url(b["discussion"]) or "#")}" target="_blank" rel="noopener noreferrer">{b["comments"]} comments</a><span>{ago(b["created"])}</span>{save_button(b["url"], done)}</div></div>'
             for b in data["blogs"]
         ]
     else:
         items = [
-            f'<div class="item"><a href="{e(x["url"])}" target="_blank" rel="noopener noreferrer">{e(x["title"])}</a>'
+            f'<div class="item"><a href="{e(feed.web_url(x["url"]) or "#")}" target="_blank" rel="noopener noreferrer">{e(x["title"])}</a>'
             f'<p>{e(x["excerpt"])}</p><div class="item-meta">{"".join(f"<span class=chip>{e(a)}</span>" for a in x["areas"])}'
             f'<span>{x["votes"]} upvotes</span><span>{ago(x["created"])}</span><span>LeetCode</span>{save_button(x["url"], done)}</div></div>'
             for x in data["experiences"] if view == VIEWS[0] or view in x["areas"]
