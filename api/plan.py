@@ -229,6 +229,7 @@ def save(brief: Dict[str, Any], outline: Dict[str, Any], today: dt.date) -> None
     with db.connect() as con:
         con.execute("DELETE FROM settings WHERE key = 'plan.moved'")
         con.execute("DELETE FROM plan_tasks")
+        con.execute("DELETE FROM sprint_reviews")
         con.execute("DELETE FROM plans")
         con.execute("INSERT INTO plans (goal, target, minutes, weekdays, brief, outline) VALUES (?,?,?,?,?,?)",
                     (brief["name"], target.isoformat(), brief["minutes"], json.dumps(week), json.dumps(brief), json.dumps(outline)))
@@ -324,6 +325,7 @@ def delete() -> None:
     with db.connect() as con:
         con.execute("DELETE FROM settings WHERE key = 'plan.moved'")
         con.execute("DELETE FROM plan_tasks")
+        con.execute("DELETE FROM sprint_reviews")
         con.execute("DELETE FROM plans")
 
 
@@ -395,6 +397,23 @@ def _evidence(t: Dict[str, Any], taken: set):
         rows = db.query("SELECT id, score FROM activity WHERE at > ? AND kind = ? AND key = ? ORDER BY id", t["created"], kind, key)
         found = [(f"activity:{r['id']}", "struggled" if r["score"] is not None and r["score"] < 0.6 else "done") for r in rows]
     return next((f for f in found if f[0] not in taken), None)
+
+
+def next_problem(task_id: int) -> Optional[str]:
+    """For a coding task that names a pattern and not a problem: the slug of the first problem on it that you haven't solved,
+    at the task's difficulty, else the nearest other one. None when the task isn't like that or the bank has nothing left."""
+    t = next((x for x in tasks() if x["id"] == task_id), None)
+    d = t["data"] if t else {}
+    if not t or t["kind"] != "practice" or d.get("type") != "coding":
+        return None
+    if d.get("slug"):
+        return d["slug"]
+    skip = set(bank.solved())
+    for level in dict.fromkeys([d["difficulty"], "Easy", "Medium", "Hard"]):
+        found = bank.for_pattern(d["topic"], level, skip, 1)
+        if found:
+            return found[0]["slug"]
+    return None
 
 
 def moved_today(today: dt.date) -> int:
