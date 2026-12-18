@@ -792,6 +792,7 @@ def get_problem_solving_ui(
                     code = gr.Textbox(show_label=False, container=False, lines=25, max_lines=25, elem_id="code")
                     deadline = gr.Textbox("", show_label=False, container=False, elem_id="deadline", elem_classes=["offscreen"])
                     session_state = gr.Textbox("", show_label=False, container=False, elem_id="session_state", elem_classes=["offscreen"])
+                    session_mode = gr.Textbox("", show_label=False, container=False, elem_id="session_mode", elem_classes=["offscreen"])  # "practice" or "interview": only an interview needs protecting
                     attempt_ref = gr.Textbox("", show_label=False, container=False, elem_id="attempt_ref", elem_classes=["offscreen"])  # the open attempt, so a reload can reopen it
                     code_lang = gr.Textbox("java", show_label=False, container=False, elem_id="code_lang", elem_classes=["offscreen"])
                     code_mode = gr.Textbox("", show_label=False, container=False, elem_id="code_mode", elem_classes=["offscreen"])
@@ -968,6 +969,7 @@ def get_problem_solving_ui(
             fn=None, js="() => window.goBack()"
         )
 
+        ctx.change(fn=lambda c: (c or {}).get("mode", ""), inputs=[ctx], outputs=[session_mode], show_progress="hidden", queue=False)
         ctx.change(fn=list_button, inputs=[ctx], outputs=[list_btn], show_progress="hidden", queue=False)
         ctx.change(fn=problem_extras, inputs=[ctx], outputs=[problem_extra], show_progress="hidden", queue=False)
         save_problem_btn.click(fn=lambda c: gr.Info(saved.add_problem(c.get("problem_id"))), inputs=[ctx])

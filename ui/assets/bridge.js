@@ -15,7 +15,8 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-bridge]");
   if (!b) return;
   if (b.tagName === "A") { if (!fresh(e)) return; e.preventDefault(); }
-  const running = ["starting", "active", "grading"].includes(document.querySelector("#session_state textarea")?.value);
+  // only a running interview is worth a warning: a practice problem is autosaved and replaced freely
+  const running = ["starting", "active", "grading"].includes(document.querySelector("#session_state textarea")?.value) && document.querySelector("#session_mode textarea")?.value !== "practice";
   const ask = b.dataset.confirm || (running && b.dataset.guard);
   if (ask && !b.dataset.armed) {
     const label = b.textContent;

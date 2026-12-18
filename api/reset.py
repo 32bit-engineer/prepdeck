@@ -19,7 +19,7 @@ GROUPS: Dict[str, Tuple[str, str, str, List[str]]] = {
         "SELECT COUNT(*) FROM activity WHERE kind IN ('answer', 'quiz', 'survival')",
         ["DELETE FROM activity WHERE kind IN ('answer', 'quiz', 'survival')"],
     ),
-    "plan": ("Study plan", "your plan and its tasks", "SELECT COUNT(*) FROM plan_tasks", ["DELETE FROM plan_tasks", "DELETE FROM plans", "DELETE FROM settings WHERE key = 'plan.moved'"]),
+    "plan": ("Study plan", "your plan and its tasks", "SELECT COUNT(*) FROM plan_tasks", ["DELETE FROM plan_tasks", "DELETE FROM sprint_reviews", "DELETE FROM plans", "DELETE FROM settings WHERE key = 'plan.moved'"]),
 }
 
 
