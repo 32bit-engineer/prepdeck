@@ -242,7 +242,6 @@ def plan_html(today: dt.date, moved: int = 0) -> str:
         out.append(sprint_html(next(x for x in made if x["n"] == now), saved.get(now), today, True))
     out.append(revision_html())
     out.append(outline_html(p, every))
-    out.append(heatmap(plan.daily(), today))
     closed = [x for x in made if sprints.state(x, today) == "done"]
     if closed:
         out.append('<div class="sprint-list"><h3>Finished sprints</h3>' + "".join(sprint_html(x, saved.get(x["n"]), today, False) for x in reversed(closed)) + "</div>")
@@ -331,8 +330,7 @@ def get_plan_ui(demo: gr.Blocks, router) -> None:
             today = dt.date.today()
             plan.sync(today)
             empty = plan.current() is None
-            extra = f'<div class="page">{revision_html()}{heatmap(plan.daily(), today)}</div>' if empty else ""
-            return plan_html(today, plan.moved_today(today)), gr.update(visible=empty), extra
+            return plan_html(today, plan.moved_today(today)), gr.update(visible=empty), ""  # nothing under the form until a plan exists
 
         def practice_link(task_id: int) -> str:
             slug = plan.next_problem(task_id)
