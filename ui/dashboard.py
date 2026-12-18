@@ -1,5 +1,6 @@
 """Dashboard: practice stats, plus curated interview experiences and engineering blog posts."""
 
+import datetime as dt
 import html
 import time
 
@@ -7,11 +8,11 @@ import gradio as gr
 
 import json
 
-from api import db, feed, reset, saved
+from api import db, feed, plan, reset, saved
 from resources.data import interview_types
 from api import game
 from ui.achievements import donut, quests_html
-from ui.plan import today_card
+from ui.plan import heatmap, today_card
 
 TYPE_LABELS = {v: k for k, v in interview_types}
 VIEWS = ["All experiences", "DSA", "LLD", "HLD", "Engineering blogs"]
@@ -79,6 +80,7 @@ def stats_html() -> str:
       <div><div class="big">{len(problems)}</div><div class="muted">problems generated</div></div></div></div>
   </div>
   <div class="card"><div class="card-label">Recent activity</div>{rows}</div>
+  {heatmap(plan.daily(), dt.date.today())}
 </div>"""
 
 
