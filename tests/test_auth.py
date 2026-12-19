@@ -320,3 +320,29 @@ def test_responses_carry_security_headers(client):
         h = client.get(path).headers
         assert h["x-content-type-options"] == "nosniff" and h["x-frame-options"] == "SAMEORIGIN" and h["referrer-policy"] == "same-origin"
     assert "no-store" in client.get("/auth/me").headers["cache-control"]
+
+
+def test_one_address_cannot_register_endless_accounts(client, mails, monkeypatch):
+    monkeypatch.setenv("REGISTER_PER_IP_HOUR", "3")
+    for n in range(3):
+        assert client.post("/auth/register", json={"email": f"u{n}@b.co", "password": "correct horse"}).status_code == 200
+    r = client.post("/auth/register", json={"email": "u9@b.co", "password": "correct horse"})
+    assert r.status_code == 429
+    assert len(mails) == 3  # the fourth never reached the mailer
+
+
+def test_behind_the_proxy_each_visitor_is_counted_by_their_own_address(client, mails, monkeypatch):
+    monkeypatch.setenv("TRUSTED_PROXY", "1")
+    monkeypatch.setenv("REGISTER_PER_IP_HOUR", "1")
+    ok = lambda ip, n: client.post("/auth/register", json={"email": f"v{n}@b.co", "password": "correct horse"}, headers={"X-Forwarded-For": ip}).status_code
+    assert ok("203.0.113.5", 1) == 200
+    assert ok("203.0.113.5", 2) == 429  # same visitor
+    assert ok("198.51.100.7", 3) == 200  # a different visitor is not caught by it
+
+
+def test_the_forwarded_address_is_ignored_unless_the_proxy_is_trusted(client, mails, monkeypatch):
+    monkeypatch.delenv("TRUSTED_PROXY", raising=False)
+    monkeypatch.setenv("REGISTER_PER_IP_HOUR", "1")
+    post = lambda ip, n: client.post("/auth/register", json={"email": f"w{n}@b.co", "password": "correct horse"}, headers={"X-Forwarded-For": ip}).status_code
+    assert post("203.0.113.5", 1) == 200
+    assert post("198.51.100.7", 2) == 429  # a spoofed header does not buy a fresh allowance

@@ -211,11 +211,14 @@ def logout(token: str) -> None:
 
 
 # ---- accounts ----
-def register(email: str, password: str) -> None:
+def register(email: str, password: str, where: str = "") -> None:
     """Create the account (unverified) and email a code. An address that is already registered gets the same answer, and a notice."""
     email = normalize(email)
     check_password_rules(password)
     throttle("reg:" + email, limit=5)
+    if where:  # one visitor must not be able to send codes to, or create accounts for, endless addresses
+        throttle("reg-from:" + where, limit=int(os.getenv("REGISTER_PER_IP_HOUR", "10")), window=3600)
+        failed("reg-from:" + where)
     failed("reg:" + email)
     row = _shared("SELECT * FROM users WHERE email = ?", email)
     if row and row[0]["verified"]:

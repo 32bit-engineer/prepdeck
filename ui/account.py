@@ -102,6 +102,12 @@ def _endpoint(fn):
 
 
 def _where(request: Request) -> str:
+    """The visitor's address. Behind our own reverse proxy (TRUSTED_PROXY=1) that is the last X-Forwarded-For entry, the one the proxy
+    added itself; without it every visitor would share the proxy's address and one bot could lock everyone out of signing in."""
+    if os.getenv("TRUSTED_PROXY") == "1":
+        last = request.headers.get("x-forwarded-for", "").split(",")[-1].strip()
+        if last:
+            return last
     return request.client.host if request.client else ""
 
 
@@ -111,7 +117,7 @@ def _signed_in(request: Request, tokens: dict) -> JSONResponse:
 
 async def register(request):
     data = await _body(request)
-    auth.register(str(data.get("email", "")), str(data.get("password", "")))
+    auth.register(str(data.get("email", "")), str(data.get("password", "")), _where(request))
     return JSONResponse({"ok": True})
 
 
