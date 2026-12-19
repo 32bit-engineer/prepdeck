@@ -1,9 +1,22 @@
+# secrets and anything created at run time never go into the image
 .env
+.env.*
+!.env.example
+env_examples
 .venv
 venv
 logs
 sessions
 resume
-.pid
-__pycache__
 data
+.pid
+
+# not needed to run the app
+.git
+.github
+tests
+.pytest_cache
+__pycache__
+*.pyc
+.claude
+.DS_Store
