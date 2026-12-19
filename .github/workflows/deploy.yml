@@ -28,11 +28,12 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt pytest
       - name: Unit tests
-        # The browser tests (tests/e2e) start a whole server and are left for local runs. The four deselected tests need a speech
-        # service or the full topic resources and fail on a plain checkout; test_simulation.py does not load.
+        # The browser tests (tests/e2e) start a whole server and are left for local runs. The deselected tests need a running model or
+        # speech service, or the full topic resources, and fail on a plain checkout; test_simulation.py does not load.
         run: >
           python -m pytest tests -q -p no:cacheprovider
           --ignore=tests/e2e --ignore=tests/test_simulation.py
+          --deselect tests/test_models.py::test_llm_connection
           --deselect tests/test_models.py::test_stt_connection
           --deselect tests/test_models.py::test_tts_connection
           --deselect tests/test_resources.py::test_topics_completeness
