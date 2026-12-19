@@ -9,7 +9,7 @@ from typing import List, Dict, Generator, Optional, Tuple, Any
 
 import httpx
 from openai import OpenAI
-from api import langs
+from api import langs, quota
 from utils.errors import APIError
 
 try:
@@ -58,6 +58,7 @@ def bounded(make):
     """Run a model call (make() returns a generator of text) inside the shared limits: wait a little for a free slot, give the slot
     back however the call ends (done, failed, or the browser went away mid-answer), stop it after LLM_MAX_SECONDS, and turn every
     failure into an APIError with a message the user can act on."""
+    quota.charge()  # raises an APIError, so a caller over its daily limit never reaches the model
     if not LLM_SLOTS.acquire(timeout=LLM_QUEUE_WAIT):
         raise APIError("The model is busy with other requests right now. Wait a moment and try again.")
     started = time.monotonic()
