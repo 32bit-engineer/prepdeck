@@ -44,6 +44,8 @@ def detect_voice(audio: np.ndarray, sample_rate: int = SAMPLE_RATE, frame_durati
     return False
 
 
+NET_TIMEOUT = (10, 60)  # connect, then seconds without a byte: a stuck speech service must not hold a worker
+
 class STTManager:
     """Manages speech-to-text operations."""
 
@@ -221,7 +223,7 @@ class STTManager:
         """
         audio_bytes = self.numpy_audio_to_bytes(audio)
         headers = {"Authorization": f"Bearer {self.config.stt.key}"}
-        response = requests.post(self.config.stt.url, headers=headers, data=audio_bytes)
+        response = requests.post(self.config.stt.url, headers=headers, data=audio_bytes, timeout=NET_TIMEOUT)
         if response.status_code != 200:
             error_details = response.json().get("error", "No error message provided")
             raise APIError("STT Error: HF API error", status_code=response.status_code, details=error_details)
@@ -283,6 +285,8 @@ class TTSManager:
         Returns:
             bool: True if the test is successful, False otherwise.
         """
+        if not self.config.tts.type:  # nothing configured: speech is off, which is not the same as working
+            return False
         try:
             list(self.read_text("Handshake", stream=stream))
             return True
@@ -303,7 +307,7 @@ class TTSManager:
         Raises:
             APIError: If there's an unexpected error during text-to-speech conversion.
         """
-        if not text:
+        if not text or not self.config.tts.type:  # no speech service configured: reading aloud is simply off, not an error
             yield b""
             return
 
@@ -341,7 +345,7 @@ class TTSManager:
         else:
             raise APIError(f"TTS Error: Unsupported TTS type: {self.config.tts.type}")
 
-        response = requests.post(url, headers=headers, json=data)
+        response = requests.post(url, headers=headers, json=data, timeout=NET_TIMEOUT)
         if response.status_code != 200:
             error_details = response.json().get("error", "No error message provided")
             raise APIError(f"TTS Error: {self.config.tts.type} error", status_code=response.status_code, details=error_details)
@@ -365,7 +369,7 @@ class TTSManager:
             raise APIError("TTS Error: Streaming not supported for this TTS type")
 
         url = f"{self.config.tts.url}/audio/speech"
-        with requests.post(url, headers=headers, json=data, stream=True) as response:
+        with requests.post(url, headers=headers, json=data, stream=True, timeout=NET_TIMEOUT) as response:
             if response.status_code != 200:
                 error_details = response.json().get("error", "No error message provided")
                 raise APIError("TTS Error: OPENAI API error", status_code=response.status_code, details=error_details)

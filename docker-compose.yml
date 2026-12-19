@@ -1,10 +1,16 @@
 services:
   interviewer:
+    # Locally this builds from the Dockerfile. On a server, the deploy workflow sets IMAGE to the image it just built and pulls it instead.
+    image: ${IMAGE:-prepdeck:local}
     build: .
     container_name: prepdeck
     restart: unless-stopped
+    # Who the app runs as. 1000 is the first user on Ubuntu and Amazon Linux, who owns ./data on a server. Docker Desktop on a Mac or
+    # Windows needs APP_USER=0 in .env, because the folders it mounts are not owned by 1000.
+    user: "${APP_USER:-1000:1000}"
     ports:
-      - "7860:7860"
+      # BIND_ADDR=127.0.0.1 (in .env) keeps the app off the network, for use behind a reverse proxy
+      - "${BIND_ADDR:-0.0.0.0}:7860:7860"
     env_file:
       - .env
     environment:
@@ -14,7 +20,16 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     volumes:
+      # The app reads /app/.env itself, and creates one from the example when it is missing, which would override the settings passed in
+      # above. Mounting the real file keeps your settings in force.
+      - ./.env:/app/.env:ro
       - ./resume:/app/resume
       - ./sessions:/app/sessions
       - ./data:/app/data  # accounts, history and the problem bank (built on first start)
-    mem_limit: 512m
+    # 1400m suits a 2 GB machine; set MEM_LIMIT=700m on a 1 GB one. Compiling candidates' code is what needs the headroom.
+    mem_limit: ${MEM_LIMIT:-1400m}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

@@ -138,8 +138,17 @@ def throttle(key: str, limit: int = 8, window: int = 600) -> None:
     _fails[key] = hits
 
 
+MAX_TRACKED = 20000  # distinct emails and addresses remembered at once
+
+
 def failed(key: str) -> None:
-    _fails.setdefault(key, []).append(time.time())
+    now = time.time()
+    if len(_fails) >= MAX_TRACKED:  # a bot trying endless made-up emails must not grow this without limit
+        for k in [k for k, v in _fails.items() if not v or now - v[-1] > 600]:
+            del _fails[k]
+        while len(_fails) >= MAX_TRACKED:
+            del _fails[next(iter(_fails))]
+    _fails.setdefault(key, []).append(now)
 
 
 # ---- one-time codes ----

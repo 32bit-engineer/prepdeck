@@ -18,12 +18,15 @@ from ui.plan import button
 e = html.escape
 BANK = json.loads((Path(__file__).resolve().parent.parent / "resources" / "mcq.json").read_text())
 INDEX = {hashlib.sha1(row[0].encode()).hexdigest()[:12]: (cat, row) for cat, rows in BANK.items() for row in rows}
+PATTERNS = json.loads((Path(__file__).resolve().parent.parent / "resources" / "pattern_quiz.json").read_text())  # {pattern name: questions}, one short quiz each
 ROUND = 10
 LIVES = 3
 MODES = {"daily": "Daily challenge", "survival": "Survival", "rematch": "Rematch"}
 
 
 def name_of(mode: str) -> str:
+    if mode.startswith("pq:"):
+        return mode[3:] + " quiz"
     return MODES.get(mode) or plan.QUIZZES[mode]
 
 
@@ -33,7 +36,21 @@ def missed():
     return [r["key"] for r in rows if r["key"] in INDEX]
 
 
+def pattern_start(name: str, rng=random):
+    """A short quiz on one roadmap pattern (mode 'pq:<name>')."""
+    rows = PATTERNS.get(name)
+    if not rows:
+        return None
+    questions = []
+    for text, right, wrong, why in rng.sample(rows, len(rows)):
+        options = rng.sample([right] + wrong, len(wrong) + 1)
+        questions.append({"id": hashlib.sha1(text.encode()).hexdigest()[:12], "area": "Roadmap", "q": text, "options": options, "answer": options.index(right), "why": why})
+    return {"mode": "pq:" + name, "questions": questions, "i": 0, "correct": 0, "answered": 0, "chosen": None, "combo": 0, "best_combo": 0, "lives": None, "done": False}
+
+
 def start(mode: str, rng=random):
+    if mode.startswith("pq:"):
+        return pattern_start(mode[3:], rng)
     if mode in BANK:
         pool = [k for k, (cat, _) in INDEX.items() if cat == mode]
         ids = rng.sample(pool, min(ROUND, len(pool)))
