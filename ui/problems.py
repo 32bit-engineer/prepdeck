@@ -116,11 +116,12 @@ def ladder_html(name: str, now: float = None) -> str:
             note, action = "Solve step 2 again from an empty editor, without looking at your old code.", link("Solve", "solve", r["slug"])
         rows += (f'<li class="step{" done" if r["solved"] else ""}"><span class="step-n">{len(l["steps"]) + 1}</span>'
                  f'<div class="step-main"><div class="eyebrow">Revisit</div><div class="step-title">A week later</div><p>{note}</p></div>{action}</li>')
-    return f'''<div class="page ladder"><div>{button("All ladders", "home", cls="ghost back")}</div>
+    quiz = f'<a class="ghost-link" href="#quiz" data-bridge="quiz_bridge" data-act="start" data-key="{e("pq:" + name)}" data-go="quiz" data-first="1">Quiz me on {e(name.split(" (")[0])}</a>'
+    return f'''<div class="page ladder"><div class="ladder-nav">{button("All ladders", "home", cls="ghost back")}{quiz}</div>
       <div class="page-head"><h1>{e(l["name"])}</h1><p>{e(l["spot"])}</p></div>
-      <div class="concept"><div><div class="eyebrow">The idea</div><p>{e(l["idea"])}</p></div><div class="trap"><div class="eyebrow">Where people slip</div><p>{e(l["trap"])}</p></div></div>
-      {guide_html(l["name"])}
-      <ol class="steps">{rows}</ol></div>'''
+      <div class="ladder-cols"><ol class="steps">{rows}</ol>
+        <aside class="ladder-side"><div class="concept"><div><div class="eyebrow">The idea</div><p>{e(l["idea"])}</p></div><div class="trap"><div class="eyebrow">Where people slip</div><p>{e(l["trap"])}</p></div></div>
+        {guide_html(l["name"])}</aside></div></div>'''
 
 
 def results_html(text: str, difficulty: str, tag: str, page: int):
@@ -187,6 +188,8 @@ def bank_notice() -> str:
 
 
 def get_problems_ui() -> None:
+    from ui.roadmap import html_page as roadmap_page  # imported here: the roadmap module uses this one
+
     with gr.Tab("Problems") as tab:
         gr.HTML('''<div class="page"><div class="page-head"><h1>Problems</h1><p>Learn a pattern, solve it, then solve it when it is disguised. Every problem comes with hidden test cases, and none of them costs tokens to generate.</p></div></div>''')
         bridge = gr.Textbox(show_label=False, container=False, elem_id="problems_bridge", elem_classes=["offscreen"])
@@ -207,8 +210,10 @@ def get_problems_ui() -> None:
         opened = gr.State("")
         page = gr.State(0)
         opened_list = gr.State(0)
-        view = gr.Radio(["Pattern ladders", "All problems", "My lists"], value="Pattern ladders", show_label=False, container=False, elem_classes=["segmented"], elem_id="problems_view")
-        with gr.Column(elem_id="problems_ladders") as ladders:
+        view = gr.Radio(["Roadmap", "Pattern ladders", "All problems", "My lists"], value="Roadmap", show_label=False, container=False, elem_classes=["segmented"], elem_id="problems_view")
+        with gr.Column(elem_id="problems_roadmap") as road:
+            road_body = gr.HTML(roadmap_page)
+        with gr.Column(visible=False, elem_id="problems_ladders") as ladders:
             body = gr.HTML()
         with gr.Column(visible=False, elem_id="problems_all") as browse:
             with gr.Row(equal_height=True, elem_id="problems_filters"):
@@ -277,9 +282,9 @@ def get_problems_ui() -> None:
             note = bank_notice()
             busy = bank.status["state"] == "working" and bool(note)
             if not bank.count():
-                return note, gr.Timer(active=busy), "", "", 0, gr.update()
+                return note, gr.Timer(active=busy), "", "", 0, gr.update(), ""
             found, at = results_html(*f[:3], at)
-            return note, gr.Timer(active=False), ladder_html(current) if current else home_html(), found, at, gr.update(choices=["All"] + bank.tags())
+            return note, gr.Timer(active=False), ladder_html(current) if current else home_html(), found, at, gr.update(choices=["All"] + bank.tags()), roadmap_page()
 
         def bank_act(message):
             try:
@@ -299,10 +304,21 @@ def get_problems_ui() -> None:
         difficulty.input(fresh, inputs=filters, outputs=[results, page])
         tag.input(fresh, inputs=filters, outputs=[results, page])
         def switch(v, current):
-            return gr.update(visible=v == "Pattern ladders"), gr.update(visible=v == "All problems"), gr.update(visible=v == "My lists"), lists_html(current)
+            return (gr.update(visible=v == "Roadmap"), gr.update(visible=v == "Pattern ladders"), gr.update(visible=v == "All problems"),
+                    gr.update(visible=v == "My lists"), lists_html(current))
 
-        view.input(switch, inputs=[view, opened_list], outputs=[ladders, browse, mine, mine_body])
+        def open_ladder(message):
+            """'Read the full lesson' on the roadmap (or a remembered ladder after a reload) shows the ladder pages."""
+            try:
+                if json.loads(message)["act"] != "ladder":
+                    return [gr.update()] * 5
+            except (ValueError, KeyError, TypeError):
+                return [gr.update()] * 5
+            return ["Pattern ladders", gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False)]
+
+        go.click(open_ladder, inputs=[bridge], outputs=[view, road, ladders, browse, mine])
+        view.input(switch, inputs=[view, opened_list], outputs=[road, ladders, browse, mine, mine_body])
         tab.select(lists_html, inputs=[opened_list], outputs=[mine_body])
-        shown = [notice, timer, body, results, page, tag]
+        shown = [notice, timer, body, results, page, tag, road_body]
         tab.select(refresh, inputs=[opened, page] + filters, outputs=shown)
         timer.tick(refresh, inputs=[opened, page] + filters, outputs=shown)

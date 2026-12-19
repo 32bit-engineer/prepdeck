@@ -75,6 +75,43 @@ def test_search(archive):
     assert [x["title"] for x in feed.load("flipkart")["experiences"]] == ["Flipkart SDE2"]
 
 
+def test_a_page_is_read_and_filtered_in_the_database(archive):
+    feed.store("experiences", [post(n, areas=["DSA"] if n % 2 else ["HLD"], quality=n) for n in range(45)])
+    items, total = feed.page("experiences", number=1, size=20)
+    assert total == 45 and [x["quality"] for x in items] == list(range(24, 4, -1))  # best first, second page
+    assert feed.page("experiences", area="DSA")[1] == 22
+    assert feed.page("experiences", area="HLD", search="post 4")[1] == 4  # the even ones: 4, 40, 42, 44
+    assert feed.page("experiences", number=9)[0] == []
+
+
+def test_refresh_does_not_fetch_a_post_it_already_has(archive, monkeypatch):
+    nodes = [{"topicId": str(i), "title": t, "slug": f"s{i}", "createdAt": "2099-01-01T00:00:00+00:00", "tags": [{"slug": "amazon"}],
+              "reactions": [{"count": 40, "reactionType": "UPVOTE"}]} for i, t in ((1, "Amazon SDE2 Interview Experience"), (2, "Short one"))]
+    bodies = []
+
+    def fake(url, payload=None):
+        if payload["query"] == feed.LIST_QUERY:
+            return {"data": {"ugcArticleDiscussionArticles": {"edges": [{"node": n} for n in nodes]}}}
+        bodies.append(payload["variables"]["topicId"])
+        return {"data": {"ugcArticleDiscussionArticle": {"content": GOOD if payload["variables"]["topicId"] == "1" else "too short"}}}
+
+    monkeypatch.setattr(feed, "_json", fake)
+    monkeypatch.setattr(feed, "fetch_blogs", lambda: [])
+    feed.refresh()
+    assert sorted(bodies) == ["1", "2"] and feed.page("experiences")[1] == 1  # one kept, one turned down
+    bodies.clear()
+    feed.refresh()
+    assert bodies == [] and feed.page("experiences")[1] == 1  # neither is fetched or judged again
+
+
+def test_nothing_new_is_not_an_error_once_there_is_an_archive(archive, monkeypatch):
+    feed.store("blogs", [post(1)])
+    feed.store("experiences", [post(2)])
+    monkeypatch.setattr(feed, "fetch_blogs", lambda: [])
+    monkeypatch.setattr(feed, "fetch_experiences", lambda: [])
+    assert feed.refresh() == []
+
+
 def test_failed_refresh_keeps_the_archive(archive, monkeypatch):
     feed.store("blogs", [post(1)])
 

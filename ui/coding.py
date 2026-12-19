@@ -216,7 +216,7 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
 def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router) -> Dict[str, Any]:
     """Leave the current problem of a multi-problem interview (everything on it is saved) and settle the next one."""
     if not ctx.get("interview_id") or ctx.get("index", 1) >= ctx.get("planned", 1):
-        raise gr.Error("This was the last problem. Use Finish the interview to get your verdict.")
+        raise gr.Error("This was the last problem. Use End the interview to get your verdict.")
     aid = ctx["attempt_id"]
     code = with_diagram(code, diagram)
     if code != previous_code and code.strip():
@@ -240,7 +240,8 @@ def connect(ctx, router: Router) -> None:
 
 def generate_problem(ctx, requirements, resume_file, router: Router):
     """Yields (description, session state)."""
-    yield "Connecting to the model...", gr.update()
+    known = stored_statement(ctx)
+    yield known or "Connecting to the model...", gr.update()  # a stored problem keeps its real text on screen the whole time
     try:
         connect(ctx, router)
         for text in problem_text(ctx, requirements, resume_file, router):
@@ -251,6 +252,13 @@ def generate_problem(ctx, requirements, resume_file, router: Router):
 
 
 PLACEHOLDERS = ("", "Connecting to the model...", "Writing your problem...")
+
+
+def stored_statement(ctx) -> str:
+    """The saved text of the problem this session opens, or "" when it still has to be written."""
+    pid = (ctx or {}).get("problem_id")
+    text = (db.get_problem(pid) or {}).get("statement", "") if pid is not None else ""
+    return "" if text.strip() in PLACEHOLDERS else text
 
 
 def problem_text(ctx, requirements, resume_file, router: Router):
@@ -411,7 +419,7 @@ def interviewer_tools(code: str, ctx) -> agent.Tools:
 
 def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagram="", *, router: Router, tts, silent):
     if ctx.get("deadline") and time.time() > ctx["deadline"]:
-        chat_display.append([None, "Time is up. Finish the interview to get your debrief."])
+        chat_display.append([None, "Time is up. The interview ends now and is graded."])
         yield chat_history, chat_display, previous_code, b""
         return
     if is_closed(ctx):
@@ -765,7 +773,7 @@ def get_problem_solving_ui(
             with gr.Row(elem_id="session_bar"):
                 next_btn = gr.Button("Next problem", size="sm", interactive=False, visible=False, elem_id="next_btn", min_width=80, scale=0)
                 exit_btn = gr.Button("Save and exit", size="sm", visible=False, elem_id="exit_btn", min_width=80, scale=0)
-                end_btn = gr.Button("Finish the interview", size="sm", interactive=False, variant="stop", elem_id="end_btn", min_width=80, scale=0)
+                end_btn = gr.Button("End the interview", size="sm", interactive=False, variant="stop", elem_id="end_btn", min_width=80, scale=0)
 
             with gr.Column(visible=False, elem_id="ide") as solution_acc:
                 with gr.Column(elem_id="panel_problem", min_width=0):
@@ -875,7 +883,13 @@ def get_problem_solving_ui(
             kind = dict((v, k) for k, v in interview_types)[c["type"]]
             chosen = langs.norm(db.get_setting("code.lang", "java")) if code_langs(c["type"]) else "java"
             label, lang = change_code_area(c["type"], chosen)
-            placeholder = f"{langs.LANGS[chosen]['comment']} Your starter code will appear here as soon as the question is ready." if code_langs(c["type"]) else ""
+            known = stored_statement(c)
+            wait = "Loading your code..." if known else "Your starter code will appear here as soon as the question is ready."
+            placeholder = f"{langs.LANGS[chosen]['comment']} {wait}" if code_langs(c["type"]) else ""
+            saved_chat = [[None, fixed_messages["start"]]]
+            if c.get("resume"):  # an unfinished attempt reopens with its conversation, not the greeting that is swapped out a moment later
+                from ui.history import chat_of
+                saved_chat += chat_of(c["resume"])
             info, hint = langs.DEBUG_HINT[chosen]
             practice = c.get("mode") == "practice"
             more = c.get("planned", 1) > c.get("index", 1)
@@ -887,14 +901,14 @@ def get_problem_solving_ui(
                 gr.update(value=db.RANDOM, interactive=True),
                 gr.update(choices=topic_choices(db.RANDOM), value=[db.RANDOM], interactive=True),
                 HOME_HEADING,
-                [[None, fixed_messages["start"]]],
+                saved_chat,
                 gr.update(visible=False),
                 "", "", "", "", "", "", str(c.get("deadline") or ""),  # the clock of a multi-problem interview keeps running
                 gr.update(interactive=False, visible=not practice),
                 "starting",
                 gr.update(visible=True),
                 meta_html(kind, c["difficulty"], models.label(c["model"]), *tags),
-                "Connecting to the model...",
+                known or "Connecting to the model...",
                 label,
                 lang,
                 "ide" if c["type"] == "lld" and chosen == "java" else "",

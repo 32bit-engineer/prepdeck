@@ -226,7 +226,9 @@ class AuthGate:
 class SecurityHeaders:
     """Headers every response carries: no content sniffing, no framing by other sites, no referrer to other sites, and nothing from
     the sign-in pages or /auth/* is stored by the browser or a proxy."""
-    FIXED = {b"x-content-type-options": b"nosniff", b"x-frame-options": b"SAMEORIGIN", b"referrer-policy": b"same-origin", b"permissions-policy": b"camera=(), geolocation=()"}
+    FIXED = {b"x-content-type-options": b"nosniff", b"x-frame-options": b"SAMEORIGIN", b"referrer-policy": b"same-origin", b"permissions-policy": b"camera=(), geolocation=()",
+             # the page itself needs inline scripts and styles (Gradio), so only what cannot break it is restricted: no plugins, no <base> hijack, forms and framing only by this site
+             b"content-security-policy": b"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"}
 
     def __init__(self, app):
         self.app = app
@@ -249,7 +251,59 @@ class SecurityHeaders:
         await self.app(scope, receive, send_with_headers)
 
 
-middleware = [Middleware(SecurityHeaders), Middleware(AuthGate)]
+class _TooBig(Exception):
+    pass
+
+
+class BodyLimit:
+    """Refuse oversized request bodies before anything reads them: sign-in and sign-up routes parse JSON for anyone who can reach
+    them, so without a cap one huge POST could use all the memory. Uploads (the resume) get a larger allowance than everything else."""
+    SMALL = int(float(os.getenv("MAX_BODY_MB", "2")) * 1024 * 1024)
+    UPLOAD = int(float(os.getenv("MAX_UPLOAD_MB", "12")) * 1024 * 1024)
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
+            return await self.app(scope, receive, send)
+        limit = self.UPLOAD if scope.get("path", "").endswith("/upload") else self.SMALL
+        try:
+            declared = int(dict(scope.get("headers", [])).get(b"content-length") or 0)
+        except ValueError:
+            declared = limit + 1
+        started = False
+
+        async def refuse():
+            await send({"type": "http.response.start", "status": 413, "headers": [(b"content-type", b"application/json")]})
+            await send({"type": "http.response.body", "body": b'{"error": "That request is too large."}'})
+
+        if declared > limit:
+            return await refuse()
+        seen = 0
+
+        async def counted():
+            nonlocal seen
+            message = await receive()
+            if message["type"] == "http.request":
+                seen += len(message.get("body", b""))
+                if seen > limit:  # a body that did not declare its size (chunked) is counted as it arrives
+                    raise _TooBig
+            return message
+
+        async def watched(message):
+            nonlocal started
+            started = started or message["type"] == "http.response.start"
+            await send(message)
+
+        try:
+            await self.app(scope, counted, watched)
+        except _TooBig:
+            if not started:
+                await refuse()
+
+
+middleware = [Middleware(BodyLimit), Middleware(SecurityHeaders), Middleware(AuthGate)]
 
 
 def hook_gradio() -> None:

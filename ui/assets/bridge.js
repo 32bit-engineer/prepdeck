@@ -25,19 +25,24 @@ document.addEventListener("click", (e) => {
     setTimeout(() => { delete b.dataset.armed; b.textContent = label; }, 3000);
     return;
   }
-  if (!post(b.dataset.bridge, b.dataset.act, b.dataset.key, b.dataset.go)) return;
+  if (!post(b.dataset.bridge, b.dataset.act, b.dataset.key, b.dataset.go, b.dataset.first)) return;
   remember(b.dataset.bridge, b.dataset.act, b.dataset.key);
 });
 
-function post(bridge, act, key, go) {
+function post(bridge, act, key, go, first) {
   const box = document.querySelector(`#${bridge} textarea`);
   if (!box) return false;
   box.value = JSON.stringify({ act, key, t: Date.now() });
   box.dispatchEvent(new Event("input", { bubbles: true }));
+  // data-first: open the other tab, then post once it has loaded, or the tab's own refresh draws over the answer.
+  if (go && first) location.hash = go;
   setTimeout(() => {
     document.getElementById(bridge + "_go")?.click();
-    if (go) location.hash = go;
-  }, 60);
+    if (go && !first) location.hash = go;
+  }, first ? 700 : 60);
+  // On a narrow screen the list and the page it opens are stacked, so bring the opened page into view.
+  const cols = { learn_bridge: "#learn_cols", saved_bridge: "#saved_cols" }[bridge];
+  if (cols && act === "open" && innerWidth <= 900) setTimeout(() => document.querySelector(cols)?.scrollIntoView({ block: "start", behavior: "smooth" }), 900);
   return true;
 }
 

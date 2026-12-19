@@ -18,8 +18,10 @@ from api import db
 LEETCODE = "https://leetcode.com/graphql/"
 HN = "https://hn.algolia.com/api/v1/search_by_date"
 MAX_AGE_DAYS = 400
-KEEP = 40  # most items taken from one fetch
+KEEP = 100  # most new items taken from one fetch
 MAX_STORED = 2000  # per kind, a couple of MB at most; the oldest posts are dropped beyond this
+MAX_SEEN = 20000
+PAGE_SIZE = 20
 
 LIST_QUERY = """query($orderBy: ArticleOrderByEnum, $keywords: [String]!, $tagSlugs: [String!], $skip: Int, $first: Int) {
   ugcArticleDiscussionArticles(orderBy: $orderBy, keywords: $keywords, tagSlugs: $tagSlugs, skip: $skip, first: $first) {
@@ -64,6 +66,19 @@ def judge_experience(title: str, body: str, votes: int, tags: List[str]) -> Opti
     return {"areas": areas, "quality": round(score, 1), "excerpt": text[:280]}
 
 
+def known(kind: str) -> set:
+    """Links already archived, plus posts already judged and turned down: neither is fetched again."""
+    stored = db.query("SELECT url FROM feed_items WHERE kind = ?", kind, shared=True)
+    seen = db.query("SELECT url FROM feed_seen", shared=True) if kind == "experiences" else []
+    return {r["url"] for r in stored} | {r["url"] for r in seen}
+
+
+def mark_seen(urls: List[str]) -> None:
+    with db.connect(shared=True) as conn:
+        conn.executemany("INSERT OR IGNORE INTO feed_seen (url, seen) VALUES (?, ?)", [(u, time.time()) for u in urls])
+        conn.execute("DELETE FROM feed_seen WHERE url NOT IN (SELECT url FROM feed_seen ORDER BY seen DESC LIMIT ?)", (MAX_SEEN,))
+
+
 def fetch_experiences() -> List[Dict[str, Any]]:
     def page(args):
         order, skip = args
@@ -74,25 +89,29 @@ def fetch_experiences() -> List[Dict[str, Any]]:
         pages = pool.map(page, [("MOST_VOTES", s) for s in (0, 50, 100, 150)] + [("MOST_RECENT", s) for s in (0, 50, 100)])
         nodes = {n["topicId"]: n for p in pages for n in p}
     now = time.time()
+    have = known("experiences")
     fresh = []
     for n in nodes.values():
         created = datetime.fromisoformat(n["createdAt"]).timestamp()
-        if now - created < MAX_AGE_DAYS * 86400 and not JUNK_TITLE.search(n["title"]):
+        n["url"] = f"https://leetcode.com/discuss/post/{n['topicId']}/{urllib.parse.quote(n['slug'])}/"
+        if now - created < MAX_AGE_DAYS * 86400 and not JUNK_TITLE.search(n["title"]) and n["url"] not in have:
             n["created"] = created
             n["votes"] = sum(r["count"] for r in n["reactions"] if r["reactionType"] == "UPVOTE") - sum(r["count"] for r in n["reactions"] if r["reactionType"] == "THUMBS_DOWN")
             fresh.append(n)
 
     def judge(n):
+        """(post, verdict). A post whose body could not be fetched is neither kept nor turned down: it is tried again next time."""
         try:
             body = _json(LEETCODE, {"query": BODY_QUERY, "variables": {"topicId": n["topicId"]}})["data"]["ugcArticleDiscussionArticle"]["content"]
         except (OSError, ValueError, KeyError, TypeError):
-            return None
+            return n, "retry"
         verdict = judge_experience(n["title"], body or "", n["votes"], [t["slug"] for t in n["tags"]])
-        return verdict and {**verdict, "title": clean(n["title"]), "votes": n["votes"], "created": n["created"],
-                            "url": f"https://leetcode.com/discuss/post/{n['topicId']}/{urllib.parse.quote(n['slug'])}/"}
+        return n, verdict and {**verdict, "title": clean(n["title"]), "votes": n["votes"], "created": n["created"], "url": n["url"]}
 
     with ThreadPoolExecutor(6) as pool:
-        kept = [x for x in pool.map(judge, fresh[:250]) if x]
+        judged = list(pool.map(judge, fresh[:250]))
+    mark_seen([n["url"] for n, v in judged if v is None])
+    kept = [v for _, v in judged if v and v != "retry"]
     return sorted(kept, key=lambda x: x["quality"], reverse=True)[:KEEP]
 
 
@@ -118,7 +137,9 @@ def judge_blog(hit: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 
 def fetch_blogs() -> List[Dict[str, Any]]:
-    since = int(time.time()) - 120 * 86400
+    window = int(time.time()) - 120 * 86400
+    latest = db.query("SELECT MAX(created) AS m FROM feed_items WHERE kind = 'blogs'", shared=True)[0]["m"]
+    since = max(window, int(latest) - 7 * 86400) if latest else window  # a week of overlap, so points and comments of recent posts catch up
 
     def page(n):
         query = urllib.parse.urlencode({"tags": "story", "numericFilters": f"points>80,created_at_i>{since}", "hitsPerPage": 1000, "page": n})
@@ -161,6 +182,20 @@ def load(search: str = "") -> Dict[str, Any]:
     return out
 
 
+def page(kind: str, area: str = "", search: str = "", number: int = 0, size: int = PAGE_SIZE):
+    """(items, total): one page of the archive, best first. Only the page asked for is read and decoded."""
+    where, args = "kind = ?", [kind]
+    if search.strip():
+        where += " AND instr(lower(data), lower(?)) > 0"
+        args.append(search.strip())
+    if area:
+        where += " AND EXISTS (SELECT 1 FROM json_each(feed_items.data, '$.areas') WHERE value = ?)"
+        args.append(area)
+    total = db.query(f"SELECT COUNT(*) AS n FROM feed_items WHERE {where}", *args, shared=True)[0]["n"]
+    rows = db.query(f"SELECT data FROM feed_items WHERE {where} ORDER BY rank DESC, created DESC LIMIT ? OFFSET ?", *args, size, max(number, 0) * size, shared=True)
+    return [json.loads(r["data"]) for r in rows], total
+
+
 def refresh() -> List[str]:
     """Fetch both feeds and add what is new to the archive. Returns the error messages."""
     errors = []
@@ -169,7 +204,7 @@ def refresh() -> List[str]:
             items = fetch()
             if items:
                 store(kind, items)
-            else:
+            elif not db.query("SELECT 1 FROM feed_items WHERE kind = ? LIMIT 1", kind, shared=True):  # nothing new is fine once there is an archive
                 errors.append(f"{name} returned nothing that passed the filter.")
         except (OSError, ValueError, KeyError, TypeError) as e:
             errors.append(f"Could not reach {name}: {e}")

@@ -1,0 +1,271 @@
+{
+ "rows": [
+  [
+   {
+    "title": "Arrays and strings",
+    "nodes": [
+     {
+      "name": "Prefix Sums / Hashing",
+      "level": 1
+     },
+     {
+      "name": "Two Pointers",
+      "level": 1
+     }
+    ]
+   },
+   {
+    "title": "Number tricks",
+    "nodes": [
+     {
+      "name": "Math & Number Theory",
+      "level": 2
+     },
+     {
+      "name": "Bit Manipulation",
+      "level": 2
+     }
+    ]
+   }
+  ],
+  [
+   {
+    "title": "Windows and search",
+    "nodes": [
+     {
+      "name": "Sliding Window",
+      "level": 2
+     },
+     {
+      "name": "Binary Search (incl. on answer)",
+      "level": 2
+     }
+    ]
+   },
+   {
+    "title": "Linear structures",
+    "nodes": [
+     {
+      "name": "Linked Lists",
+      "level": 1
+     },
+     {
+      "name": "Monotonic Stack / Queue",
+      "level": 2
+     }
+    ]
+   }
+  ],
+  [
+   {
+    "title": "Ranges and order",
+    "nodes": [
+     {
+      "name": "Intervals",
+      "level": 2
+     },
+     {
+      "name": "Heaps / Top-K",
+      "level": 2
+     }
+    ]
+   },
+   {
+    "title": "Trees",
+    "nodes": [
+     {
+      "name": "Trees (DFS/BFS)",
+      "level": 2
+     }
+    ]
+   },
+   {
+    "title": "Grids",
+    "nodes": [
+     {
+      "name": "Matrix / Grid",
+      "level": 2
+     }
+    ]
+   }
+  ],
+  [
+   {
+    "title": "Choices",
+    "nodes": [
+     {
+      "name": "Greedy",
+      "level": 2
+     }
+    ]
+   },
+   {
+    "title": "Tree variants",
+    "nodes": [
+     {
+      "name": "Binary Search Trees",
+      "level": 2
+     },
+     {
+      "name": "Tries",
+      "level": 2
+     }
+    ]
+   },
+   {
+    "title": "Search",
+    "nodes": [
+     {
+      "name": "Backtracking",
+      "level": 3
+     }
+    ]
+   },
+   {
+    "title": "Graphs",
+    "nodes": [
+     {
+      "name": "Graphs (BFS/DFS)",
+      "level": 3
+     }
+    ]
+   }
+  ],
+  [
+   {
+    "title": "Dynamic programming",
+    "nodes": [
+     {
+      "name": "1D Dynamic Programming",
+      "level": 3
+     }
+    ]
+   },
+   {
+    "title": "Graph algorithms",
+    "nodes": [
+     {
+      "name": "Topological Sort",
+      "level": 3
+     },
+     {
+      "name": "Union-Find",
+      "level": 3
+     },
+     {
+      "name": "Shortest Paths (Dijkstra/0-1 BFS)",
+      "level": 3
+     }
+    ]
+   }
+  ],
+  [
+   {
+    "title": "Dynamic programming",
+    "nodes": [
+     {
+      "name": "2D DP / Knapsack",
+      "level": 3
+     }
+    ]
+   }
+  ],
+  [
+   {
+    "title": "Dynamic programming",
+    "nodes": [
+     {
+      "name": "DP on Strings",
+      "level": 3
+     }
+    ]
+   }
+  ]
+ ],
+ "edges": [
+  [
+   "Prefix Sums / Hashing",
+   "Sliding Window"
+  ],
+  [
+   "Two Pointers",
+   "Sliding Window"
+  ],
+  [
+   "Two Pointers",
+   "Binary Search (incl. on answer)"
+  ],
+  [
+   "Two Pointers",
+   "Linked Lists"
+  ],
+  [
+   "Two Pointers",
+   "Monotonic Stack / Queue"
+  ],
+  [
+   "Sliding Window",
+   "Intervals"
+  ],
+  [
+   "Binary Search (incl. on answer)",
+   "Heaps / Top-K"
+  ],
+  [
+   "Linked Lists",
+   "Trees (DFS/BFS)"
+  ],
+  [
+   "Monotonic Stack / Queue",
+   "Trees (DFS/BFS)"
+  ],
+  [
+   "Intervals",
+   "Greedy"
+  ],
+  [
+   "Trees (DFS/BFS)",
+   "Binary Search Trees"
+  ],
+  [
+   "Trees (DFS/BFS)",
+   "Tries"
+  ],
+  [
+   "Trees (DFS/BFS)",
+   "Backtracking"
+  ],
+  [
+   "Trees (DFS/BFS)",
+   "Graphs (BFS/DFS)"
+  ],
+  [
+   "Matrix / Grid",
+   "Graphs (BFS/DFS)"
+  ],
+  [
+   "Backtracking",
+   "1D Dynamic Programming"
+  ],
+  [
+   "Graphs (BFS/DFS)",
+   "Topological Sort"
+  ],
+  [
+   "Graphs (BFS/DFS)",
+   "Union-Find"
+  ],
+  [
+   "Graphs (BFS/DFS)",
+   "Shortest Paths (Dijkstra/0-1 BFS)"
+  ],
+  [
+   "1D Dynamic Programming",
+   "2D DP / Knapsack"
+  ],
+  [
+   "2D DP / Knapsack",
+   "DP on Strings"
+  ]
+ ]
+}

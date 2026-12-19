@@ -11,7 +11,11 @@ You bring the AI model: a free local one ([Ollama](https://ollama.com)) or an AP
 - **Problem bank and pattern ladders**: about 2,600 problems with test cases, 23 pattern ladders (sliding window, two pointers, DP and more) with a guide to each pattern, and your own problem lists.
 - **Quiz, Learn, Plan**: quizzes and a daily challenge, short revision pages, and a study plan towards a goal, run as weekly **sprints**. Each sprint is one week of study time filled with problems, reading and quizzes. It is rated out of 5 from how you did on its problems (counted from what you actually did) and from two AI reviewers: a Product Owner (did you deliver, how to plan the next sprint) and an Engineering Lead (how you solved the problems, what to practise). Both list what went well, what went wrong and how to improve. Ask for the review from the sprint card; it uses the grading model.
 - **Practice is not an interview**: opening a problem from Problems, Plan or History is practice (no timer, no grading, autosaved), and you can switch to another problem at any time. Only the Interview tab starts an interview, and only a running interview asks you to confirm before it is replaced.
+- **Roadmap** (first view of the Problems tab): the 23 patterns as one tree, in learning order. Pick a pattern for a short panel: a diagram you can run on your own input, how to recognise the pattern, its practice problems, a link to the full lesson and a short quiz. The Dashboard points at the next pattern and its quiz.
+- **Interview mode**: while a graded interview is running the sidebar is hidden, so you only see the problem, the interviewer chat, the code and the tests, plus an **End the interview** button. A timed interview ends by itself at zero. Practice problems keep the normal layout.
+- **Dark and light themes**: switch with the button at the bottom of the sidebar. The choice is remembered in your browser, including for the code editor, the article reader and the sign-in page.
 - **Progress, History, Achievements**: per-topic grades, every past attempt, XP, streaks, daily quests and badges. Progress can be reset selectively from the Dashboard.
+- **Works on any screen**: on a phone or a narrow window the sidebar becomes an icon rail and the interview workspace stacks into one column.
 - **Accounts**: sign up with an email and password; each account has its own data.
 - Optional voice mode (speech-to-text and text-to-speech).
 
@@ -66,7 +70,7 @@ Nothing below is in the repository. It is all created on first start and is list
 | **Problem bank** (about 2,600 problems with test cases) | `data/problem_bank.db` | downloaded and built automatically, see below |
 | Interview transcripts | `sessions/` | the app, after each finished interview |
 | Logs | `logs/app.log` | `start.sh` |
-| Learn pages and the Dashboard feed | inside the database | fetched in the background when first opened |
+| Learn pages and the Dashboard feed | inside the database | fetched in the background when first opened; the feed is saved, and later refreshes (at most every 12 hours) fetch only posts not saved yet |
 
 ### Problem bank (first start only)
 
@@ -130,6 +134,21 @@ Reasoning models spend output tokens before answering, and those tokens cost mon
 
 Prompts are in `resources/prompts.py` and topics in `resources/data.py`.
 
+## Slow or stuck models
+
+A slow model never hangs the app. Every call to a model is bounded, and every limit can be changed in `.env` (they are listed at the bottom of `.env.example`):
+
+| Setting | Default | What it does |
+|---|---|---|
+| `LLM_TIMEOUT` | 120 s | No reply at all for this long: the call is abandoned and the page shows a clear error. |
+| `LLM_WHOLE_REPLY_TIMEOUT` | 240 s | The same, for answers that arrive in one piece (grading, study plans). |
+| `LLM_MAX_SECONDS` | 300 s | The most a whole streamed answer may take, however slowly it trickles in. |
+| `LLM_MAX_CONCURRENT` | 6 | Model calls running at once. Others wait up to `LLM_QUEUE_WAIT` (30 s), then are told the model is busy. |
+| `QUEUE_CONCURRENCY` / `QUEUE_MAX_SIZE` / `MAX_THREADS` | 8 / 64 / 64 | How many events one function may run at once, how many may wait, and worker threads for the whole server. |
+| `MAX_BODY_MB` / `MAX_UPLOAD_MB` | 2 / 12 | Largest request body, and largest resume upload. Bigger ones are refused with 413. |
+
+Code you run in the editor, the speech services and the feed downloads have their own timeouts too, so nothing can hold a worker for ever. If a model takes longer than `LLM_TIMEOUT` to start answering (a large local model that is still loading, say), raise it.
+
 ## Accounts and sign-in
 
 Anyone with access to the app can sign up with an email and password. A 6-digit code confirms the address, and the same flow handles **Forgot password**.
@@ -157,7 +176,7 @@ Anyone with access to the app can sign up with an email and password. A 6-digit 
 
 1. **Interview** → pick a type, difficulty and topic (you can type any topic), optionally paste a job description or "Amazon SDE-2 bar" in the requirements box, then generate a problem.
 2. Answer in the chat box (Enter sends, Shift+Enter is a new line). Code goes in the editor and is sent with your next message. Type `hint` when you are stuck.
-3. **Finish the interview** → verdict, 1–5 scores, what went wrong, a model solution, follow-ups and what to study. Every finished session is also saved as markdown in `sessions/`.
+3. **End the interview** → verdict, 1–5 scores, what went wrong, a model solution, follow-ups and what to study. Every finished session is also saved as markdown in `sessions/`.
 4. **Problems** → work through a pattern ladder, search all problems, or build your own lists. Submit runs every hidden test case.
 
 ### Resume grill
@@ -179,6 +198,33 @@ docker compose logs -f
 Open <http://localhost:7860>. `./data`, `./sessions` and `./resume` are mounted into the container, so your accounts, history and problem bank survive rebuilds. The problem bank downloads on first start.
 
 The container binds to all interfaces (`GRADIO_SERVER_NAME=0.0.0.0`), and the app then **turns off running your code in the editor** as a safety measure. If only you can reach the port (for example it is published on your own computer), set `ALLOW_CODE_RUN=1` in `.env` to turn it back on. If other people can reach it, leave it off, and put the app behind a reverse proxy with HTTPS.
+
+### Deploy to a server (Docker and GitHub Actions)
+
+`.github/workflows/deploy.yml` tests every push to `main`, builds the image into GitHub's container registry, and starts it on your server over SSH. If the new version does not become healthy within 3 minutes, `deploy/remote.sh` puts the previous one back.
+
+**Once, on the server** (Linux with Docker and the Compose plugin; the deploy user must be in the `docker` group and own `~/prepdeck`):
+
+```bash
+mkdir -p ~/prepdeck && cd ~/prepdeck
+# create .env from .env.example (curl it from the repository, or paste it), then set at least:
+#   JWT_SECRET=<a long random string>      LLM_TYPE / LLM_URL / LLM_NAME / LLM_KEY for a cloud model (Ollama is not on the server)
+#   ALLOW_CODE_RUN=1                        the editor's Run tests is off for a server unless you set this; only do it if everyone who can open the app is trusted
+#   BIND_ADDR=127.0.0.1                     only if a reverse proxy or `tailscale serve` is in front of it
+```
+
+**Repository secrets** (Settings, Secrets and variables, Actions; ideally on an environment called `production`):
+
+| Secret | Value |
+|---|---|
+| `EC2_HOST` | the server's address: its public IP or DNS name, or its Tailscale name when it is only reachable over Tailscale |
+| `EC2_USER` | the login user (`ec2-user` on Amazon Linux, `ubuntu` on Ubuntu) |
+| `EC2_SSH_KEY` | the private key of a key pair made only for deploying (the public half goes in the server's `~/.ssh/authorized_keys`) |
+| `EC2_KNOWN_HOSTS` | the output of `ssh-keyscan -t ed25519 <the EC2_HOST value>`, so the workflow only talks to your server |
+
+For a server that is only reachable over Tailscale, also set the repository variable `USE_TAILSCALE` to `true` and add the secrets `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` (a Tailscale OAuth client allowed to create auth keys for `tag:ci`). Your access rules must let `tag:ci` reach the server's SSH port.
+
+The image is built for `linux/amd64`. For an ARM (Graviton) server change `platforms` in the workflow to `linux/arm64`. Docker Desktop on a Mac or Windows needs `APP_USER=0` in `.env`; the container otherwise runs as user 1000.
 
 ## Security and privacy
 
@@ -204,6 +250,7 @@ The container binds to all interfaces (`GRADIO_SERVER_NAME=0.0.0.0`), and the ap
 | Errors about the model, or "connection refused" on port 11434 | Ollama is not running or the model is not downloaded: `ollama serve` and `ollama pull <LLM_NAME>`. With an API provider, check the key and that exactly one LLM block is active. |
 | Problems tab is empty or shows an error | The problem bank is still downloading or failed. See [Problem bank](#problem-bank-first-start-only). |
 | No sign-up code arrives | Without SMTP the code is in `logs/app.log`. With SMTP, check the credentials, and for Gmail use an App Password. |
+| Generating a problem stops with "did not answer in time" | The model did not reply within `LLM_TIMEOUT`. Try again, pick a faster model on the Models page, or raise the timeout (see [Slow or stuck models](#slow-or-stuck-models)). |
 | Signed out after a day | By design: the refresh token expires 1 day after sign-in. |
 | Want a clean slate | Stop the app and delete `data/` (accounts, history, problem bank). Use **Reset progress** on the Dashboard to clear only some things. |
 

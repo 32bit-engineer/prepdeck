@@ -46,6 +46,23 @@
     },
   };
 
+  const LIGHT = {
+    base: "vs", inherit: true,
+    rules: [
+      { token: "comment", foreground: "8a8d96", fontStyle: "italic" }, { token: "keyword", foreground: "3b5fa8" },
+      { token: "string", foreground: "3f7a4a" }, { token: "number", foreground: "9a6a12" },
+      { token: "type", foreground: "6a4fa0" }, { token: "type.identifier", foreground: "6a4fa0" }, { token: "annotation", foreground: "9a6a12" },
+    ],
+    colors: {
+      "editor.background": "#ffffff", "editor.foreground": "#1c1c1f", "editorLineNumber.foreground": "#a3a6ad", "editorLineNumber.activeForeground": "#5d6068",
+      "editor.lineHighlightBackground": "#f4f4f6", "editor.lineHighlightBorder": "#f4f4f6", "editor.selectionBackground": "#cfe0f8", "editor.inactiveSelectionBackground": "#e3ecf9",
+      "editorCursor.foreground": "#1c1c1f", "editorIndentGuide.background1": "#e6e6ea", "editorIndentGuide.activeBackground1": "#cfcfd6",
+      "editorWidget.background": "#ffffff", "editorWidget.border": "#dcdce1", "editorSuggestWidget.background": "#ffffff", "editorSuggestWidget.border": "#dcdce1",
+      "editorSuggestWidget.selectedBackground": "#ececf0", "scrollbarSlider.background": "#c9c9d088", "scrollbarSlider.hoverBackground": "#aeaeb7aa",
+    },
+  };
+  window.setEditorTheme = () => window.monaco?.editor?.setTheme(document.documentElement.dataset.theme === "light" ? "quietLight" : "quiet");
+
   let editor, loading = false, last = "", applying = false, ideMode = false;
   let files = [], open = [], active = null;  // files: {name, model}; open: names with a tab
   const $ = (id) => document.getElementById(id);
@@ -208,12 +225,13 @@
         const monaco = window.monaco;
         window.setupJavaComplete(monaco);
         monaco.editor.defineTheme("quiet", THEME);
+        monaco.editor.defineTheme("quietLight", LIGHT);
         const ta = box("code");
         last = ta.value;
         document.getElementById("panel_code").classList.add("has-monaco");
         unprose();
         editor = monaco.editor.create($("monaco"), {
-          model: null, automaticLayout: true, fixedOverflowWidgets: true, theme: "quiet",
+          model: null, automaticLayout: true, fixedOverflowWidgets: true, theme: document.documentElement.dataset.theme === "light" ? "quietLight" : "quiet",
           minimap: { enabled: false }, fontSize: 13, tabSize: 4, scrollBeyondLastLine: false, renderLineHighlight: "line", padding: { top: 8 },
           fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace',
         });

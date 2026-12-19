@@ -61,14 +61,16 @@ def markdown_page(text: str, base: str = "") -> str:
 
 
 READER_CSS = """
-body { margin: 0; background: #141416; color: #e7e7ea; font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
+:root { --bg: #141416; --text: #e7e7ea; --link: #6ea8ff; --code: #0f0f10; --line: #242428; --inline: #232327; --cell: #2d2d33; --quote: #b9b9c0; color-scheme: dark; }
+html[data-theme=light] { --bg: #ffffff; --text: #1c1c1f; --link: #2563c9; --code: #f4f4f6; --line: #dcdce1; --inline: #ececf0; --cell: #dcdce1; --quote: #55555d; color-scheme: light; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.7 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
 article { max-width: 50rem; margin: 0 auto; padding: 1.5rem 1.5rem 4rem; }
 h1, h2, h3, h4 { line-height: 1.3; margin: 1.6em 0 .6em; } h1 { font-size: 1.6rem; } h2 { font-size: 1.25rem; } h3 { font-size: 1.05rem; }
-a { color: #6ea8ff; } img { max-width: 100%; height: auto; background: #fff; border-radius: 8px; }
-pre { background: #0f0f10; border: 1px solid #242428; border-radius: 8px; padding: .75rem 1rem; overflow-x: auto; font-size: 13px; line-height: 1.55; }
-code { font-family: ui-monospace, "SF Mono", Menlo, monospace; } :not(pre) > code { background: #232327; padding: .1em .35em; border-radius: 5px; font-size: .9em; }
-table { border-collapse: collapse; display: block; overflow-x: auto; } th, td { border: 1px solid #2d2d33; padding: .4rem .65rem; text-align: left; }
-blockquote { margin: 1em 0; padding: .1em 1em; border-left: 3px solid #2f7df6; color: #b9b9c0; }
+a { color: var(--link); } img { max-width: 100%; height: auto; background: #fff; border-radius: 8px; }
+pre { background: var(--code); border: 1px solid var(--line); border-radius: 8px; padding: .75rem 1rem; overflow-x: auto; font-size: 13px; line-height: 1.55; }
+code { font-family: ui-monospace, "SF Mono", Menlo, monospace; } :not(pre) > code { background: var(--inline); padding: .1em .35em; border-radius: 5px; font-size: .9em; }
+table { border-collapse: collapse; display: block; overflow-x: auto; } th, td { border: 1px solid var(--cell); padding: .4rem .65rem; text-align: left; }
+blockquote { margin: 1em 0; padding: .1em 1em; border-left: 3px solid #2f7df6; color: var(--quote); }
 """
 
 
