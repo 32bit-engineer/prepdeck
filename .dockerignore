@@ -12,6 +12,7 @@ data
 .pid
 
 # not needed to run the app
+docs
 .git
 .github
 tests

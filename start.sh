@@ -1,10 +1,41 @@
 #!/usr/bin/env bash
-# Start Prepdeck (native). Usage: ./start.sh [--dev]   (--dev = hot reload)
+# Start Prepdeck.   ./start.sh [--dev | --docker]
+#   (no flag)  run with Python on this machine
+#   --dev      the same, restarting when the code changes
+#   --docker   run in Docker: the app, plus a sandbox that runs the code you write in the editor
 set -e
 cd "$(dirname "$0")"
 [ -f .env ] || cp .env.example .env
+setting() { grep -E "^$1=" .env | tail -1 | cut -d= -f2 | awk '{print $1}'; }
+
+if [ "$1" = "--docker" ]; then
+  command -v docker >/dev/null || { echo "Docker is not installed: https://docs.docker.com/get-docker/"; exit 1; }
+  docker compose version >/dev/null 2>&1 || { echo "Docker Compose is missing: https://docs.docker.com/compose/install/"; exit 1; }
+  mkdir -p data sessions resume
+  # a secret shared by the app and its code sandbox, made once
+  if [ -z "$(setting SANDBOX_TOKEN)" ]; then
+    echo "SANDBOX_TOKEN=$(openssl rand -hex 24 2>/dev/null || python3 -c 'import secrets; print(secrets.token_hex(24))')" >> .env
+  fi
+  # the app must run as the user that owns ./data (Docker Desktop on a Mac maps every file to root)
+  if [ -z "$(setting APP_USER)" ]; then
+    if [ "$(uname)" = Darwin ]; then echo "APP_USER=0" >> .env; else echo "APP_USER=$(id -u):$(id -g)" >> .env; fi
+  fi
+  docker compose up -d --build
+  echo "Waiting for the app to be healthy (the first build takes a few minutes)..."
+  for i in $(seq 1 90); do
+    if [ "$(docker inspect -f '{{.State.Health.Status}}' prepdeck 2>/dev/null)" = healthy ] && [ "$(docker inspect -f '{{.State.Health.Status}}' prepdeck-sandbox 2>/dev/null)" = healthy ]; then
+      HOST_PORT=$(setting HOST_PORT)
+      echo "Prepdeck running -> http://localhost:${HOST_PORT:-7860}"
+      echo "Logs: docker compose logs -f     Stop: ./stop.sh"
+      exit 0
+    fi
+    sleep 2
+  done
+  echo "Did not become healthy in 3 minutes:"; docker compose ps; docker compose logs --tail 30; exit 1
+fi
+
 mkdir -p logs sessions resume
-PORT=$(grep -E '^PORT=' .env | cut -d= -f2 | awk '{print $1}'); PORT=${PORT:-7860}
+PORT=$(setting PORT); PORT=${PORT:-7860}
 
 if [ -f .pid ] && kill -0 "$(cat .pid)" 2>/dev/null; then
   echo "Already running (pid $(cat .pid)) -> http://localhost:$PORT"; exit 0
@@ -21,7 +52,7 @@ if grep -qE '^LLM_URL=http://(localhost|127.0.0.1):11434' .env; then
   if ! curl -s -m 2 localhost:11434/api/tags >/dev/null; then
     echo "Starting Ollama..."; (open -a Ollama 2>/dev/null || nohup ollama serve > logs/ollama.log 2>&1 &); sleep 4
   fi
-  MODEL=$(grep -E '^LLM_NAME=' .env | cut -d= -f2 | awk '{print $1}')
+  MODEL=$(setting LLM_NAME)
   if ! ollama list | awk '{print $1}' | grep -qx "$MODEL"; then echo "Pulling $MODEL ..."; ollama pull "$MODEL"; fi
 fi
 

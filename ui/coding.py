@@ -881,8 +881,6 @@ def get_problem_solving_ui(
                     )
                     with gr.Row(elem_id="chat_bar"):
                         send_btn = gr.Button("Send", size="sm", elem_id="send_btn", min_width=80)
-                    # Placeholder for the planned voice interview (speech in/out, later screen reading). Wire it up here.
-                    gr.Button("Lelouch - Personal agentic interviewer (coming soon)", size="sm", interactive=False, elem_id="voice_btn")
                     audio_input = gr.Audio(interactive=False, **default_audio_params, elem_id=f"audio_input", visible=stt.status)
                     audio_buffer = gr.State(np.array([], dtype=np.int16))
                     audio_to_transcribe = gr.State(np.array([], dtype=np.int16))

@@ -11,7 +11,7 @@ trap 'docker logout ghcr.io >/dev/null 2>&1 || true' EXIT  # the workflow's regi
 cd "$dir"
 fail() { echo "$*" >&2; exit 1; }
 if [ ! -f .env ]; then
-  fail "There is no .env in ~/$dir yet. Create it from .env.example (see 'Deploy to a server' in the README), then run the deploy again."
+  fail "There is no .env in ~/$dir yet. Create it from .env.example (see docs/deployment.md), then run the deploy again."
 fi
 val() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- | tr -d "\"' " || true; }  # a setting from .env, or nothing
 
