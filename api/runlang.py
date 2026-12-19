@@ -448,6 +448,112 @@ def _c_tests(code: str, pairs: List[Tuple[str, str]]) -> str:
         return _clean(out) or "(finished with no output)"
 
 
+# ---------------------------------------------------------------- several files (an LLD project, in any language)
+
+RESERVED = re.compile(r"^(prelude|run|tests|bank|project|debug|solution|harness)(\.|$)|^(cases\.tsv|tests\.json)$", re.I)  # the names the runner writes next to the candidate's files
+SOURCE = {"python": (".py",), "javascript": (".js", ".mjs", ".cjs"), "cpp": (".cpp", ".cc", ".cxx"), "c": (".c",)}
+ENTRY = {"python": ("main.py",), "javascript": ("main.js", "index.js", "app.js", "main.mjs", "index.mjs")}
+ESM = re.compile(r"^\s*(?:import\s+(?:[\w$*{]|[\"'])|export\s+(?:default|const|let|var|function|class|async|\{|\*))", re.M)
+
+
+def project_files(code: str, lang: str) -> Optional[List[Tuple[str, str]]]:
+    """The files of a multi-file answer, or None when the editor holds one plain file (which keeps the single-file behaviour)."""
+    if not runner.has_files(code):
+        return None
+    files = runner.split_files(code)
+    if code[: runner.FILE_MARK.search(code).start()].strip():  # text above the first marker is the program's first file
+        files[0] = (f"main{SOURCE[lang][0]}", files[0][1])
+    seen, out = set(), []
+    for name, text in files:
+        if name.lower() not in seen:  # two names that differ only in case would overwrite each other on a Mac
+            seen.add(name.lower())
+            out.append((name, text))
+    return out
+
+
+def _sources(files: List[Tuple[str, str]], lang: str) -> List[str]:
+    return [n for n, _ in files if n.lower().endswith(SOURCE[lang])]
+
+
+def _entry(files: List[Tuple[str, str]], lang: str) -> str:
+    names = _sources(files, lang)
+    for want in ENTRY[lang]:
+        if want in names:
+            return want
+    if lang == "python":
+        return next((n for n, t in files if n in names and re.search(r"__name__\s*==", t)), names[0])
+    return names[0]
+
+
+def _project_dir(d: str, files: List[Tuple[str, str]], lang: str) -> str:
+    """Write the files; returns a message when they cannot be run as they are."""
+    for name, _ in files:
+        if RESERVED.match(name):
+            return f"The file name {name} is used by the runner. Rename it, for example to {Path(name).stem}_app{Path(name).suffix}."
+    _put(d, dict(files))
+    names = {n for n, _ in files}
+    if lang == "javascript" and "package.json" not in names and any(ESM.search(t) for n, t in files if n in _sources(files, lang)):
+        Path(d, "package.json").write_text('{"type": "module"}\n')  # import / export in a .js file, on every version of Node
+    return ""
+
+
+def _project(files: List[Tuple[str, str]], lang: str, mode: str, statements: str = "") -> str:
+    """mode: run | check | debug."""
+    sources = _sources(files, lang)
+    if not sources:
+        return f"There is no {' / '.join(SOURCE[lang])} file to {'check' if mode == 'check' else 'run'}. Add one, for example main{SOURCE[lang][0]}."
+    with tempfile.TemporaryDirectory(prefix="interview-run-") as d:
+        if problem := _project_dir(d, files, lang):
+            return problem
+        if lang == "python":
+            if mode == "check":
+                script = ("import glob, sys, traceback\nbad = 0\nfor f in sorted(glob.glob('*.py')):\n    try:\n        compile(open(f).read(), f, 'exec')\n"
+                          "    except SyntaxError:\n        bad = 1\n        traceback.print_exc(limit=0)\nsys.exit(bad)\n")
+                status, out = runner._exec(_py("-c", script), d, COMPILE_TIMEOUT)
+                return "Compiled successfully (no syntax errors found)" if status == 0 else "Compilation failed\n\n" + _clean(out)
+            _put(d, {"debug.py": statements} if mode == "debug" else {})
+            _copy(d, "prelude.py", "project.py")
+            _, out = runner._exec(_py("project.py", mode, _entry(files, lang)), d, RUN_TIMEOUT)
+        elif lang == "javascript":
+            node = tool("javascript")
+            if mode == "check":
+                script = ("const { spawnSync } = require('child_process'), fs = require('fs');\nlet bad = 0;\n"
+                          "for (const f of fs.readdirSync('.').filter((f) => /\\.[mc]?js$/.test(f)).sort()) {\n"
+                          "  const r = spawnSync(process.execPath, ['--check', f], { encoding: 'utf8' });\n  if (r.status) { bad = 1; process.stdout.write(r.stderr); }\n}\nprocess.exit(bad);\n")
+                status, out = runner._exec([node, "-e", script], d, COMPILE_TIMEOUT)
+                return "Compiled successfully (no syntax errors found)" if status == 0 else "Compilation failed\n\n" + _clean(out)
+            if mode == "debug":
+                _put(d, {"debug.js": statements})
+                _copy(d, "project.mjs")
+                _, out = runner._exec([node, "project.mjs", *sources], d, RUN_TIMEOUT)
+            else:
+                _, out = runner._exec([node, _entry(files, lang)], d, RUN_TIMEOUT)
+        else:
+            joined = "\n".join(t for n, t in files if n in sources)
+            has_main = bool(re.search(r"\bmain\s*\(", _strip_comments(joined)))
+            _put(d, {"prelude.h": _prelude(joined, lang)})
+            flags = ["-I."]
+            if mode == "debug":  # every source in one file, with the candidate's own main renamed so the statements get one
+                ext = SOURCE[lang][0]
+                includes = "".join(f'#include "{n}"\n' for n in sources)
+                _put(d, {f"debug{ext}": f'#define main candidate_main_unused\n{includes}#undef main\n{"int main() {" if lang == "cpp" else "int main(void) {"}\n{statements}\nreturn 0;\n}}\n'})
+                build = [f"debug{ext}"]
+            else:
+                build = sources
+            if mode == "check" or (mode == "run" and not has_main):
+                status, out = runner._exec(_cc(lang) + flags + ["-fsyntax-only", *build], d, COMPILE_TIMEOUT)
+            else:
+                status, out = runner._exec(_cc(lang) + flags + ["-o", "run", *build, "-lm"] + (["-lpthread"] if lang == "cpp" else []), d, COMPILE_TIMEOUT)
+            if status != 0:
+                return "Compilation failed\n\n" + _clean(out)
+            if mode == "check":
+                return "Compiled successfully" + (f"\n\n{_clean(out)}" if out.strip() else "")
+            if mode == "run" and not has_main:
+                return "Compiled successfully\n\nNothing to run: there is no main function. Add one, for example in main" + SOURCE[lang][0] + "."
+            _, out = runner._exec(["./run"], d, RUN_TIMEOUT)
+        return _clean(out) or "(finished with no output)"
+
+
 # ---------------------------------------------------------------- one entry point per action
 
 def run_project(code: str, lang: str = "java") -> str:
@@ -458,6 +564,8 @@ def run_project(code: str, lang: str = "java") -> str:
         return reason
     if not code.strip():
         return "The editor is empty."
+    if files := project_files(code, lang):
+        return _project(files, lang, "run")
     return _script_run(code, lang, "script", {}) if lang in ("python", "javascript") else _c_compile_check(code, lang, run=True)
 
 
@@ -469,6 +577,8 @@ def compile_code(code: str, lang: str = "java") -> str:
         return reason
     if not code.strip():
         return "The editor is empty."
+    if files := project_files(code, lang):
+        return _project(files, lang, "check")
     return _syntax(code, lang) if lang in ("python", "javascript") else _c_compile_check(code, lang, run=False)
 
 
@@ -480,6 +590,8 @@ def debug(code: str, statements: str, lang: str = "java") -> str:
         return f"Write some {langs.label(lang)} to run, e.g.\n{langs.DEBUG_HINT[lang][1]}"
     if reason := unavailable(lang):
         return reason
+    if files := project_files(code, lang):
+        return _project(files, lang, "debug", statements)
     if lang in ("python", "javascript"):
         return _script_run(code, lang, "debug", {f"debug.{langs.LANGS[lang]['ext']}": statements})
     return _c_debug(code, statements, lang)

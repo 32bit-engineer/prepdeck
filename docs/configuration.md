@@ -64,6 +64,7 @@ Reasoning models spend output tokens before they answer, and those tokens cost m
 | `MEMO_MAX_CHARS` | 1500 | Size of the memo of older turns. |
 | `CODE_LIMIT_CHARS` | 24000 | The most of the candidate's code sent with a message. Longer code is cut in the middle, and the model is told. |
 | `RESUME_MAX_CHARS` | 6000 | Resume text is cut to this and sent once per session. |
+| `REMOTE_IDE` | off | On a Mac the IDE tab opens VS Code or IntelliJ itself. On a server (Linux, a container) it cannot reach your screen, so the tab offers **Download project** (a zip to open on your computer) and **Upload it back** (your folder, zipped, to bring the code back). `1` forces that on a Mac too. |
 | `SKIP_LLM_TEST` | 0 | `1` skips the tiny health check at startup. |
 | `DEMO_WORD_LIMIT` | off | For example `60` forces very short replies. |
 

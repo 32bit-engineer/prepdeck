@@ -1,11 +1,20 @@
-"""Scaffold a project for the current problem and open it in VS Code or IntelliJ, where real breakpoints work."""
+"""Scaffold a project for the current problem and open it in VS Code or IntelliJ, where real breakpoints work.
 
+On the user's own Mac the app opens the IDE itself. On a server (Linux, a container, any machine that is not the user's own) it cannot reach the
+user's screen, so the project goes to the browser as a zip, and the user's changes come back as a zip."""
+
+import io
 import os
 import re
 import shutil
 import subprocess
 import sys
+import time
+import zipfile
 from pathlib import Path
+
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
 
 from api import runner, users
 
@@ -14,6 +23,18 @@ APPS = {"VS Code": "Visual Studio Code", "IntelliJ": "IntelliJ IDEA"}
 SOURCE_SUFFIXES = {".java", ".js", ".ts", ".properties"}
 NAME = re.compile(r"problem-\d+-attempt-\d+-(java|spring-boot|express)")
 SKIP_DIRS = {"node_modules", "target", "out", "build", "bin", ".idea", ".vscode"}
+HINTS = {"Java": "Write a call in src/Main.java, click in the gutter to set a breakpoint, then Debug.",
+         "Spring Boot": "Let the IDE import pom.xml (first time downloads dependencies), then run or debug Application.",
+         "Express": "Run `npm install` once in the IDE terminal, then `npm start` or use the 'Debug Express' launch config."}
+ZIP_NAME = re.compile(r"problem-\d+-attempt-\d+-(java|spring-boot|express)\.zip")
+MAX_UPLOAD = 2 * 1024 * 1024  # all the source of a practice project is far below this; a bigger zip is not one
+MAX_ENTRIES = 500
+ZIP_KEEP = 24 * 3600
+
+
+def local() -> bool:
+    """True when the app runs on the user's own Mac, so `open -a` opens the IDE on the screen they are looking at. Set REMOTE_IDE=1 to force the zip way."""
+    return sys.platform == "darwin" and not os.getenv("REMOTE_IDE")
 
 
 def root() -> Path:
@@ -27,7 +48,7 @@ def folder(ctx: dict, template: str) -> Path:
 
 def files_for(template: str, problem: str, code: str) -> dict:
     if template == "Java":
-        files = runner.split_files(code)
+        files = [(n, t) for n, t in runner.split_files(code) if n.endswith(".java")]
         return {
             "PROBLEM.md": problem,
             **{f"src/{helper}": text for helper, text in runner.helpers_for(code).items()},
@@ -119,8 +140,8 @@ def open_in(app: str, template: str, problem: str, code: str, ctx: dict) -> str:
     reason = runner.unavailable()
     if reason and "JDK" not in reason:
         return reason
-    if sys.platform != "darwin":
-        return "Opening an IDE from the app is only supported on macOS."
+    if not local():
+        return "This app is running on a server, so it cannot open an IDE on your computer. Use 'Download project' instead."
     if not ctx.get("attempt_id"):
         return "Start an interview first."
     d = folder(ctx, template)
@@ -132,28 +153,95 @@ def open_in(app: str, template: str, problem: str, code: str, ctx: dict) -> str:
     result = subprocess.run(["open", "-a", APPS[app], str(d)], capture_output=True, text=True)
     if result.returncode != 0:
         return f"Could not open {app}: {result.stderr.strip()}\nThe project is at {d}"
-    hint = {"Java": "Write a call in src/Main.java, click in the gutter to set a breakpoint, then Debug.",
-            "Spring Boot": "Let the IDE import pom.xml (first time downloads dependencies), then run or debug Application.",
-            "Express": "Run `npm install` once in the IDE terminal, then `npm start` or use the 'Debug Express' launch config."}[template]
+    hint = HINTS[template]
     return f"Opened in {app}: {d}\n{hint}\nWhen you're done, click 'Pull code back'."
 
 
+def _wanted(rel: str) -> bool:
+    parts = Path(rel).parts
+    return Path(rel).suffix in SOURCE_SUFFIXES and not SKIP_DIRS & set(parts) and ".." not in parts and not Path(rel).is_absolute()
+
+
+def _brought_back(template: str, files: dict, code: str, where: str):
+    """Returns (editor contents, message). Java brings back the solution files; the others bring back all source files for review. files: {path: text}."""
+    if template == "Java":
+        picked = sorted((n, t) for n, t in files.items() if n.startswith("src/") and "/" not in n[4:] and Path(n).suffix == ".java"
+                        and Path(n).name != "Main.java" and runner.HELPERS.get(Path(n).stem) != t)
+    else:
+        picked = sorted((n, t) for n, t in files.items() if _wanted(n))
+    if not picked:
+        return code, f"No source files found in {where}"
+    if template == "Java":
+        return runner.join_files([(Path(n).name, t) for n, t in picked]).rstrip(), f"Pulled {len(picked)} file{'s' if len(picked) != 1 else ''}"
+    return "\n\n".join(f"// ==== {n}\n{t.rstrip()}" for n, t in picked), f"Pulled {len(picked)} files"
+
+
 def pull(template: str, code: str, ctx: dict):
-    """Returns (editor contents, message). Java brings back the solution file; the others bring back all source files for review."""
     d = folder(ctx, template) if ctx.get("attempt_id") else None
     if not d or not d.exists():
         return code, f"Nothing to pull: open the {template} project first."
-    if template == "Java":
-        files = sorted(p for p in (d / "src").glob("*.java") if p.name != "Main.java" and runner.HELPERS.get(p.stem) != p.read_text())
-    else:
-        files = sorted(p for p in d.rglob("*") if p.is_file() and p.suffix in SOURCE_SUFFIXES and not SKIP_DIRS & set(p.relative_to(d).parts))
-    files = [p for p in files if not p.is_symlink()]
-    if not files:
-        return code, f"No source files found in {d}"
-    if template == "Java":
-        return runner.join_files([(p.name, p.read_text()) for p in files]).rstrip(), f"Pulled {len(files)} file{'s' if len(files) != 1 else ''}"
-    text = "\n\n".join(f"// ==== {p.relative_to(d)}\n{p.read_text().rstrip()}" for p in files)
-    return text, f"Pulled {len(files)} files"
+    files = {str(p.relative_to(d)): p.read_text(errors="replace") for p in d.rglob("*") if p.is_file() and not p.is_symlink() and _wanted(str(p.relative_to(d)))}
+    return _brought_back(template, files, code, str(d))
+
+
+# ---------------------------------------------------------------- a server: the project goes to the browser as a zip, and comes back as one
+
+def zips() -> Path:
+    return root() / "_zips"
+
+
+def download(template: str, problem: str, code: str, ctx: dict):
+    """Returns (message, url of the zip). The zip is the same project the IDE would have opened, with a note on how to open it."""
+    if not ctx.get("attempt_id"):
+        return "Start an interview first.", ""
+    name = folder(ctx, template).name
+    files = files_for(template, problem, code)
+    files["README.txt"] = ("Open this folder in your IDE:\n  VS Code:   code .   (or File > Open Folder)\n  IntelliJ:  File > Open, pick the folder (pom.xml / build file projects import by themselves)\n\n"
+                           + HINTS[template] + "\n\nWhen you are done, zip the folder and use 'Upload it back' in the IDE tab. Only your source files are read.\n")
+    out = zips()
+    out.mkdir(parents=True, exist_ok=True)
+    for old in out.glob("*.zip"):  # a download is only needed for a moment
+        if time.time() - old.stat().st_mtime > ZIP_KEEP:
+            old.unlink(missing_ok=True)
+    with zipfile.ZipFile(out / f"{name}.zip", "w", zipfile.ZIP_DEFLATED) as z:
+        for rel, text in files.items():
+            z.writestr(f"{name}/{rel}", text)
+    return (f"The project is downloading as {name}.zip. Unzip it and open the folder in VS Code or IntelliJ (README.txt inside says how).\n"
+            f"{HINTS[template]}\nWhen you're done, zip the folder and click 'Upload it back'."), f"/workspace/download/{name}.zip"
+
+
+def pull_zip(upload, template: str, code: str, ctx: dict):
+    """The folder the user worked on, zipped and uploaded: read in memory (nothing is unpacked to disk), and only source files are taken."""
+    path = getattr(upload, "name", upload)
+    if not path:
+        return code, "Choose the zip of your project folder."
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = [i for i in z.infolist() if not i.is_dir()]
+            if len(infos) > MAX_ENTRIES or sum(i.file_size for i in infos) > MAX_UPLOAD * 20:
+                return code, "That zip is too large to be a practice project."
+            names = [i.filename.replace("\\", "/") for i in infos]
+            top = {n.split("/", 1)[0] for n in names}
+            strip = len(top) == 1 and all("/" in n for n in names)  # the folder itself was zipped: look inside it
+            files = {}
+            for i, n in zip(infos, names):
+                rel = n.split("/", 1)[1] if strip else n
+                if _wanted(rel) and i.file_size <= MAX_UPLOAD:
+                    files[rel] = z.open(i).read(MAX_UPLOAD + 1).decode(errors="replace")
+    except (zipfile.BadZipFile, OSError):
+        return code, "That is not a zip file. Zip the project folder and try again."
+    return _brought_back(template, files, code, "the zip")
+
+
+def download_route(request) -> Response:
+    name = request.path_params["name"]
+    path = zips() / name
+    if not ZIP_NAME.fullmatch(name) or not users.current.get() or not path.is_file():  # only this user's own folder is ever read, and only names the app made
+        return JSONResponse({"error": "That download is not available."}, 404)
+    return Response(path.read_bytes(), media_type="application/zip", headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
+
+
+routes = [Route("/workspace/download/{name}", download_route, methods=["GET"])]
 
 
 def list_workspaces() -> list:

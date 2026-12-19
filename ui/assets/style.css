@@ -261,6 +261,7 @@ details.extra > :not(summary) { margin: 0 0.75rem 0.75rem; }
 #ide_filelist li.on { background: var(--surface-3); }
 #ide_filelist li:hover:not(.on) { background: var(--surface-2); }
 .ide-file { flex: 1; min-width: 0; height: 1.75rem; padding: 0 0.75rem; border: 0; background: transparent; color: var(--text); font: 400 0.8125rem var(--mono); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
+.ide-note { margin: 0.5rem 0 0; color: var(--muted); font: 400 0.75rem/1.45 var(--font); }
 .ide-x { flex: none; height: 1.5rem; margin-right: 0.25rem; padding: 0 0.375rem; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: 400 0.6875rem var(--font); cursor: pointer; display: none; }
 #ide_filelist li:hover .ide-x, .ide-x[data-armed] { display: inline-block; }
 .ide-x:hover, .ide-x[data-armed] { color: var(--red); background: var(--surface); }

@@ -211,11 +211,15 @@ def _source(code: str) -> Tuple[str, str]:
     return f"{name}.java", code
 
 
-FILE_MARK = re.compile(r"^// ?File: ?(\w+\.java)[ \t]*$", re.M)
+FILE_MARK = re.compile(r"^// ?File: ?([A-Za-z0-9_][A-Za-z0-9_.-]{0,63})[ \t]*$", re.M)  # any name and extension, like editor.js; no folders
+
+
+def has_files(code: str) -> bool:
+    return bool(FILE_MARK.search(code))
 
 
 def split_files(code: str) -> List[Tuple[str, str]]:
-    """The editor's contents as [(file name, text)]. An LLD answer is several classes kept in one box, each under a `// File: Name.java` line.
+    """The editor's contents as [(file name, text)]. An LLD answer is several files kept in one box, each under a `// File: Name.ext` line.
     Code without those lines is one file, named after its public class (the same rule as editor.js)."""
     marks = list(FILE_MARK.finditer(code))
     if not marks:
@@ -252,10 +256,13 @@ def run_project(code: str, run: bool = True) -> str:
         return reason
     if not code.strip():
         return "The editor is empty."
-    files = dict(split_files(code))
+    everything = dict(split_files(code))
+    files = {n: t for n, t in everything.items() if n.endswith(".java")}  # the others (a .json, a .txt) are data the program may read
+    if not files:
+        return "There is no .java file to compile. Add a class, for example Main.java."
     with tempfile.TemporaryDirectory(prefix="interview-run-") as d:
-        for name, text in files.items():
-            Path(d, name).write_text(_source(text)[1])
+        for name, text in everything.items():
+            Path(d, name).write_text(_source(text)[1] if name in files else text)
         helpers = helpers_for("\n".join(files.values()))
         for helper, text in helpers.items():
             Path(d, helper).write_text(text)

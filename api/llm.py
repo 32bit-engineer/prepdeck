@@ -149,7 +149,7 @@ COACH_REMINDER = (
 )
 MODE_MARK = "\n\n[SESSION MODE: "
 READ_CODE = (
-    "Their current code and notes are attached to every message of theirs after 'MY NOTES AND CODE:' (several files are separated by '// File: Name.java'). "
+    "Their current code and notes are attached to every message of theirs after 'MY NOTES AND CODE:' (several files are separated by '// File: <file name>' lines, in any language). "
     "Read them before you reply, and never say you cannot see their code. If there is only the starter, or nothing, say they have not written anything yet."
 )
 INTERVIEW_NOTE = (

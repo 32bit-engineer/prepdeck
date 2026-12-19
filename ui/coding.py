@@ -673,11 +673,11 @@ def start_attempt(ctx, description, lang, router: Router):
 
 
 def lang_parts(lang: str, interview_type: str):
-    """What changes with the language: editor caption, Monaco language, whether the multi-file IDE view applies (Java LLD only), and the hints."""
+    """What changes with the language: editor caption, Monaco language, whether the multi-file IDE view applies (LLD, in any language), and the hints."""
     lang = langs.norm(lang) if code_langs(interview_type) else "java"
     label, monaco = change_code_area(interview_type, lang)
     info, hint = langs.DEBUG_HINT[lang]
-    return label, monaco, "ide" if interview_type == "lld" and lang == "java" else "", gr.update(info=info, placeholder=hint), langs.EXAMPLES[lang]
+    return label, monaco, "ide" if interview_type == "lld" else "", gr.update(info=info, placeholder=hint), langs.EXAMPLES[lang]
 
 
 def language_ui(lang, ctx):
@@ -862,12 +862,21 @@ def get_problem_solving_ui(
                                 elem_id="debug_box",
                             )
                             debug_btn = gr.Button("Run", size="sm")
-                        with gr.Tab("IDE", id="ide_tab"):
+                        with gr.Tab("IDE", id="ide_tab", visible=False):  # hidden for now: opening an IDE needs a better way than the Mac-only buttons / the zip round trip
                             template = gr.Radio(workspace.TEMPLATES, value="Java", show_label=False)
                             with gr.Row():
-                                vscode_btn = gr.Button("Open in VS Code", size="sm", min_width=80)
-                                idea_btn = gr.Button("Open in IntelliJ", size="sm", min_width=80)
-                                pull_btn = gr.Button("Pull code back", size="sm", min_width=80)
+                                if workspace.local():  # the app is on this Mac: it opens the IDE here
+                                    vscode_btn = gr.Button("Open in VS Code", size="sm", min_width=80)
+                                    idea_btn = gr.Button("Open in IntelliJ", size="sm", min_width=80)
+                                    pull_btn = gr.Button("Pull code back", size="sm", min_width=80)
+                                    ide_buttons = [vscode_btn, idea_btn, pull_btn]
+                                else:  # the app is on a server: the project goes to the browser as a zip, and comes back as one
+                                    download_btn = gr.Button("Download project", size="sm", min_width=80)
+                                    upload_btn = gr.UploadButton("Upload it back", file_types=[".zip"], size="sm", min_width=80)
+                                    download_url = gr.Textbox(visible=False)
+                                    ide_buttons = [download_btn, upload_btn]
+                            if not workspace.local():
+                                gr.HTML('<p class="ide-note">Download the project, open the folder in VS Code or IntelliJ on your computer, then zip the folder and upload it back to bring your code into the editor.</p>')
 
                 with gr.Column(elem_id="panel_chat", min_width=0):
                     panel_head("Interviewer")
@@ -898,7 +907,7 @@ def get_problem_solving_ui(
                 duration_str = f"Interview duration: {minutes} minutes, {seconds} seconds"
             return duration_str
 
-        needs_attempt = [send_btn, msg, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn, vscode_btn, idea_btn, pull_btn]
+        needs_attempt = [send_btn, msg, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn, *ide_buttons]
 
         def open_workspace(c):
             """Show the workspace before the model starts writing, so the question streams into it."""
@@ -1028,9 +1037,14 @@ def get_problem_solving_ui(
         ).then(fn=None, inputs=[session_state], js="(s) => { if (s === '') setTimeout(() => window.goBack(), 1800); }")
         tests_box.change(fn=remember_tests, inputs=[tests_box, ctx])
         run_output.change(fn=result_html, inputs=[run_output], outputs=[run_view])
-        for button, app_name in ((vscode_btn, "VS Code"), (idea_btn, "IntelliJ")):
-            button.click(fn=show_result, outputs=[console_tabs]).then(fn=partial(workspace.open_in, app_name), inputs=[template, description, code, ctx], outputs=[run_output])
-        pull_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=workspace.pull, inputs=[template, code, ctx], outputs=[code, run_output])
+        if workspace.local():
+            for button, app_name in ((vscode_btn, "VS Code"), (idea_btn, "IntelliJ")):
+                button.click(fn=show_result, outputs=[console_tabs]).then(fn=partial(workspace.open_in, app_name), inputs=[template, description, code, ctx], outputs=[run_output])
+            pull_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=workspace.pull, inputs=[template, code, ctx], outputs=[code, run_output])
+        else:
+            download_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=workspace.download, inputs=[template, description, code, ctx], outputs=[run_output, download_url]).then(
+                fn=None, inputs=[download_url], js="(u) => { if (u) { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); } }")
+            upload_btn.upload(fn=show_result, outputs=[console_tabs]).then(fn=workspace.pull_zip, inputs=[upload_btn, template, code, ctx], outputs=[code, run_output])
 
         compile_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=runlang.compile_code, inputs=[code, lang_select], outputs=[run_output])
         play_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=runlang.run_project, inputs=[code, lang_select], outputs=[run_output])

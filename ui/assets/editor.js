@@ -9,9 +9,14 @@
     ta.dispatchEvent(new Event("input", { bubbles: true }));
   };
 
-  // LLD mode keeps several files in the one `code` box, each under a "// File: Name.java" line (api/runner.py splits the same way).
-  const MARK = /^\/\/ ?File: ?(\w+\.java)[ \t]*$/;
+  // LLD mode keeps several files in the one `code` box, each under a "// File: Name.ext" line, whatever the language (api/runner.py splits the same way).
+  // A file can have any name and extension: letters, digits, _ . - and no folders, 64 characters at most.
+  const NAME = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,63}$/, MAX_FILES = 40;
+  const MARK = /^\/\/ ?File: ?([A-Za-z0-9_][A-Za-z0-9_.-]{0,63})[ \t]*$/;
+  const EXT = { java: "java", python: "py", javascript: "js", cpp: "cpp", c: "c" };
   const defaultName = (text) => {
+    const l = box("code_lang")?.value || "java";
+    if (l !== "java") return "main." + (EXT[l] || "txt");  // the file a program starts from
     const m = text.match(/^\s*public\s+(?:(?:final|abstract|sealed)\s+)*(?:class|interface|enum|record)\s+(\w+)/m);
     return (m ? m[1] : "Solution") + ".java";
   };
@@ -68,14 +73,26 @@
   const $ = (id) => document.getElementById(id);
   // gradio wraps HTML in .prose, whose span color rule wipes out Monaco's syntax colors
   const unprose = () => { for (let n = $("monaco"); n; n = n.parentElement) n.classList.remove("prose"); };
-  const lang = () => (ideMode ? "java" : box("code_lang")?.value || "java");
+  const lang = () => box("code_lang")?.value || "java";
+  let byExt;
+  const langFor = (name) => {  // Monaco's own list of which extensions belong to which language
+    const ext = (/\.[^.]+$/.exec(name) || [""])[0].toLowerCase();
+    if (ext === ".h") return lang() === "c" ? "c" : "cpp";  // a header belongs to whichever of C and C++ is being written
+    if (!byExt) {
+      byExt = new Map();
+      for (const l of window.monaco.languages.getLanguages()) for (const e of l.extensions || []) if (!byExt.has(e)) byExt.set(e, l.id);
+    }
+    return byExt.get(ext) || "plaintext";
+  };
+  const LABELS = { java: "Java", python: "Python", javascript: "JavaScript", cpp: "C++", c: "C", plaintext: "Plain text", json: "JSON", markdown: "Markdown", typescript: "TypeScript", xml: "XML", yaml: "YAML", html: "HTML", css: "CSS", sql: "SQL" };
+  const uri = (name) => window.monaco.Uri.file("/" + name);  // a real path per file, so `import "./seat.js"` finds its file
   const plain = () => files.length === 1 && (!ideMode || files[0].name === defaultName(files[0].model.getValue()));
   const serialize = () => (plain() ? files[0].model.getValue() : files.map((f) => `// File: ${f.name}\n${f.model.getValue().replace(/\n+$/, "")}\n`).join("\n"));
   const sync = () => { last = serialize(); push(box("code"), last); };
   const current = () => files.find((f) => f.name === active);
 
   function addFile(name, text) {
-    const f = { name, model: window.monaco.editor.createModel(text, lang()) };
+    const f = { name, model: window.monaco.editor.createModel(text, ideMode ? langFor(name) : lang(), name ? uri(name) : undefined) };
     f.model.onDidChangeContent(() => { if (!applying) sync(); });
     files.push(f);
     return f;
@@ -119,13 +136,15 @@
     document.getElementById("ide")?.setAttribute("data-mode", on ? "ide" : "");
     setBundle(box("code").value);
     editor.updateOptions({ minimap: { enabled: false } });
-    window.monaco.editor.getModels().forEach((m) => window.monaco.editor.setModelLanguage(m, lang()));
+    files.forEach((f) => window.monaco.editor.setModelLanguage(f.model, on ? langFor(f.name) : lang()));
   }
 
   // --- explorer and tabs ---
   const nameError = (name, except) => {
-    if (!/^[A-Za-z_]\w*\.java$/.test(name)) return "Use a Java class name, like Order.java";
-    if (files.some((f) => f.name === name && f.name !== except)) return `${name} already exists`;
+    if (!NAME.test(name) || /\.$/.test(name)) return "Use letters, digits, _ . - (up to 64), like Order.java or data.json";
+    if (/\.java$/.test(name) && !/^[A-Za-z_]\w*\.java$/.test(name)) return "Use a Java class name, like Order.java";
+    if (files.some((f) => f.name.toLowerCase() === name.toLowerCase() && f.name !== except)) return `${name} already exists`;
+    if (!except && files.length >= MAX_FILES) return `A project can have up to ${MAX_FILES} files`;
     return "";
   };
   function ask(row, initial, done) {  // an inline name box, so no browser prompt
@@ -133,12 +152,12 @@
     const note = el("span", "ide-err");
     row.replaceChildren(input, note);
     input.focus();
-    input.setSelectionRange(0, initial.replace(/\.java$/, "").length);
+    input.setSelectionRange(0, initial.replace(/\.[^.]*$/, "").length);
     let finished = false;
     const finish = (commit) => {
       if (finished) return;
       let name = input.value.trim();
-      if (commit && name && !name.includes(".")) name += ".java";
+      if (commit && name && !name.includes(".")) name += "." + (EXT[lang()] || "txt");
       finished = true;  // before done(): re-rendering removes the input, which fires blur
       const err = commit && name ? done(name) : "";
       if (err) { finished = false; note.textContent = err; return; }
@@ -147,13 +166,24 @@
     input.addEventListener("keydown", (e) => { if (e.key === "Enter") finish(true); else if (e.key === "Escape") finish(false); });
     input.addEventListener("blur", () => finish(false));
   }
+  const FIRST = { java: "NewClass.java", python: "new_module.py", javascript: "newModule.js", cpp: "NewClass.cpp", c: "new_file.c" };
+  const stub = (name) => {  // what a new file starts with: a class for code, nothing for data
+    const ext = ((/\.([^.]+)$/.exec(name) || [])[1] || "").toLowerCase(), base = name.replace(/\.[^.]*$/, "");
+    const cls = base.replace(/(^|[_.-])([a-z])/g, (m, a, c) => c.toUpperCase()).replace(/[^A-Za-z0-9_]/g, "") || "Main";
+    if (ext === "java") return `public class ${base} {\n    \n}\n`;
+    if (ext === "py") return `class ${cls}:\n    def __init__(self):\n        pass\n`;
+    if (ext === "mjs") return `export default class ${cls} {\n  constructor() {\n  }\n}\n`;
+    if (ext === "js" || ext === "cjs") return `class ${cls} {\n  constructor() {\n  }\n}\n\nmodule.exports = ${cls};\n`;
+    if (["h", "hpp", "hh", "hxx"].includes(ext)) return lang() === "c" ? `#ifndef ${cls.toUpperCase()}_H\n#define ${cls.toUpperCase()}_H\n\n\n\n#endif\n` : `#pragma once\n\nclass ${cls} {\npublic:\n    \n};\n`;
+    if (["cpp", "cc", "cxx"].includes(ext)) { const h = files.find((f) => [".h", ".hpp", ".hh", ".hxx"].some((e) => f.name === base + e)); return h ? `#include "${h.name}"\n\n` : ""; }
+    return "";
+  };
   function create(row) {
-    ask(row, "NewClass.java", (name) => {
+    ask(row, FIRST[lang()] || "new_file.txt", (name) => {
       const err = nameError(name);
       if (err) return err;
-      const cls = name.replace(/\.java$/, "");
       if (files.length === 1 && !MARK.test(files[0].model.getValue())) files[0].name = defaultName(files[0].model.getValue());
-      addFile(name, `public class ${cls} {\n    \n}\n`);
+      addFile(name, stub(name));
       show(name);
       sync();
       return "";
@@ -166,6 +196,11 @@
       if (err) return err;
       open = open.map((n) => (n === f.name ? name : n));
       if (active === f.name) active = name;
+      const old = f.model, fresh = window.monaco.editor.createModel(old.getValue(), langFor(name), uri(name));
+      fresh.onDidChangeContent(() => { if (!applying) sync(); });
+      if (editor.getModel() === old) editor.setModel(fresh);
+      old.dispose();
+      f.model = fresh;
       f.name = name;
       sync();
       return "";
@@ -212,7 +247,8 @@
       tab.append(b, x);
       return tab;
     }));
-    $("ide_info").textContent = `${files.length} file${files.length === 1 ? "" : "s"}   Java   UTF-8   4 spaces`;
+    const id = current() ? current().model.getLanguageId() : lang();
+    $("ide_info").textContent = `${files.length} file${files.length === 1 ? "" : "s"}   ${LABELS[id] || id}   UTF-8   4 spaces`;
   }
 
   function startMonaco() {
@@ -223,7 +259,7 @@
       window.require.config({ paths: { vs: MONACO } });
       window.require(["vs/editor/editor.main"], () => {
         const monaco = window.monaco;
-        window.setupJavaComplete(monaco);
+        window.setupComplete(monaco);
         monaco.editor.defineTheme("quiet", THEME);
         monaco.editor.defineTheme("quietLight", LIGHT);
         const ta = box("code");
@@ -317,9 +353,9 @@
     const ta = box("code"), wantIde = box("code_mode")?.value === "ide";
     if (wantIde !== ideMode) { last = ta.value; setMode(wantIde); }
     else if (ta && ta.value !== last) { last = ta.value; setBundle(last); }
-    if (!ideMode) {
-      const l = box("code_lang")?.value, model = files[0].model;
-      if (l && model.getLanguageId() !== l) window.monaco.editor.setModelLanguage(model, l);
+    for (const f of files) {
+      const want = ideMode ? langFor(f.name) : box("code_lang")?.value;
+      if (want && f.model.getLanguageId() !== want) window.monaco.editor.setModelLanguage(f.model, want);
     }
   }, 250);
 })();
