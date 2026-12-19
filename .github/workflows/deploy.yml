@@ -100,15 +100,6 @@ jobs:
             exit 1
           fi
 
-      # Set the repository variable USE_TAILSCALE to true when the server is only reachable over Tailscale (see README).
-      - name: Join the tailnet
-        if: ${{ vars.USE_TAILSCALE == 'true' }}
-        uses: tailscale/github-action@v3
-        with:
-          oauth-client-id: ${{ secrets.TS_OAUTH_CLIENT_ID }}
-          oauth-secret: ${{ secrets.TS_OAUTH_SECRET }}
-          tags: tag:ci
-
       - name: Set up SSH
         env:
           EC2_HOST: ${{ secrets.EC2_HOST }}
@@ -140,10 +131,11 @@ jobs:
           printf 'Host server\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ConnectTimeout 20\n  ServerAliveInterval 15\n' \
             "$EC2_HOST" "$EC2_USER" > ~/.ssh/config
 
-      - name: Copy the compose file
+      - name: Copy the compose file and the Caddy settings
         run: |
           ssh server "mkdir -p '$APP_DIR/data' '$APP_DIR/sessions' '$APP_DIR/resume'"
           scp docker-compose.yml "server:$APP_DIR/docker-compose.yml"
+          scp deploy/Caddyfile "server:$APP_DIR/Caddyfile"
 
       - name: Let the server pull the image
         env:

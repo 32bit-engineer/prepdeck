@@ -1,0 +1,17 @@
+# HTTPS in front of the app. SITE_ADDRESS (set in .env) is the domain name that points at this server.
+{$SITE_ADDRESS:localhost} {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		-Server
+	}
+
+	request_body {
+		max_size 12MB
+	}
+
+	reverse_proxy interviewer:7860 {
+		flush_interval -1 # stream the interviewer's replies as they arrive instead of buffering them
+	}
+}

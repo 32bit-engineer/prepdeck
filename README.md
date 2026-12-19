@@ -191,46 +191,62 @@ The app is text-only by default (`SILENT=1`). For voice, fill the STT and TTS bl
 
 ```bash
 cp .env.example .env     # then edit it: with Docker, Ollama on your computer is http://host.docker.internal:11434/v1
+echo "SANDBOX_TOKEN=$(openssl rand -hex 24)" >> .env     # shared by the app and the code sandbox (see below)
 docker compose up -d --build
 docker compose logs -f
 ```
 
 Open <http://localhost:7860>. `./data`, `./sessions` and `./resume` are mounted into the container, so your accounts, history and problem bank survive rebuilds. The problem bank downloads on first start.
 
-The container binds to all interfaces (`GRADIO_SERVER_NAME=0.0.0.0`), and the app then **turns off running your code in the editor** as a safety measure. If only you can reach the port (for example it is published on your own computer), set `ALLOW_CODE_RUN=1` in `.env` to turn it back on. If other people can reach it, leave it off, and put the app behind a reverse proxy with HTTPS.
+Compose starts two containers. **The app**, and **a sandbox**, which runs the code you write in the editor (Run tests, Submit, Compile, Debug, in every language). The sandbox is the same image, locked down: it has no keys, no databases, no internet, a read-only filesystem, and limits on memory, processes and CPU, and every run gets its own folder and its own user id. So code you run cannot read your `.env` or your data. The app talks to it only over a private network, with the token above.
+
+By default the app is reachable from your own computer only (`BIND_ADDR=127.0.0.1`). Without Docker, code runs on your own machine instead, in the macOS sandbox where there is one.
 
 ### Deploy to a server (Docker and GitHub Actions)
 
+A public site needs more than the steps above: HTTPS, a limit on what each visitor can spend of your model key, and the sandbox. All three are part of this setup, and `deploy/remote.sh` refuses to deploy a public site that is missing them.
+
 `.github/workflows/deploy.yml` tests every push to `main`, builds the image into GitHub's container registry, and starts it on your server over SSH. If the new version does not become healthy within 3 minutes, `deploy/remote.sh` puts the previous one back.
 
-**Once, on the server** (Linux with Docker and the Compose plugin; the deploy user must be in the `docker` group and own `~/prepdeck`):
+**Before you start**
+- A Linux server with Docker and the Compose plugin, with at least 2 GB of memory (the sandbox is sized for that; see `SANDBOX_MEM_LIMIT` in `.env.example`).
+- A domain name pointing at the server's public IP (an `A` record). On AWS, attach an Elastic IP first, because the ordinary public IP changes when the instance stops. Without a domain of your own, a free name that contains the IP works (for example `203-0-113-10.sslip.io` for `203.0.113.10`).
+- Firewall (on AWS, the security group): allow `80` and `443` from anywhere, which Caddy needs for HTTPS, and `22` for the deploy. GitHub's runners have no fixed address, so SSH has to accept connections from anywhere; keep password logins off and use the key only.
+
+**Once, on the server** (the deploy user must be in the `docker` group):
 
 ```bash
 mkdir -p ~/prepdeck && cd ~/prepdeck
 # create .env from .env.example (curl it from the repository, or paste it), then set at least:
-#   JWT_SECRET=<a long random string>      LLM_TYPE / LLM_URL / LLM_NAME / LLM_KEY for a cloud model (Ollama is not on the server)
-#   ALLOW_CODE_RUN=1                        the editor's Run tests is off for a server unless you set this; only do it if everyone who can open the app is trusted
-#   BIND_ADDR=127.0.0.1                     only if a reverse proxy or `tailscale serve` is in front of it
+#   SANDBOX_TOKEN=<openssl rand -hex 24>   shared by the app and the sandbox
+#   SITE_ADDRESS=prepdeck.example.com      your domain name; Caddy gets the HTTPS certificate for it by itself
+#   COOKIE_SECURE=1   TRUSTED_PROXY=1      the site is served over HTTPS through Caddy
+#   DAILY_MODEL_CALLS_TOTAL=400            the most model requests the whole site may make per day
+#   DAILY_MODEL_CALLS_PER_USER=40          the most one account may make per day
+#   LLM_TYPE / LLM_URL / LLM_NAME / LLM_KEY for a cloud model (Ollama is not on the server)
+#   SMTP_HOST and the other SMTP_ settings, so sign-up codes are emailed (otherwise they only go to the server log)
 ```
 
-**Repository secrets** (Settings, Secrets and variables, Actions; ideally on an environment called `production`):
+Choose the two daily limits from your budget: the most a day can cost is roughly the site limit times what one model request costs on your model. Sign-up is open, so a stranger can make accounts, but cannot use more than the per-user limit each, and all of them together cannot pass the site limit. Each address may also start only 10 sign-ups an hour (`REGISTER_PER_IP_HOUR`).
+
+**Repository secrets** (Settings, Secrets and variables, Actions; on the repository, or on an environment called `production`, which is the one the deploy job uses):
 
 | Secret | Value |
 |---|---|
-| `EC2_HOST` | the server's address: its public IP or DNS name, or its Tailscale name when it is only reachable over Tailscale |
+| `EC2_HOST` | the server's public IP or DNS name |
 | `EC2_USER` | the login user (`ec2-user` on Amazon Linux, `ubuntu` on Ubuntu) |
 | `EC2_SSH_KEY` | the private key of a key pair made only for deploying (the public half goes in the server's `~/.ssh/authorized_keys`) |
 | `EC2_KNOWN_HOSTS` | the output of `ssh-keyscan -t ed25519 <the EC2_HOST value>`, so the workflow only talks to your server |
 
-For a server that is only reachable over Tailscale, also set the repository variable `USE_TAILSCALE` to `true` and add the secrets `TS_OAUTH_CLIENT_ID` and `TS_OAUTH_SECRET` (a Tailscale OAuth client allowed to create auth keys for `tag:ci`). Your access rules must let `tag:ci` reach the server's SSH port.
-
 The image is built for `linux/amd64`. For an ARM (Graviton) server change `platforms` in the workflow to `linux/arm64`. Docker Desktop on a Mac or Windows needs `APP_USER=0` in `.env`; the container otherwise runs as user 1000.
+
+**What a visitor can and cannot do.** Anyone can sign up and use the app within the limits above, and run their own code in the sandbox: one run at a time each, at most 40 steps a minute (a compile and a run are two), up to 25 seconds each, with the sandbox's memory and process limits. The sandbox can reach the app's own address on the private network, which is the same page the public can already open. If you want a closed site instead, do not publish the domain until you have added an invite step; there is none yet.
 
 ## Security and privacy
 
 - **Never commit `.env` or `data/`.** They hold your API keys, SMTP password, accounts and history. Both are already in `.gitignore`.
 - The app listens on `127.0.0.1` only, so only your own computer can open it. Setting `GRADIO_SERVER_NAME=0.0.0.0` exposes it to your network: sign-up is open to anyone who can reach it, so use a reverse proxy with HTTPS and think about who should have access.
-- The code you write in the editor (any language) runs on your machine with time and memory limits. Running code is switched off automatically when the app is exposed beyond localhost (override with `ALLOW_CODE_RUN=1`). On macOS it also runs inside the system sandbox; on other systems treat it like any program you run yourself.
+- The code you write in the editor (any language) runs with time and memory limits. With Docker it runs in the separate sandbox container described above. Without Docker it runs on your machine, inside the system sandbox on macOS, and on other systems like any program you run yourself; there it is switched off automatically when the app is exposed beyond localhost (override with `ALLOW_CODE_RUN=1` only if you trust everyone who can reach it).
 - What leaves your computer: your messages and code to the model you chose, the one-time problem bank download, public blog and experience feeds on the Dashboard, and Learn pages when you open them.
 
 ## Languages and state
@@ -245,7 +261,9 @@ The image is built for `linux/amd64`. For an ARM (Graviton) server change `platf
 |---|---|
 | "No JDK found" / "Node.js was not found" / "No C++ compiler found" when running code | Install that language's toolchain (see Requirements) and make sure it works in the same terminal, then restart the app. |
 | Run tests / Submit says "available in Java, Python, JavaScript and C++" | The problem bank's hidden tests need typed values, which C's plain functions can't take. In C you can still Run, Compile, Debug and run your own scalar or string test cases; switch language to Submit. |
-| "Running code is off because the app is exposed beyond localhost" | You set `GRADIO_SERVER_NAME` to something other than `127.0.0.1` (Docker does this). Set `ALLOW_CODE_RUN=1` in `.env` only if you trust everyone who can open the app. |
+| "Running code is off because the app is exposed beyond localhost" | You are running the app without Docker and set `GRADIO_SERVER_NAME` to something other than `127.0.0.1`. Use Docker (the code then runs in the sandbox), or set `ALLOW_CODE_RUN=1` in `.env` only if you trust everyone who can open the app. |
+| "The code runner is not reachable right now" | With Docker: the sandbox container is not running or its `SANDBOX_TOKEN` differs from the app's. Check `docker compose ps` and `docker compose logs sandbox`. |
+| "You have used your N model requests for today" | The per-account daily limit (`DAILY_MODEL_CALLS_PER_USER`) is used up; it renews at midnight UTC. |
 | The page does not load, or "address already in use" | Another program uses port 7860. Set `PORT=7861` in `.env` and restart. |
 | Errors about the model, or "connection refused" on port 11434 | Ollama is not running or the model is not downloaded: `ollama serve` and `ollama pull <LLM_NAME>`. With an API provider, check the key and that exactly one LLM block is active. |
 | Problems tab is empty or shows an error | The problem bank is still downloading or failed. See [Problem bank](#problem-bank-first-start-only). |
