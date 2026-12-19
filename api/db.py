@@ -4,6 +4,7 @@ import os
 import random
 import re
 import sqlite3
+import threading
 import time
 from contextlib import contextmanager
 from pathlib import Path
@@ -39,6 +40,8 @@ CREATE TABLE IF NOT EXISTS submissions (
     created_at REAL NOT NULL, code TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS feed_items (
     url TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, rank REAL NOT NULL, data TEXT NOT NULL);
+-- posts already judged and turned down, so the next refresh does not fetch and judge them again
+CREATE TABLE IF NOT EXISTS feed_seen (url TEXT PRIMARY KEY, seen REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS saved (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
     created REAL NOT NULL, page BLOB, UNIQUE(kind, key));
@@ -71,7 +74,20 @@ ADDED_COLUMNS = [("problems", "tests", "TEXT NOT NULL DEFAULT ''"), ("submission
     ("attempts", "mode", "TEXT NOT NULL DEFAULT 'interview'"), ("attempts", "status", "TEXT NOT NULL DEFAULT 'finished'"),
     ("attempts", "last_active", "REAL"), ("attempts", "code", "TEXT NOT NULL DEFAULT ''"), ("attempts", "interview_id", "INTEGER"), ("attempts", "lang", "TEXT NOT NULL DEFAULT 'java'")]
 
+# Indexes on columns that were added after the first release (so they cannot sit in SCHEMA) and on the ones every page filters by.
+INDEXES = """
+CREATE INDEX IF NOT EXISTS idx_attempts_interview ON attempts(interview_id);
+CREATE INDEX IF NOT EXISTS idx_attempts_started ON attempts(started_at);
+CREATE INDEX IF NOT EXISTS idx_problems_slug ON problems(bank_slug);
+CREATE INDEX IF NOT EXISTS idx_problems_type_topic ON problems(type, topic);
+CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at);
+CREATE INDEX IF NOT EXISTS idx_activity_kind_key ON activity(kind, key);
+CREATE INDEX IF NOT EXISTS idx_tasks_day ON plan_tasks(day, status);
+CREATE INDEX IF NOT EXISTS idx_feed_kind_rank ON feed_items(kind, rank);
+"""
+
 _ready = set()
+_setup = threading.Lock()  # two requests meeting a new database file must not both alter it
 
 
 DATA = Path(os.getenv("DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
@@ -94,13 +110,18 @@ def connect(shared: bool = False):
     con.row_factory = sqlite3.Row
     try:
         if path not in _ready:
-            con.executescript(SCHEMA)
-            for table, column, spec in ADDED_COLUMNS:
-                if column not in [r["name"] for r in con.execute(f"PRAGMA table_info({table})")]:
-                    con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
-                    if column == "status":  # attempts that were never finished before this existed
-                        con.execute("UPDATE attempts SET status = 'expired' WHERE ended_at IS NULL")
-            _ready.add(path)
+            with _setup:
+                if path not in _ready:
+                    con.execute("PRAGMA journal_mode=WAL")  # readers no longer wait for a writer, and the other way round
+                    con.executescript(SCHEMA)
+                    for table, column, spec in ADDED_COLUMNS:
+                        if column not in [r["name"] for r in con.execute(f"PRAGMA table_info({table})")]:
+                            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
+                            if column == "status":  # attempts that were never finished before this existed
+                                con.execute("UPDATE attempts SET status = 'expired' WHERE ended_at IS NULL")
+                    con.executescript(INDEXES)
+                    _ready.add(path)
+        con.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, and much cheaper per commit
         with con:  # commits, or rolls back on error
             yield con
     finally:
@@ -145,8 +166,18 @@ def set_statement(problem_id: int, statement: str) -> None:
     execute("UPDATE problems SET statement = ?, title = ? WHERE id = ?", statement, title_of(statement), problem_id)
 
 
+def sane_id(value) -> Optional[int]:
+    """A row id from a URL or a form, or None when it is not one. Ids come from visitors, and SQLite cannot hold a number past 64 bits."""
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if 0 < number < 2**63 else None
+
+
 def get_problem(problem_id) -> Optional[Dict[str, Any]]:
-    rows = query("SELECT * FROM problems WHERE id = ?", problem_id)
+    problem_id = sane_id(problem_id)
+    rows = query("SELECT * FROM problems WHERE id = ?", problem_id) if problem_id else []
     return rows[0] if rows else None
 
 
@@ -161,7 +192,8 @@ def set_lang(attempt_id, lang: str) -> None:
 
 
 def get_attempt(attempt_id) -> Optional[Dict[str, Any]]:
-    rows = query("SELECT * FROM attempts WHERE id = ?", attempt_id)
+    attempt_id = sane_id(attempt_id)
+    rows = query("SELECT * FROM attempts WHERE id = ?", attempt_id) if attempt_id else []
     return rows[0] if rows else None
 
 

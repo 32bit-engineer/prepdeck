@@ -56,21 +56,28 @@ def put(list_id: int, ref: str, on: bool) -> None:
 
 
 def items(list_id: int) -> List[Dict[str, Any]]:
-    """The problems in a list, newest first. Ones that no longer exist are left out."""
-    solved_slugs = bank.solved()
+    """The problems in a list, newest first. Ones that no longer exist are left out. Looked up in bulk: one query per source, not per row."""
+    rows = [(r["ref"], *r["ref"].partition(":")[::2]) for r in db.query("SELECT ref FROM list_items WHERE list_id = ? ORDER BY added DESC, rowid DESC", list_id)]
+    slugs = [key for ref, kind, key in rows if kind == "bank"]
+    ids = [n for ref, kind, key in rows if kind != "bank" and (n := db.sane_id(key))]
+    in_bank = bank.info(slugs) if slugs else {}
+    solved_slugs = bank.solved() if slugs else {}
+    mine, accepted = {}, set()
+    if ids:
+        marks = ",".join("?" * len(ids))
+        mine = {p["id"]: p for p in db.query(f"SELECT id, title, difficulty FROM problems WHERE id IN ({marks})", *ids)}
+        accepted = {r["problem_id"] for r in db.query(
+            f"""SELECT DISTINCT a.problem_id FROM submissions s JOIN attempts a ON a.id = s.attempt_id
+                WHERE a.problem_id IN ({marks}) AND s.verdict LIKE '%Accepted%'""", *ids)}
     out = []
-    for r in db.query("SELECT ref FROM list_items WHERE list_id = ? ORDER BY added DESC, rowid DESC", list_id):
-        kind, _, key = r["ref"].partition(":")
+    for ref, kind, key in rows:
         if kind == "bank":
-            p = bank.get(key)
-            if p:
-                out.append({"ref": r["ref"], "title": p["title"], "difficulty": p["difficulty"], "solved": key in solved_slugs, "act": "solve", "key": key})
-        else:
-            p = db.get_problem(int(key))
-            if p:
-                ok = db.query("""SELECT 1 FROM submissions s JOIN attempts a ON a.id = s.attempt_id
-                                 WHERE a.problem_id = ? AND s.verdict LIKE '%Accepted%' LIMIT 1""", p["id"])
-                out.append({"ref": r["ref"], "title": p["title"], "difficulty": p["difficulty"], "solved": bool(ok), "act": "retry", "key": key})
+            if key in in_bank:
+                p = in_bank[key]
+                out.append({"ref": ref, "title": p["title"], "difficulty": p["difficulty"], "solved": key in solved_slugs, "act": "solve", "key": key})
+        elif (n := db.sane_id(key)) in mine:
+            p = mine[n]
+            out.append({"ref": ref, "title": p["title"], "difficulty": p["difficulty"], "solved": p["id"] in accepted, "act": "retry", "key": key})
     return out
 
 
@@ -96,7 +103,7 @@ async def write(request) -> JSONResponse:
             put(create(body["name"]), ref, True)
         else:
             put(int(body["list_id"]), ref, bool(body["on"]))
-    except (KeyError, TypeError):
+    except (KeyError, TypeError, OverflowError):
         return JSONResponse({"error": "That request was incomplete."}, 400)
     except ValueError as err:
         return JSONResponse({"error": str(err)}, 400)

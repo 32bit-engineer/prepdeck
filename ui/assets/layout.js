@@ -128,6 +128,17 @@
     if (!e.shiftKey) { e.preventDefault(); document.getElementById("send_btn")?.click(); }
   }, true);
 
+  // Save and exit / End the interview sit at the right end of the Code panel's title bar instead of a row of their own.
+  const placeBar = () => {
+    const bar = document.getElementById("session_bar"), head = document.querySelector("#panel_code .panel-head");
+    if (!bar || !head) return;
+    const r = head.getBoundingClientRect(), shown = r.width > 0 && getComputedStyle(head.closest("#ide") || head).display !== "none";
+    bar.classList.toggle("in-head", shown);
+    if (!shown) return;
+    bar.style.top = Math.round(r.top + (r.height - 32) / 2) + "px";
+    bar.style.right = Math.round(window.innerWidth - r.right + 34) + "px";
+  };
+  setInterval(placeBar, 200);
   setInterval(() => {
     const ide = document.getElementById("ide");
     if (!ide) return;

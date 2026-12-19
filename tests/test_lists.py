@@ -10,6 +10,7 @@ from ui import problems
 def fresh(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
     monkeypatch.setattr(bank, "get", lambda slug: {"title": "Two Sum", "difficulty": "Easy"} if slug == "two-sum" else None)
+    monkeypatch.setattr(bank, "info", lambda slugs: {x: {"slug": x, "num": 1, "title": "Two Sum", "difficulty": "Easy", "ntests": 3} for x in slugs if x == "two-sum"})  # what lists.items reads
     monkeypatch.setattr(bank, "solved", lambda: {})
 
 

@@ -1,0 +1,968 @@
+{
+ "Prefix Sums / Hashing": [
+  [
+   "How do you get the sum of nums[i..j] in O(1) after one pass of preparation?",
+   "prefix[j + 1] - prefix[i]",
+   [
+    "prefix[j] + prefix[i]",
+    "prefix[j] * prefix[i]",
+    "nums[j] - nums[i]"
+   ],
+   "A prefix array stores running totals, so the sum of any slice is the difference of two of them."
+  ],
+  [
+   "To count subarrays that sum to k, what do you look up for the running total p?",
+   "How many earlier prefix totals equal p - k",
+   [
+    "How many earlier prefix totals equal p + k",
+    "The largest earlier prefix total",
+    "Whether nums contains k"
+   ],
+   "A slice ending here sums to k exactly when an earlier prefix was p - k."
+  ],
+  [
+   "Why start the hash map with {0: 1}?",
+   "So a slice that begins at index 0 is counted",
+   [
+    "To avoid division by zero",
+    "To make the map sorted",
+    "To skip negative numbers"
+   ],
+   "The empty prefix has total 0, and a slice starting at the very beginning needs it."
+  ],
+  [
+   "Which is a good sign that a hash map of seen values will help?",
+   "You keep re-scanning to ask: have I seen the partner of this value?",
+   [
+    "The input is already sorted and you want the median",
+    "You need every permutation of the input",
+    "The input is a tree"
+   ],
+   "A map answers 'seen it before?' in O(1) instead of another scan."
+  ]
+ ],
+ "Two Pointers": [
+  [
+   "On a sorted array, two numbers must add to a target. The sum is too small. What do you move?",
+   "The left pointer right",
+   [
+    "The right pointer left",
+    "Both pointers",
+    "Neither: it has no answer"
+   ],
+   "Only a bigger left number can raise the sum, and the right one is already the largest option."
+  ],
+  [
+   "Which condition is needed for the two-ends version to work?",
+   "The array is sorted (or can be sorted)",
+   [
+    "All numbers are positive",
+    "The array has even length",
+    "The numbers are distinct primes"
+   ],
+   "Sorting is what lets you discard one end with certainty."
+  ],
+  [
+   "What is the usual time cost of two pointers moving toward each other?",
+   "O(n)",
+   [
+    "O(n log n)",
+    "O(n squared)",
+    "O(log n)"
+   ],
+   "Each step moves one pointer inward and neither goes back, so there are at most n steps."
+  ],
+  [
+   "Which problem fits two pointers best?",
+   "Check whether a string is a palindrome",
+   [
+    "Count paths in a grid",
+    "Find the shortest path in a weighted graph",
+    "List all subsets"
+   ],
+   "Compare from both ends and walk inward."
+  ]
+ ],
+ "Sliding Window": [
+  [
+   "In 'longest substring without repeats', what do you do when the new character is already in the window?",
+   "Move the left end right until the repeat is gone",
+   [
+    "Restart the window at the new character's index plus the window size",
+    "Remove the new character",
+    "Stop and return"
+   ],
+   "Shrinking from the left repairs the window while keeping all valid work."
+  ],
+  [
+   "Which input breaks a sliding window that shrinks when the sum is too big?",
+   "Negative numbers",
+   [
+    "Duplicate numbers",
+    "An even length",
+    "Numbers larger than k"
+   ],
+   "With negatives, shrinking no longer reduces the sum, so you cannot tell when to stop."
+  ],
+  [
+   "What is the time cost of a standard sliding window over n items?",
+   "O(n)",
+   [
+    "O(n squared)",
+    "O(n log n)",
+    "O(k * n)"
+   ],
+   "Each element enters the window once and leaves once."
+  ],
+  [
+   "Which question is a sliding window question?",
+   "Longest subarray with at most k distinct values",
+   [
+    "Number of ways to climb n stairs",
+    "Shortest path between two nodes",
+    "All permutations of a list"
+   ],
+   "It asks for a contiguous range that stays valid as it grows and shrinks."
+  ]
+ ],
+ "Binary Search (incl. on answer)": [
+  [
+   "What must be true for binary search to work?",
+   "A yes/no test flips only once as you move along the range",
+   [
+    "The values are all distinct",
+    "The array has an even length",
+    "The values are all positive"
+   ],
+   "A single flip point lets each look discard half the range."
+  ],
+  [
+   "Binary search on the answer: 'smallest speed that finishes in h hours'. What do you search over?",
+   "The possible speeds",
+   [
+    "The input array indexes",
+    "The hours",
+    "All subsets of the piles"
+   ],
+   "You test a speed, see if it is fast enough, and halve the range of speeds."
+  ],
+  [
+   "Why write mid = lo + (hi - lo) // 2 in some languages?",
+   "To avoid integer overflow",
+   [
+    "To round up",
+    "To make the search faster",
+    "To handle negative numbers"
+   ],
+   "lo + hi can exceed the integer limit when both are large."
+  ],
+  [
+   "After checking mid and finding it too small, what is the right update?",
+   "lo = mid + 1",
+   [
+    "lo = mid",
+    "hi = mid - 1",
+    "hi = mid"
+   ],
+   "mid itself is ruled out, so skip past it. lo = mid could loop forever."
+  ]
+ ],
+ "Monotonic Stack / Queue": [
+  [
+   "What does 'monotonic stack' mean?",
+   "The stack's values only ever go one way (always increasing or always decreasing)",
+   [
+    "The stack never changes size",
+    "The stack holds only one value",
+    "The stack is sorted at the end only"
+   ],
+   "You pop anything that breaks the order before pushing the new item."
+  ],
+  [
+   "'Next greater element': when do you pop an index off the stack?",
+   "When the current value is greater than the value at the top",
+   [
+    "When the current value is smaller than the top",
+    "When the stack is full",
+    "When the values are equal"
+   ],
+   "The current value is the answer for everything on the stack that it beats."
+  ],
+  [
+   "Why is the total work O(n) even though there is a loop inside the loop?",
+   "Each item is pushed once and popped at most once",
+   [
+    "The inner loop runs at most twice",
+    "The stack never has more than two items",
+    "The input is sorted"
+   ],
+   "Across the whole run there are at most n pushes and n pops."
+  ],
+  [
+   "A sliding window maximum is often solved with a monotonic...",
+   "Queue (deque) of decreasing values",
+   [
+    "Stack of increasing values",
+    "Heap of all values",
+    "Hash map of counts"
+   ],
+   "The front always holds the window's maximum, and smaller values behind a bigger one can never win."
+  ]
+ ],
+ "Heaps / Top-K": [
+  [
+   "To find the k largest numbers in a stream, which heap do you keep?",
+   "A min-heap of size k",
+   [
+    "A max-heap of all numbers",
+    "A min-heap of all numbers",
+    "A max-heap of size k"
+   ],
+   "The smallest of the k kept numbers sits on top, ready to be replaced by a bigger one."
+  ],
+  [
+   "What does pushing to a heap of n items cost?",
+   "O(log n)",
+   [
+    "O(1)",
+    "O(n)",
+    "O(n log n)"
+   ],
+   "The new item sifts up at most the height of the heap."
+  ],
+  [
+   "Which task is best for a heap?",
+   "Repeatedly take the smallest remaining item while new items keep arriving",
+   [
+    "Look up an item by its key",
+    "Keep items in insertion order",
+    "Reverse a list"
+   ],
+   "A heap gives the smallest (or largest) item fast, even as the set changes."
+  ],
+  [
+   "Merging k sorted lists with a heap: what does the heap hold?",
+   "The current front item of each list",
+   [
+    "Every item from every list",
+    "Only the largest item",
+    "The lengths of the lists"
+   ],
+   "Pop the smallest front item, then push the next one from the same list."
+  ]
+ ],
+ "Intervals": [
+  [
+   "Before merging intervals, what do you do first?",
+   "Sort them by start",
+   [
+    "Sort them by length",
+    "Reverse them",
+    "Remove the shortest"
+   ],
+   "Sorted by start, an interval can only overlap the one just before it."
+  ],
+  [
+   "Two intervals [a, b] and [c, d] with a <= c overlap when...",
+   "c <= b",
+   [
+    "c > b",
+    "d <= a",
+    "a == c only"
+   ],
+   "The second starts before the first ends."
+  ],
+  [
+   "Meeting rooms: how many rooms are needed at once?",
+   "The maximum number of intervals overlapping at any moment",
+   [
+    "The number of intervals",
+    "The length of the longest interval",
+    "The number of distinct start times"
+   ],
+   "Sweep over starts and ends, counting how many are open."
+  ],
+  [
+   "Inserting a new interval into a sorted, non-overlapping list takes...",
+   "O(n) with one pass",
+   [
+    "O(log n) always",
+    "O(n squared)",
+    "O(1)"
+   ],
+   "Copy the ones before, merge the ones that overlap, copy the ones after."
+  ]
+ ],
+ "Linked Lists": [
+  [
+   "How do fast and slow pointers find the middle of a list?",
+   "Fast moves two steps per slow's one, so slow is in the middle when fast ends",
+   [
+    "Slow moves two steps and fast one",
+    "Both move one step",
+    "Count the length, then divide by 3"
+   ],
+   "When fast has covered the whole list, slow has covered half."
+  ],
+  [
+   "Reversing a linked list in place needs how much extra space?",
+   "O(1): a few pointers",
+   [
+    "O(n)",
+    "O(log n)",
+    "O(n squared)"
+   ],
+   "You re-point each node's next as you walk, keeping prev and next in variables."
+  ],
+  [
+   "Why add a dummy node before the head?",
+   "So removing or inserting at the head is no special case",
+   [
+    "To make the list circular",
+    "To sort the list",
+    "To save memory"
+   ],
+   "A dummy gives every real node a previous node."
+  ],
+  [
+   "In Floyd's cycle detection, what tells you the list has a cycle?",
+   "Fast and slow land on the same node",
+   [
+    "Fast reaches the end",
+    "Slow reaches the end",
+    "The list has more than two nodes"
+   ],
+   "In a loop the faster pointer must eventually lap the slower one."
+  ]
+ ],
+ "Trees (DFS/BFS)": [
+  [
+   "Which structure does a level-order (BFS) traversal use?",
+   "A queue",
+   [
+    "A stack",
+    "A heap",
+    "A hash set only"
+   ],
+   "First in, first out gives you each level before the next."
+  ],
+  [
+   "The height of a tree is computed with...",
+   "1 + max(height of left, height of right)",
+   [
+    "height of left + height of right",
+    "The number of nodes",
+    "min(height of left, height of right)"
+   ],
+   "A node is one level above the taller of its two subtrees."
+  ],
+  [
+   "DFS on a tree uses O(h) extra space because...",
+   "The recursion stack holds one frame per level on the current path",
+   [
+    "It stores every node",
+    "It copies the tree",
+    "It sorts the nodes"
+   ],
+   "Only the path from the root to the current node is open at once."
+  ],
+  [
+   "'Right side view' of a tree is most naturally found with...",
+   "BFS, taking the last node of each level",
+   [
+    "DFS that returns the leftmost leaf",
+    "Sorting all values",
+    "A heap"
+   ],
+   "The last node of each level is the one seen from the right."
+  ]
+ ],
+ "Binary Search Trees": [
+  [
+   "What does an inorder traversal of a BST give you?",
+   "The values in sorted order",
+   [
+    "The values in reverse insertion order",
+    "The values level by level",
+    "Only the leaves"
+   ],
+   "Left subtree, node, right subtree: smaller, then the node, then larger."
+  ],
+  [
+   "To find a value in a BST, at each node you...",
+   "Go left if the target is smaller, right if bigger",
+   [
+    "Check both children",
+    "Always go left",
+    "Go to the deepest leaf first"
+   ],
+   "The ordering rule rules out a whole side at every step."
+  ],
+  [
+   "How long does a lookup take in a balanced BST of n nodes?",
+   "O(log n)",
+   [
+    "O(1)",
+    "O(n)",
+    "O(n log n)"
+   ],
+   "Each step halves the nodes still in play."
+  ],
+  [
+   "What makes a BST slow (O(n) lookups)?",
+   "Inserting already-sorted values with no balancing, so it becomes a chain",
+   [
+    "Having duplicate values",
+    "Having more than 100 nodes",
+    "Using recursion"
+   ],
+   "A chain is just a linked list."
+  ]
+ ],
+ "Tries": [
+  [
+   "What is a trie best at?",
+   "Finding all words that start with a prefix",
+   [
+    "Sorting numbers",
+    "Finding the shortest path",
+    "Counting distinct values"
+   ],
+   "Words with the same prefix share a path from the root."
+  ],
+  [
+   "Looking up a word of length L in a trie costs...",
+   "O(L), whatever the number of words",
+   [
+    "O(n)",
+    "O(log n)",
+    "O(L * n)"
+   ],
+   "You follow one branch per letter."
+  ],
+  [
+   "What marks the end of a stored word in a trie?",
+   "A flag on the node",
+   [
+    "A special letter at the root",
+    "The deepest leaf only",
+    "The number of children"
+   ],
+   "A word can end in the middle of a path (for example 'car' inside 'card')."
+  ],
+  [
+   "Compared with a hash set of words, a trie can also...",
+   "Answer prefix questions quickly",
+   [
+    "Store duplicates",
+    "Use less memory in every case",
+    "Sort numbers"
+   ],
+   "A set can only check whole words."
+  ]
+ ],
+ "Graphs (BFS/DFS)": [
+  [
+   "Which search finds the fewest edges between two nodes in an unweighted graph?",
+   "BFS",
+   [
+    "DFS",
+    "Binary search",
+    "Inorder traversal"
+   ],
+   "BFS visits nodes in order of distance, so the first time it reaches a node is the shortest way."
+  ],
+  [
+   "Why keep a visited set in graph search?",
+   "To avoid going round cycles forever",
+   [
+    "To sort the nodes",
+    "To count edges",
+    "To use less recursion"
+   ],
+   "Without it, a cycle would be walked again and again."
+  ],
+  [
+   "How would you count connected components?",
+   "Start a search from every unvisited node and count the starts",
+   [
+    "Count the edges",
+    "Run one search from node 0",
+    "Sort the nodes"
+   ],
+   "Each fresh start discovers one whole component."
+  ],
+  [
+   "A grid problem 'islands' is a graph problem because...",
+   "Each cell is a node joined to its four neighbours",
+   [
+    "Grids are always trees",
+    "Every grid has a cycle",
+    "Cells have weights"
+   ],
+   "Moving up, down, left and right are the edges."
+  ]
+ ],
+ "Topological Sort": [
+  [
+   "What does a topological order guarantee?",
+   "For every dependency A -> B, A comes before B",
+   [
+    "Nodes are sorted by value",
+    "Every node has the same degree",
+    "The shortest path is found"
+   ],
+   "It is an order that respects all 'must happen before' rules."
+  ],
+  [
+   "In Kahn's algorithm, which nodes are ready to take?",
+   "Those with in-degree 0",
+   [
+    "Those with out-degree 0",
+    "Those with the most edges",
+    "The smallest labels"
+   ],
+   "In-degree 0 means nothing is still waiting to happen before it."
+  ],
+  [
+   "How do you know the graph has a cycle?",
+   "Fewer nodes were taken than exist",
+   [
+    "The queue was empty at the start",
+    "Some node has in-degree 2",
+    "The graph has more edges than nodes"
+   ],
+   "Nodes in a cycle wait on each other and never reach in-degree 0."
+  ],
+  [
+   "Course schedule with prerequisites is a topological sort because...",
+   "Prerequisites are 'must come before' edges",
+   [
+    "Courses have weights",
+    "Courses are sorted by name",
+    "Every course has one prerequisite"
+   ],
+   "Taking all courses means finding an order that respects them."
+  ]
+ ],
+ "Union-Find": [
+  [
+   "What are the two operations of union-find?",
+   "find (which group) and union (merge two groups)",
+   [
+    "push and pop",
+    "insert and search",
+    "enqueue and dequeue"
+   ],
+   "It tracks which items are in the same group."
+  ],
+  [
+   "What does path compression do?",
+   "Points items closer to their group leader as find walks up",
+   [
+    "Removes duplicate edges",
+    "Sorts the groups",
+    "Deletes unused items"
+   ],
+   "Later finds on those items are almost instant."
+  ],
+  [
+   "A new edge joins two items that already share a leader. What does that tell you?",
+   "The edge makes a cycle",
+   [
+    "The graph is a tree",
+    "The groups must merge",
+    "The edge can be added with no effect on connectivity and is an error"
+   ],
+   "They were already connected, so the edge only closes a loop."
+  ],
+  [
+   "Which problem is a natural fit?",
+   "Number of connected components as edges arrive one by one",
+   [
+    "Shortest path with weights",
+    "The kth largest number",
+    "Longest palindromic substring"
+   ],
+   "Union-find merges groups cheaply as each edge appears."
+  ]
+ ],
+ "Shortest Paths (Dijkstra/0-1 BFS)": [
+  [
+   "Which data structure drives Dijkstra's algorithm?",
+   "A min-heap (priority queue) of (cost, node)",
+   [
+    "A plain queue",
+    "A stack",
+    "A sorted array rebuilt each time"
+   ],
+   "You always settle the cheapest unsettled node next."
+  ],
+  [
+   "Dijkstra breaks when the graph has...",
+   "Negative edge costs",
+   [
+    "More than 100 nodes",
+    "Cycles",
+    "Duplicate nodes"
+   ],
+   "A settled node could still become cheaper through a negative edge."
+  ],
+  [
+   "For a graph where every edge costs 0 or 1, a faster way is...",
+   "0-1 BFS with a deque",
+   [
+    "Binary search",
+    "DFS",
+    "Union-find"
+   ],
+   "Push cost-0 moves at the front and cost-1 moves at the back of the deque."
+  ],
+  [
+   "When can you stop Dijkstra early?",
+   "When the target node is taken off the heap",
+   [
+    "When the heap has one item",
+    "After the first edge",
+    "When every node has a cost"
+   ],
+   "At that point its cost can no longer improve."
+  ]
+ ],
+ "Backtracking": [
+  [
+   "What is the three-step rhythm of backtracking?",
+   "Choose, explore, undo",
+   [
+    "Sort, split, merge",
+    "Push, pop, peek",
+    "Read, write, delete"
+   ],
+   "Make a choice, recurse, then undo it so you can try the next choice."
+  ],
+  [
+   "Why append a copy of the path (path[:]) to the results?",
+   "The same list keeps changing as you backtrack",
+   [
+    "Copies are faster",
+    "Lists cannot be appended to",
+    "To sort the answer"
+   ],
+   "Without a copy every stored answer ends up pointing at the same, final list."
+  ],
+  [
+   "What does pruning do?",
+   "Stops exploring a branch that cannot lead to a valid answer",
+   [
+    "Sorts the choices",
+    "Removes duplicates after the search",
+    "Speeds up the computer"
+   ],
+   "Cutting early saves exploring everything below that branch."
+  ],
+  [
+   "How many subsets does a list of n distinct items have?",
+   "2 to the power n",
+   [
+    "n squared",
+    "n factorial",
+    "2n"
+   ],
+   "Each item is either taken or skipped."
+  ]
+ ],
+ "1D Dynamic Programming": [
+  [
+   "What is the point of dynamic programming?",
+   "Store answers to small subproblems so each is solved once",
+   [
+    "Sort the input first",
+    "Try every answer and keep the best",
+    "Use as little memory as possible"
+   ],
+   "The same subproblem appears many times, so remembering it saves work."
+  ],
+  [
+   "House robber: dp[i] = max(dp[i - 1], dp[i - 2] + nums[i]). What does dp[i - 2] + nums[i] mean?",
+   "Rob house i, so you must skip house i - 1",
+   [
+    "Skip house i",
+    "Rob every house",
+    "Rob only house i"
+   ],
+   "Robbing i rules out its neighbour, so you build on the best up to i - 2."
+  ],
+  [
+   "If dp[i] only needs dp[i - 1] and dp[i - 2], how much space do you really need?",
+   "O(1)",
+   [
+    "O(n)",
+    "O(n squared)",
+    "O(log n)"
+   ],
+   "Two variables are enough, as with Fibonacci."
+  ],
+  [
+   "Which is the first step in solving a DP problem?",
+   "Say in words what dp[i] means",
+   [
+    "Write the loops",
+    "Pick a data structure",
+    "Sort the input"
+   ],
+   "Everything else follows from a clear definition of the state."
+  ]
+ ],
+ "2D DP / Knapsack": [
+  [
+   "In 0/1 knapsack, what does each cell dp[i][c] hold?",
+   "The best value using the first i items with capacity c",
+   [
+    "The weight of item i",
+    "The number of items",
+    "The remaining capacity"
+   ],
+   "Rows are items, columns are capacity, and the value is the best total."
+  ],
+  [
+   "For each item the choice is...",
+   "Skip it (cell above) or take it (value plus the cell above and w columns left)",
+   [
+    "Take it twice",
+    "Always take it",
+    "Sort by weight and take the lightest"
+   ],
+   "That is the 0/1 choice."
+  ],
+  [
+   "What does '0/1' mean in 0/1 knapsack?",
+   "Each item is used at most once",
+   [
+    "Values are 0 or 1",
+    "Weights are 0 or 1",
+    "The bag holds 1 item"
+   ],
+   "Unlimited reuse is a different problem."
+  ],
+  [
+   "The table has n items and capacity W. What is the cost?",
+   "O(n * W)",
+   [
+    "O(n + W)",
+    "O(2 to the power n)",
+    "O(log W)"
+   ],
+   "One cell per (item, capacity) pair."
+  ]
+ ],
+ "DP on Strings": [
+  [
+   "In edit distance, if the two current letters match, the cell equals...",
+   "The diagonal cell (no extra edit)",
+   [
+    "The cell above plus 1",
+    "The cell to the left plus 1",
+    "Zero"
+   ],
+   "Matching letters cost nothing, so you carry the best from both shorter strings."
+  ],
+  [
+   "Which three moves does edit distance count?",
+   "Insert, delete, replace",
+   [
+    "Swap, rotate, reverse",
+    "Push, pop, peek",
+    "Split, merge, sort"
+   ],
+   "Each costs 1, and the cell takes the cheapest."
+  ],
+  [
+   "What does LCS stand for?",
+   "Longest common subsequence",
+   [
+    "Largest connected set",
+    "Longest continuous substring",
+    "Last common suffix"
+   ],
+   "A subsequence keeps order but may skip letters."
+  ],
+  [
+   "For strings of length m and n, how big is the usual DP table?",
+   "(m + 1) by (n + 1)",
+   [
+    "m by m",
+    "n by n",
+    "m + n"
+   ],
+   "One row and column extra for the empty prefix."
+  ]
+ ],
+ "Greedy": [
+  [
+   "What makes a greedy choice safe?",
+   "Taking the locally best option never rules out an optimal answer",
+   [
+    "It is the biggest number",
+    "It is the first one seen",
+    "It is the easiest to compute"
+   ],
+   "Greedy needs a reason, such as an exchange argument, that the local choice is never regretted."
+  ],
+  [
+   "Jump game: what do you track?",
+   "The furthest index you can reach so far",
+   [
+    "The shortest jump",
+    "The sum of all jumps",
+    "The number of zeros"
+   ],
+   "If an index is beyond that reach, you are stuck."
+  ],
+  [
+   "A common first step in greedy interval problems is to...",
+   "Sort by end time (or start time)",
+   [
+    "Reverse the list",
+    "Remove the longest",
+    "Add them up"
+   ],
+   "Sorted order is what makes the 'always take the earliest finisher' choice work."
+  ],
+  [
+   "If greedy gives a wrong answer on a counter-example, you usually need...",
+   "Dynamic programming",
+   [
+    "A bigger input",
+    "More loops",
+    "A hash map"
+   ],
+   "DP considers all the choices that greedy skipped."
+  ]
+ ],
+ "Matrix / Grid": [
+  [
+   "Which four moves are standard in a grid search?",
+   "Up, down, left, right",
+   [
+    "Only right and down",
+    "Diagonals only",
+    "Jumps of 2"
+   ],
+   "Four neighbours give the usual graph of a grid (add diagonals only if the problem does)."
+  ],
+  [
+   "Why check bounds before reading grid[r][c]?",
+   "A neighbour can fall off the edge of the grid",
+   [
+    "Grids are sorted",
+    "To save memory",
+    "To find the diagonal"
+   ],
+   "Row -1 or column n is not a cell."
+  ],
+  [
+   "Counting islands: how do you avoid counting a cell twice?",
+   "Mark visited cells (or sink the land) during the flood",
+   [
+    "Count each row once",
+    "Sort the cells",
+    "Use binary search"
+   ],
+   "Marked cells are skipped by the scan."
+  ],
+  [
+   "Shortest path through an open grid, each move cost 1. Which search?",
+   "BFS",
+   [
+    "DFS",
+    "Binary search",
+    "Sorting"
+   ],
+   "BFS reaches cells in order of distance."
+  ]
+ ],
+ "Bit Manipulation": [
+  [
+   "What does n & (n - 1) do?",
+   "Clears the lowest set bit of n",
+   [
+    "Doubles n",
+    "Flips all bits",
+    "Keeps only the lowest set bit"
+   ],
+   "n - 1 flips the lowest 1 and the zeros after it, so ANDing removes that 1."
+  ],
+  [
+   "What is x ^ x?",
+   "0",
+   [
+    "x",
+    "1",
+    "2x"
+   ],
+   "XOR of equal bits is 0, so pairs cancel. That is the idea behind 'single number'."
+  ],
+  [
+   "Which expression checks whether n is a power of two (n > 0)?",
+   "n & (n - 1) == 0",
+   [
+    "n % 3 == 0",
+    "n | (n - 1) == 0",
+    "n ^ 1 == 0"
+   ],
+   "A power of two has exactly one 1 bit."
+  ],
+  [
+   "x << 1 is the same as...",
+   "x * 2",
+   [
+    "x / 2",
+    "x + 1",
+    "x squared"
+   ],
+   "Shifting left moves every bit up one place."
+  ]
+ ],
+ "Math & Number Theory": [
+  [
+   "In the sieve of Eratosthenes, where do you start crossing out multiples of p?",
+   "At p * p",
+   [
+    "At p + 1",
+    "At 2",
+    "At p * 2 only"
+   ],
+   "Smaller multiples have a smaller prime factor and are already crossed out."
+  ],
+  [
+   "How do you find gcd(a, b) quickly?",
+   "Repeat (a, b) = (b, a % b) until b is 0",
+   [
+    "Try every number up to a",
+    "Multiply a and b",
+    "Subtract 1 from both"
+   ],
+   "Euclid's algorithm takes about log steps."
+  ],
+  [
+   "Why take answers modulo 10^9 + 7?",
+   "The true answer can be too big for an integer",
+   [
+    "To make the answer prime",
+    "To sort the answer",
+    "To round it"
+   ],
+   "Modulo keeps numbers small while staying correct for sums and products."
+  ],
+  [
+   "To test if n is prime by trial division, you only need to try divisors up to...",
+   "The square root of n",
+   [
+    "n / 2",
+    "n - 1",
+    "log n"
+   ],
+   "A divisor bigger than the square root pairs with a smaller one."
+  ]
+ ]
+}

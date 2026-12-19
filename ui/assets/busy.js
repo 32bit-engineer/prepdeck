@@ -2,7 +2,9 @@
 // Gradio sends each event to /queue/join and reports the end of it on the /queue/data stream, so those two are watched.
 (() => {
   const pending = new Set(), finished = new Set();
-  let joining = 0, clicked = null, clickedAt = 0, button = null, showTimer = 0, hideTimer = 0, bar = null;
+  let joining = 0, clicked = null, clickedAt = 0, button = null, showTimer = 0, hideTimer = 0, bar = null, quiet = false;
+  // Sending a chat message is quiet: the typing bubble in the chat is its only loader, so no top bar and no spinner on Send until the chat is idle again.
+  const hush = () => { quiet = true; setTimeout(() => { if (!joining && !pending.size) quiet = false; }, 1500); };
 
   const paint = (on) => {
     if (!bar) { bar = Object.assign(document.createElement("div"), { id: "busy_bar" }); bar.setAttribute("aria-hidden", "true"); document.body.appendChild(bar); }
@@ -14,9 +16,9 @@
   const sync = () => {
     if (joining || pending.size) {
       clearTimeout(hideTimer); hideTimer = 0;
-      if (!showTimer) showTimer = setTimeout(() => { if (joining || pending.size) paint(true); }, 120);
+      if (!showTimer) showTimer = setTimeout(() => { if ((joining || pending.size) && !quiet) paint(true); }, 120);
     } else if (!hideTimer) {  // chained events leave short gaps between them
-      hideTimer = setTimeout(() => { hideTimer = 0; clearTimeout(showTimer); showTimer = 0; paint(false); document.dispatchEvent(new Event("app:idle")); }, 350);
+      hideTimer = setTimeout(() => { hideTimer = 0; clearTimeout(showTimer); showTimer = 0; paint(false); quiet = false; document.dispatchEvent(new Event("app:idle")); }, 350);
     }
   };
   const note = (line) => {
@@ -67,8 +69,9 @@
     const b = e.target.closest?.("button");
     if (!b || !e.isTrusted || b.closest(".tab-nav") || b.matches(".light, #nav_toggle, .pf-fill, #format_btn, .case-x, .case-plus, .case-pick")) return;
     clicked = b; clickedAt = Date.now();
+    if (b.id === "send_btn") hush();
   }, true);
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Enter" && !e.shiftKey && e.target.closest?.("#msg")) { clicked = document.getElementById("send_btn"); clickedAt = Date.now(); }
+    if (e.key === "Enter" && !e.shiftKey && e.target.closest?.("#msg")) { clicked = document.getElementById("send_btn"); clickedAt = Date.now(); hush(); }
   }, true);
 })();

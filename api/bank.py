@@ -346,8 +346,19 @@ def info(slugs: List[str]) -> Dict[str, Dict[str, Any]]:
     return {r["slug"]: r for r in _query(f"SELECT slug, num, title, difficulty, ntests FROM bank WHERE slug IN ({marks})", *slugs)}
 
 
+_tags_cache: Dict[Any, List[str]] = {}
+
+
 def tags() -> List[str]:
-    return sorted({t for r in _query("SELECT tags FROM bank") for t in json.loads(r["tags"])})
+    """Every tag in the bank. The bank only changes when it is rebuilt, so the list is kept until the file changes."""
+    try:
+        stamp = path().stat().st_mtime_ns
+    except OSError:
+        return []
+    if stamp not in _tags_cache:
+        _tags_cache.clear()
+        _tags_cache[stamp] = sorted({t for r in _query("SELECT tags FROM bank") for t in json.loads(r["tags"])})
+    return list(_tags_cache[stamp])
 
 
 def search(text: str, difficulty: str, tag: str, page: int, size: int = 15):

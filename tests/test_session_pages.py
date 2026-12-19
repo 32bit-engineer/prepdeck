@@ -30,7 +30,7 @@ def test_every_model_is_checked_before_the_problem_is_written():
     ctx = {**practice, "mode": "interview", "chat_model": "sim"}  # a timed LLD interview uses the simulator model and the grader
     out = list(coding.generate_problem(ctx, "", None, SimpleNamespace(get=seen.append)))
     assert sorted(seen) == ["grader", "main", "sim"]
-    assert out[0][0].startswith("Connecting") and out[-1][0] == "## Parking lot"
+    assert all(text == "## Parking lot" for text, _ in out)  # a stored problem keeps its real text on screen: no placeholder flashes first
 
 
 def test_unreachable_model_explains_itself_and_frees_the_session():
@@ -64,3 +64,9 @@ def test_problem_extras_show_tags_and_earlier_solves():
     out = coding.problem_extras({"attempt_id": second, "problem_id": pid})
     assert "Already solved" in out and "Previous attempts" in out
     assert coding.problem_extras({}) == ""
+
+
+def test_a_problem_still_to_be_written_starts_with_a_placeholder():
+    ctx = coding.prepare_interview("lld", "Easy", "x", None, False, 0, None)
+    first = next(coding.generate_problem(ctx, "", None, SimpleNamespace(get=lambda spec: None)))
+    assert first[0].startswith("Connecting")
