@@ -212,11 +212,17 @@ def sprint_html(s, saved, today: dt.date, now: bool) -> str:
     return f'<details class="card sprint tasks{" past" if state == "done" else ""}">{summary}{body}</details>'
 
 
+def sheet_html(import_label: str, export: bool) -> str:
+    """Export the plan to an Excel sheet, or make one the plan (see api/sheet.py). The file is sent by ui/assets/bridge.js."""
+    down = '<a class="btn ghost" href="/plan/export.xlsx" download>Export to Excel</a>' if export else ""
+    return f'{down}<label class="btn ghost plan-import">{e(import_label)}<input type="file" accept=".xlsx" data-plan-import hidden></label>'
+
+
 def plan_html(today: dt.date, moved: int = 0) -> str:
     p = plan.current()
     head = '<div class="page-head"><h1>Plan</h1><p>Your study plan, run as weekly sprints. Each sprint is rated on how you solved its problems and reviewed by an AI Product Owner and an AI Engineering Lead.</p></div>'
     if not p:
-        return f'<div class="page">{head}</div>'
+        return f'<div class="page">{head}<p class="plan-import-row">Already have a plan sheet? {sheet_html("Import from Excel", False)}</p></div>'
     every = plan.tasks()
     iso = today.isoformat()
     finished = sum(t["status"] != "todo" for t in every)
@@ -249,7 +255,7 @@ def plan_html(today: dt.date, moved: int = 0) -> str:
     if later:
         out.append('<div class="sprint-list"><h3>Coming up</h3>' + "".join(sprint_html(x, saved.get(x["n"]), today, False) for x in later[:8]) + (f'<p class="muted small">And {len(later) - 8} more sprints after these.</p>' if len(later) > 8 else "") + "</div>")
     out.append(adjust_html(p))
-    out.append('<div class="plan-foot">' + button("Delete this plan", "plan_bridge", "delete", "", cls="danger", confirm="Click again to delete the plan") + "</div>")
+    out.append('<div class="plan-foot">' + sheet_html("Import from Excel (replaces this plan)", True) + button("Delete this plan", "plan_bridge", "delete", "", cls="danger", confirm="Click again to delete the plan") + "</div>")
     return f'<div class="page">{"".join(out)}</div>'
 
 
@@ -375,6 +381,10 @@ def get_plan_ui(demo: gr.Blocks, router) -> None:
                     gr.Info("Plan updated.")
                 elif action == "delete":
                     plan.delete()
+                elif action == "imported":  # the sheet was sent by the page script (api/sheet.py); this redraws and says so
+                    gr.Info(f"Your plan is ready: {int(key) if str(key).isdigit() else 0} tasks imported.")
+                elif action == "import_failed":
+                    raise ValueError(str(key)[:400])
                 elif action == "open" and str(key).isdigit():
                     return (gr.update(), gr.update(), gr.update(), practice_link(int(key)))
                 elif action == "review" and str(key).isdigit():

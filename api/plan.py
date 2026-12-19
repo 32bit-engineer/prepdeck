@@ -225,7 +225,12 @@ def save(brief: Dict[str, Any], outline: Dict[str, Any], today: dt.date) -> None
     queue = expand(outline)
     week = [WEEKDAYS.index(d) for d in brief["weekdays"]]
     dates = layout([t["minutes"] for t in queue], today, week, brief["minutes"])
-    target = _study_days(today, brief["days"], brief["weekdays"])[-1]
+    install(brief, outline, queue, dates, _study_days(today, brief["days"], brief["weekdays"])[-1])
+
+
+def install(brief: Dict[str, Any], outline: Dict[str, Any], queue: List[Dict[str, Any]], dates: List[dt.date], target: dt.date) -> None:
+    """Make this the plan, replacing the one there is (and its sprint reviews)."""
+    week = [WEEKDAYS.index(d) for d in brief["weekdays"]]
     with db.connect() as con:
         con.execute("DELETE FROM settings WHERE key = 'plan.moved'")
         con.execute("DELETE FROM plan_tasks")
