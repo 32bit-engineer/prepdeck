@@ -114,3 +114,7 @@ A few tests need a running model or speech service and are skipped in CI (`test_
 ## Contributing
 
 Issues and pull requests are welcome. Before you open a pull request, run the tests above, keep changes focused, and keep secrets, personal data and generated files (`.env`, `data/`, `logs/`, `sessions/`) out of commits. Prompts are in `resources/prompts.py` and topics in `resources/data.py`, which is a good place to start.
+
+## License
+
+Prepdeck is released under the [MIT License](LICENSE).
