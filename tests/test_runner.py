@@ -88,4 +88,5 @@ def test_child_does_not_see_api_keys(monkeypatch):
 def test_refuses_when_exposed_on_the_network(monkeypatch):
     monkeypatch.setenv("GRADIO_SERVER_NAME", "0.0.0.0")
     monkeypatch.delenv("ALLOW_CODE_RUN", raising=False)
+    monkeypatch.delenv("SANDBOX_URL", raising=False)  # with a sandbox service configured, running code is allowed even when exposed
     assert "off because" in runner.compile_code(GOOD)
