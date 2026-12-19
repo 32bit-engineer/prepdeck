@@ -1,10 +1,13 @@
+import functools
 import os
 import re
 import glob
 import time
 import logging
+import threading
 from typing import List, Dict, Generator, Optional, Tuple, Any
 
+import httpx
 from openai import OpenAI
 from api import langs
 from utils.errors import APIError
@@ -25,6 +28,52 @@ def _env_int(name: str, default: int) -> int:
 def _env(name: str, default: str = "") -> str:
     v = os.getenv(name)
     return default if v is None else v.strip()
+
+
+def _env_float(name: str, default: float) -> float:
+    try:
+        return float(os.getenv(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+# Every model call is bounded: it may wait a little for a free slot, then it may not run longer than a fixed time.
+# A slow or stuck provider therefore fails fast with a clear message and never holds a worker thread for minutes.
+LLM_SLOTS = threading.BoundedSemaphore(max(1, _env_int("LLM_MAX_CONCURRENT", 6)))
+LLM_QUEUE_WAIT = _env_float("LLM_QUEUE_WAIT", 30.0)  # seconds to wait for a free slot
+LLM_READ_TIMEOUT = _env_float("LLM_TIMEOUT", 120.0)  # no bytes from the model for this long
+LLM_CONNECT_TIMEOUT = _env_float("LLM_CONNECT_TIMEOUT", 10.0)
+LLM_MAX_SECONDS = _env_float("LLM_MAX_SECONDS", 300.0)  # whole call, however slowly it trickles in
+LLM_RETRIES = max(0, _env_int("LLM_RETRIES", 1))
+LLM_WHOLE_REPLY_TIMEOUT = _env_float("LLM_WHOLE_REPLY_TIMEOUT", 240.0)  # a reply that is not streamed arrives in one piece, so it may take longer to start
+
+
+def _timeout(read: float, anthropic_sdk: bool = False):
+    """Each SDK ships its own timeout type (they sit on different HTTP libraries), so build the one the client in use expects."""
+    kind = anthropic.Timeout if anthropic_sdk and anthropic is not None else httpx.Timeout
+    return kind(read, connect=LLM_CONNECT_TIMEOUT)
+
+
+def bounded(make):
+    """Run a model call (make() returns a generator of text) inside the shared limits: wait a little for a free slot, give the slot
+    back however the call ends (done, failed, or the browser went away mid-answer), stop it after LLM_MAX_SECONDS, and turn every
+    failure into an APIError with a message the user can act on."""
+    if not LLM_SLOTS.acquire(timeout=LLM_QUEUE_WAIT):
+        raise APIError("The model is busy with other requests right now. Wait a moment and try again.")
+    started = time.monotonic()
+    try:
+        for piece in make():
+            if time.monotonic() - started > LLM_MAX_SECONDS:
+                raise TimeoutError(f"no complete answer after {LLM_MAX_SECONDS:.0f}s")
+            yield piece
+    except APIError:
+        raise
+    except Exception as e:
+        if isinstance(e, (TimeoutError, httpx.TimeoutException)) or "timed out" in str(e).lower() or "Timeout" in e.__class__.__name__:
+            raise APIError(f"The model did not answer in time ({LLM_READ_TIMEOUT:.0f}s without a reply). Try again, or pick a faster model on the Models page.")
+        raise APIError(f"LLM Get Text Error: {e}")
+    finally:
+        LLM_SLOTS.release()
 
 
 THINK_RE = re.compile(r"<think>.*?</think>\s*", re.S)
@@ -126,18 +175,24 @@ def load_resume_text(path: Optional[str] = None) -> str:
     for p in candidates:
         if not p or not os.path.isfile(p):
             continue
-        if p.lower().endswith(".pdf"):
-            from pypdf import PdfReader
-
-            text = "\n".join((pg.extract_text() or "") for pg in PdfReader(p).pages)
-        else:
-            with open(p, encoding="utf-8", errors="ignore") as fh:
-                text = fh.read()
-        text = re.sub(r"[ \t]+", " ", text)
-        text = re.sub(r"\n\s*\n+", "\n", text).strip()
         limit = _env_int("RESUME_MAX_CHARS", 6000)  # ~1.5k tokens max, sent once per session
-        return text[:limit]
+        return _resume_text(p, os.stat(p).st_mtime_ns, limit)
     return ""
+
+
+@functools.lru_cache(maxsize=8)
+def _resume_text(path: str, modified: int, limit: int) -> str:
+    """Parsing a PDF is slow, so it is done once per file version, not on every problem that is generated."""
+    if path.lower().endswith(".pdf"):
+        from pypdf import PdfReader
+
+        text = "\n".join((pg.extract_text() or "") for pg in PdfReader(path).pages)
+    else:
+        with open(path, encoding="utf-8", errors="ignore") as fh:
+            text = fh.read()
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n\s*\n+", "\n", text).strip()
+    return text[:limit]
 
 
 class PromptManager:
@@ -169,6 +224,7 @@ class LLMManager:
 
     def __init__(self, config: Any, prompts: Dict[str, str]):
         self.config = config
+        self.test_timeout = None  # set only while the start-up connection test runs
         self.llm_type = (config.llm.type or "OPENAI_API").upper()
         self.temperature = float(os.getenv("LLM_TEMPERATURE", "0.5"))
         self.max_tokens_chat = _env_int("MAX_TOKENS_CHAT", 400)
@@ -187,9 +243,9 @@ class LLMManager:
             kwargs = {"api_key": config.llm.key}
             if config.llm.url and "anthropic.com" not in config.llm.url:
                 kwargs["base_url"] = config.llm.url
-            self.client = anthropic.Anthropic(**kwargs)
+            self.client = anthropic.Anthropic(timeout=_timeout(LLM_READ_TIMEOUT, True), max_retries=LLM_RETRIES, **kwargs)
         else:
-            self.client = OpenAI(base_url=config.llm.url, api_key=config.llm.key or "none")
+            self.client = OpenAI(base_url=config.llm.url, api_key=config.llm.key or "none", timeout=_timeout(LLM_READ_TIMEOUT), max_retries=LLM_RETRIES)
         self.prompt_manager = PromptManager(prompts)
         self.status = self.test_llm()
         self.streaming = self.status and os.getenv("LLM_STREAM", "1") != "0"
@@ -276,13 +332,8 @@ class LLMManager:
         if stream is None:
             stream = self.streaming
         max_tokens = max_tokens or self.max_tokens_chat
-        try:
-            if self.llm_type == "ANTHROPIC_API":
-                yield from self._get_text_anthropic(messages, stream, max_tokens)
-            else:
-                yield from self._get_text_openai(messages, stream, max_tokens)
-        except Exception as e:
-            raise APIError(f"LLM Get Text Error: {e}")
+        yield from bounded(lambda: self._get_text_anthropic(messages, stream, max_tokens) if self.llm_type == "ANTHROPIC_API"
+                           else self._get_text_openai(messages, stream, max_tokens))
 
     def build_openai_kwargs(self, messages, max_tokens: int) -> Dict[str, Any]:
         kw: Dict[str, Any] = dict(model=self.model, messages=messages)
@@ -308,10 +359,15 @@ class LLMManager:
             kw["temperature"] = self.temperature
         return kw
 
+    def _patient(self):
+        """The client for a reply that is not streamed: nothing arrives until it is complete, so it may stay silent for longer."""
+        options = getattr(self.client, "with_options", None)
+        return options(timeout=_timeout(self.test_timeout or LLM_WHOLE_REPLY_TIMEOUT, self.llm_type == "ANTHROPIC_API")) if options else self.client
+
     def _get_text_openai(self, messages, stream, max_tokens):
         kw = self.build_openai_kwargs(messages, max_tokens)
         if not stream:
-            r = self.client.chat.completions.create(**kw)
+            r = self._patient().chat.completions.create(**kw)
             msg = r.choices[0].message
             text = strip_think(msg.content or "").strip()
             if not text and getattr(msg, "reasoning", None):
@@ -356,7 +412,7 @@ class LLMManager:
     def _get_text_anthropic(self, messages, stream, max_tokens):
         kw = self.build_anthropic_kwargs(messages, max_tokens)
         if not stream:
-            r = self.client.messages.create(**kw)
+            r = self._patient().messages.create(**kw)
             yield self.anthropic_text(r.content)
         else:
             with self.client.messages.stream(**kw) as s:
@@ -379,12 +435,17 @@ class LLMManager:
     def test_llm(self) -> bool:
         if os.getenv("SKIP_LLM_TEST", "0") == "1":
             return True
+        real = self.client
         try:
+            self.test_timeout = _env_float("LLM_TEST_TIMEOUT", 20.0)  # a dead provider must not hold up start-up
+            self.client = real.with_options(max_retries=0) if hasattr(real, "with_options") else real
             list(self.get_text([{"role": "user", "content": "Reply with: ok"}], stream=False, max_tokens=_env_int("LLM_TEST_MAX_TOKENS", 32)))
             return True
         except Exception as e:
             logging.error(f"LLM test failed: {e}")
             return False
+        finally:
+            self.client, self.test_timeout = real, None
 
     # ------------------------------------------------------- token frugality
     @staticmethod

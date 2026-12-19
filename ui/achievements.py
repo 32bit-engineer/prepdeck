@@ -17,7 +17,7 @@ def donut(pct: float, tone: str = "", center: str = "", size: str = "") -> str:
     return f'<div class="donut {size}"><svg viewBox="0 0 36 36" aria-hidden="true"><circle class="donut-bg" cx="18" cy="18" r="15.5"/>{arc}</svg><b>{center}</b></div>'
 
 
-def quests_html(s) -> str:
+def quests_html(s, card: bool = True) -> str:
     done = sum(q["have"] >= q["need"] for q in s["quests"])
     rows = ""
     for q in s["quests"]:
@@ -25,7 +25,7 @@ def quests_html(s) -> str:
         action = '<span class="badge green">Done</span>' if ok else f'<a class="quest-go" href="{q["go"]}">Go</a>'
         rows += (f'<li class="quest{" done" if ok else ""}">{donut(100 * q["have"] / q["need"], "green", "&#10003;" if ok else "", "sm")}<div class="quest-main"><span>{e(q["name"])}</span></div><u>{q["have"]} / {q["need"]}</u>{action}</li>')
     note = f'All three done. +{s["bonus"]} XP earned today.' if done == len(s["quests"]) else f'Finish all three today for a +{s["bonus"]} XP bonus.'
-    return f'<div class="card quests"><div class="quests-head"><div class="card-label">Daily quests</div><b>{done} / {len(s["quests"])}</b></div><ul>{rows}</ul><p>{note}</p></div>'
+    return f'<div class="{"card " if card else ""}quests"><div class="quests-head"><div class="card-label">Daily quests</div><b>{done} / {len(s["quests"])}</b></div><ul>{rows}</ul><p>{note}</p></div>'
 
 
 def badges_html(s) -> str:
@@ -36,7 +36,8 @@ def badges_html(s) -> str:
         cards += (f'<li class="medal{" got" if ok else ""}"><span class="medal-icon {b["icon"]}"></span><b>{e(b["name"])}</b><p>{e(b["how"])}</p>'
                   f'<div class="track"><i style="width:{100 * b["have"] // b["need"]}%"></i></div><u>{foot}</u></li>')
     got = sum(b["have"] >= b["need"] for b in s["badges"])
-    return f'<h3 class="section">Badges <small>{got} of {len(s["badges"])} unlocked</small></h3><ul class="medals">{cards}</ul>'
+    return (f'<details class="acc"><summary><span>Badges</span><i>{got} of {len(s["badges"])} unlocked</i></summary>'
+            f'<ul class="medals">{cards}</ul></details>')
 
 
 def page_html() -> str:

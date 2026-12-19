@@ -4,22 +4,37 @@ from typing import Dict, List, Tuple
 
 from api import db
 
+def _undo_tasks(kind: str) -> List[str]:
+    """The plan ticks off tasks from what you did. When that work is erased the ticks, the revision tasks it spawned and the sprint reviews of it go too."""
+    return [
+        f"DELETE FROM plan_tasks WHERE kind = '{kind}' AND status = 'todo' AND title LIKE 'Revise - %'",
+        f"UPDATE plan_tasks SET status = 'todo', done_day = '', ref = '' WHERE kind = '{kind}' AND status != 'todo'",
+        "DELETE FROM sprint_reviews",
+    ]
+
+
 # key -> (label, what it removes, SQL that counts it, SQL statements that delete it)
 GROUPS: Dict[str, Tuple[str, str, str, List[str]]] = {
     "interviews": (
-        "Interviews and solved problems",
-        "attempts, chats, submitted code, scores and interview sessions (problems themselves stay)",
-        "SELECT COUNT(*) FROM attempts",
-        ["DELETE FROM messages", "DELETE FROM submissions", "DELETE FROM attempts", "DELETE FROM interviews"],
+        "Interviews, practice and History",
+        "every problem in History with its attempts, chats, submitted code and scores, and the plan ticks, list entries and saved problems that point to them",
+        "SELECT COUNT(*) FROM problems",
+        ["DELETE FROM messages", "DELETE FROM submissions", "DELETE FROM attempts", "DELETE FROM interviews", "DELETE FROM problems",
+         "DELETE FROM list_items WHERE ref LIKE 'problem:%'", "DELETE FROM saved WHERE kind = 'problem'"] + _undo_tasks("practice"),
     ),
-    "learn": ("Learn: topics read", "your read marks", "SELECT COUNT(DISTINCT key) FROM activity WHERE kind = 'read'", ["DELETE FROM activity WHERE kind = 'read'"]),
+    "learn": (
+        "Learn: topics read",
+        "your read marks, and the plan ticks for them",
+        "SELECT COUNT(DISTINCT key) FROM activity WHERE kind = 'read'",
+        ["DELETE FROM activity WHERE kind = 'read'"] + _undo_tasks("read"),
+    ),
     "quiz": (
         "Quiz: answers and scores",
-        "answers, daily quiz and survival records",
+        "answers, daily quiz and survival records, and the plan ticks for them",
         "SELECT COUNT(*) FROM activity WHERE kind IN ('answer', 'quiz', 'survival')",
-        ["DELETE FROM activity WHERE kind IN ('answer', 'quiz', 'survival')"],
+        ["DELETE FROM activity WHERE kind IN ('answer', 'quiz', 'survival')"] + _undo_tasks("quiz"),
     ),
-    "plan": ("Study plan", "your plan and its tasks", "SELECT COUNT(*) FROM plan_tasks", ["DELETE FROM plan_tasks", "DELETE FROM sprint_reviews", "DELETE FROM plans", "DELETE FROM settings WHERE key = 'plan.moved'"]),
+    "plan": ("Study plan", "your plan, its tasks and sprint reviews", "SELECT COUNT(*) FROM plan_tasks", ["DELETE FROM plan_tasks", "DELETE FROM sprint_reviews", "DELETE FROM plans", "DELETE FROM settings WHERE key = 'plan.moved'"]),
 }
 
 

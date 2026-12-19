@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from api import db, plan, reset, sprints
+from api import bank, db, plan, reset, sprints
 from tests.test_plan import MON, brief, model, reply
 from ui import plan as plan_ui
 
@@ -118,6 +118,8 @@ def test_a_new_or_deleted_plan_and_a_reset_clear_the_reviews():
 
 
 def test_the_plan_page_shows_sprints_with_problem_names_that_open_the_canvas(monkeypatch):
+    if not bank.count():
+        pytest.skip("no problem bank here")  # the task names link to bank problems
     s = made()[0]
     finish(s["tasks"][0])
     page = plan_ui.plan_html(MON)
@@ -130,8 +132,9 @@ def test_the_plan_page_shows_sprints_with_problem_names_that_open_the_canvas(mon
 
 
 def test_practice_is_never_guarded_but_a_running_interview_is():
-    js = (ROOT / "ui/assets/bridge.js").read_text() + (ROOT / "ui/assets/routing.js").read_text()
-    assert js.count('#session_mode textarea') == 2 and js.count('"practice"') >= 2
+    bridge, routing = (ROOT / "ui/assets/bridge.js").read_text(), (ROOT / "ui/assets/routing.js").read_text()
+    assert bridge.count('#session_mode textarea') == 1 and routing.count('#session_mode textarea') >= 1  # both guards ask which mode is open
+    assert (bridge + routing).count('"practice"') >= 2
     assert 'elem_id="session_mode"' in (ROOT / "ui/coding.py").read_text()
 
 

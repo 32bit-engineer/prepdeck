@@ -5,7 +5,8 @@ import json
 import logging
 from typing import Callable, Dict, Generator, List, Tuple
 
-from api.llm import COACH_REMINDER, NOTES_MARK, SIM_MARK
+from api.llm import COACH_REMINDER, NOTES_MARK, SIM_MARK, bounded
+from utils.errors import APIError
 
 MAX_ROUNDS = 4  # model calls per candidate message; the last one is not allowed to call tools, so a reply always comes out
 OUTPUT_CLIP = 1500
@@ -107,11 +108,12 @@ def chat(llm, chat_history: List[Dict[str, str]], tools: Tools) -> Generator[str
     run = _anthropic if llm.provider == "anthropic" else _openai
     spoke = False
     try:
-        for chunk in run(llm, messages, tools, llm.max_tokens_chat):
+        for chunk in bounded(lambda: run(llm, messages, tools, llm.max_tokens_chat)):
             spoke = spoke or bool(chunk.strip())
             yield chunk
     except Exception as e:
-        if spoke:
+        # a model that is slow or busy will be just as slow for the plain-chat retry, so that only follows other kinds of failure
+        if spoke or (isinstance(e, APIError) and ("in time" in str(e) or "busy" in str(e))):
             raise
         logging.warning(f"Agent turn failed ({e}); answering without tools")
         yield from llm.chat(chat_history)

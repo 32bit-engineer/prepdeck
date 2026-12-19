@@ -21,6 +21,7 @@ from ui.models import get_models_ui
 from ui.plan import get_plan_ui
 from ui import account
 from ui.problems import get_problems_ui, routes as problem_routes
+from ui.roadmap import routes as roadmap_routes
 from ui.progress import get_progress_ui
 from ui.quiz import get_quiz_ui
 from ui.workspaces import get_workspaces_ui
@@ -63,7 +64,7 @@ def create_interface(llm, tts, stt, audio_params):
         gr.Blocks: Configured Gradio interface.
     """
     assets = Path(__file__).parent / "ui" / "assets"
-    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("layout.js", "routing.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "busy.js", "game.js", "lists.js", "auth.js"))
+    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "busy.js", "game.js", "lists.js", "auth.js"))
     head += ('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
              '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">')
     if os.getenv("DEV"):
@@ -110,7 +111,10 @@ def main():
     # Launch the Gradio interface
     state = Route("/game/state", lambda request: JSONResponse(game.state()))  # polled by ui/assets/game.js
     account.hook_gradio()
-    demo.launch(app_kwargs={"routes": [state, *lists.routes, *problem_routes, *account.routes], "middleware": account.middleware}, show_api=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")))
+    # One slow model call must never block everyone else: Gradio's default is a single running call per event function for all
+    # users, and an unbounded queue. Calls are bounded in api/llm.py (timeouts and slots); here the queue is sized.
+    demo.queue(default_concurrency_limit=int(os.getenv("QUEUE_CONCURRENCY", "8")), max_size=int(os.getenv("QUEUE_MAX_SIZE", "64")), api_open=False)
+    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *problem_routes, *roadmap_routes, *account.routes], "middleware": account.middleware}, show_api=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")))
 
 
 if __name__ == "__main__":

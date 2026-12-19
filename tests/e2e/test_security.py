@@ -146,6 +146,8 @@ def test_security_headers_are_on_every_kind_of_response(servers):
         for r in responses:
             assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "SAMEORIGIN", r.url
             assert r.headers["referrer-policy"] == "same-origin" and "camera=()" in r.headers["permissions-policy"], r.url
+            csp = r.headers["content-security-policy"]
+            assert "object-src 'none'" in csp and "frame-ancestors 'self'" in csp and "base-uri 'self'" in csp, r.url
         for r in (responses[0], responses[3], responses[5]):
             assert "no-store" in r.headers["cache-control"], r.url  # the sign-in page and auth answers are never cached
 
@@ -167,3 +169,16 @@ def test_the_login_page_only_redirects_to_this_site():
     for given, want in cases.items():
         out = subprocess.run(["node", "-e", script.replace("search: ''", f"search: {json.dumps('?next=' + __import__('urllib.parse').parse.quote(given, safe=''))}")], capture_output=True, text=True, timeout=20)
         assert out.stdout.strip() == want, (given, out.stdout, out.stderr)
+
+
+def test_oversized_and_malformed_requests_are_refused_without_a_crash(servers):
+    a = servers["a"]
+    with browser() as c:
+        assert c.post(a.url + "/auth/login", content=b"x" * (3 * 1024 * 1024), headers={"content-type": "application/json"}).status_code == 413  # before anyone has signed in
+        sign_in(c, a, "a@example.test")
+        assert c.post(a.url + "/lists", json={"ref": "bank:two-sum", "name": "x" * (3 * 1024 * 1024)}).status_code == 413
+        assert c.post(a.url + "/lists", json={"ref": "bank:two-sum", "list_id": 10**30, "on": True}).status_code == 400
+        assert c.get(a.url + "/lists", params={"ref": "problem:99999999999999999999"}).status_code == 400
+        assert c.get(a.url + "/problem/99999999999999999999", headers=PAGE).status_code < 500
+        assert c.get(a.url + "/roadmap/sim/sliding-window", params={"s": "a" * 20000, "k": "3"}).status_code in (200, 400)
+        assert c.get(a.url + "/auth/me").status_code == 200  # still up and still signed in

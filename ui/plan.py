@@ -253,18 +253,23 @@ def plan_html(today: dt.date, moved: int = 0) -> str:
     return f'<div class="page">{"".join(out)}</div>'
 
 
-def today_card() -> str:
-    """For the dashboard."""
+def today_parts():
+    """(label, message, button text) for the dashboard: where today's plan stands."""
     today = dt.date.today()
     p = plan.current()
     if not p:
-        return '<div class="card today-card"><div><div class="card-label">Study plan</div><p>Set a goal and get a day-by-day plan for it.</p></div><a class="cta" href="#plan">Create a plan</a></div>'
+        return "Study plan", "Set a goal and get a day-by-day plan for it.", "Create a plan"
     plan.sync(today)
     left = sum(t["status"] == "todo" and t["day"] <= today.isoformat() for t in plan.tasks())
     streak = plan.streak(plan.daily(), today)
     text = f'{left} task{"s" if left != 1 else ""} left today' if left else "Nothing left for today"
     keep = f"{streak} day streak." if streak else "Finish one task today to start a streak."
-    return f'<div class="card today-card"><div><div class="card-label">{e(p["goal"])}</div><p><b>{text}.</b> {keep}</p></div><a class="cta" href="#plan">Open plan</a></div>'
+    return e(p["goal"]), f"<b>{text}.</b> {keep}", "Open plan"
+
+
+def today_card() -> str:
+    label, text, cta = today_parts()
+    return f'<div class="card today-card"><div><div class="card-label">{label}</div><p>{text}</p></div><a class="cta" href="#plan">{cta}</a></div>'
 
 
 MINUTE_CHOICES = [30, 60, 90, 120, 180]

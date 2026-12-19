@@ -97,6 +97,15 @@
     const last = sessionStorage.getItem(LAST);
     if (last && last !== "#session") history.replaceState(null, "", location.pathname + location.search + last);
   }
+  // Reopening a problem (after a reload, or from a link) passes through the Interview home form for a moment. Keep the page blank
+  // until the problem itself is on screen, so nothing else flashes first. The timeout is only for a reopen that fails.
+  if (/[?&](retry|resume)=/.test(location.search)) {
+    const root = document.documentElement, clear = () => { delete root.dataset.resuming; window.removeEventListener("hashchange", onHash); };
+    const onHash = () => { if (location.hash === "#session") clear(); };
+    root.dataset.resuming = "1";
+    window.addEventListener("hashchange", onHash);
+    setTimeout(clear, 12000);
+  }
   const keepPage = () => { if (location.hash !== "#session") sessionStorage.setItem(LAST, location.hash); };
   window.addEventListener("hashchange", keepPage);
   window.addEventListener("popstate", keepPage);
@@ -107,6 +116,17 @@
     if (s === "active" && id) { sessionStorage.setItem(ACTIVE, id); sawActive = true; }
     else if (sawActive && (s === "finished" || s === "")) { sessionStorage.removeItem(ACTIVE); sawActive = false; }
   }, 500);
+  // An interview takes over the screen (no sidebar) until it is ended; a practice problem is just a page, so the tab it was opened from stays lit.
+  const slugOf = (h) => (h || "").replace(/^#/, "") || "dashboard";
+  setInterval(() => {
+    const s = document.querySelector("#session_state textarea")?.value || "", mode = document.querySelector("#session_mode textarea")?.value || "";
+    const inSession = location.hash === "#session", active = s === "active" || s === "starting";
+    const focus = inSession && active && mode === "interview", practice = inSession && mode === "practice";
+    document.body.toggleAttribute("data-focus", focus);
+    document.body.toggleAttribute("data-practice", practice);
+    const from = practice ? slugOf(saved()?.hash) : "";
+    tabs().forEach((t) => t.classList.toggle("origin", practice && slug(t) === (from === "session" || from === "interview" ? "problems" : from)));
+  }, 250);
   const wait = setInterval(() => { if (tabs().length) { clearInterval(wait); show(); keepPage(); window.reopenViews?.(); } }, 100);
 
   // "Resume" card on the home page, and a second click before a running interview is replaced.
