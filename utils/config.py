@@ -2,9 +2,22 @@ import os
 import shutil
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit, urlunsplit
 
-import os
 from dotenv import load_dotenv
+
+HOST_NAMES = ("localhost", "127.0.0.1", "::1")
+
+
+def reach_host(url: Optional[str]) -> Optional[str]:
+    """Inside a container "localhost" is the container itself, so a model server running on the same machine (Ollama, LM Studio) is out of reach
+    at the address its .env line gives. There, point such a URL at the host instead; anywhere else the URL is left alone."""
+    if not url or not os.path.exists("/.dockerenv"):
+        return url
+    parts = urlsplit(url)
+    if parts.hostname not in HOST_NAMES:
+        return url
+    return urlunsplit(parts._replace(netloc="host.docker.internal" + (f":{parts.port}" if parts.port else "")))
 
 
 class ServiceConfig:
@@ -32,6 +45,9 @@ class Config:
         if not (root / ".env").exists() and (root / ".env.example").exists():  # first run: start from the example settings
             shutil.copy(root / ".env.example", root / ".env")
         load_dotenv(os.getenv("ENV_FILE") or None, override=True)  # ENV_FILE: another settings file (the end-to-end tests use one)
+        for var in ("LLM_URL", "STT_URL", "TTS_URL"):
+            if os.getenv(var):
+                os.environ[var] = reach_host(os.environ[var])
         self.llm: ServiceConfig = ServiceConfig("LLM_URL", "LLM_TYPE", "LLM_NAME")
         self.stt: ServiceConfig = ServiceConfig("STT_URL", "STT_TYPE", "STT_NAME")
         self.tts: ServiceConfig = ServiceConfig("TTS_URL", "TTS_TYPE", "TTS_NAME")
