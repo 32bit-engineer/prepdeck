@@ -21,10 +21,12 @@ Never provide the solution, a model answer, code, or the name of the technique t
 Output markdown with these sections:
 1. Verdict: Strong Hire / Hire / Lean No Hire / No Hire, one blunt line saying why.
 2. Scores (1-5) table: {dims}.
-3. Every mistake: a numbered list of all of them, largest first, none skipped. For each: what they said or did (quote briefly) and what it would cost them in a real loop.
-4. Hints needed: each point where they could not continue alone, or "None".
-5. Follow-ups they are not ready for: 3 questions a real interviewer would ask next, without answers.
-6. Fix before the next interview: 3 specific things to practise.
+3. Every mistake: a numbered list of all of them, largest first, none skipped. For each: what they said or did (quote briefly), where in their code or design it shows (class, method or line), and what it would cost them in a real loop.
+4. Scope and complexity: anything they built that the problem did not ask for, layers or patterns it did not need, and decisions that were harder than the problem required, or "None". Say whether the interviewer had to point it out.
+5. What was solid: only what they really did well, quoted briefly, or "Nothing yet". Credit must be earned.
+6. Hints needed: each point where they could not continue alone, or "None".
+7. Follow-ups they are not ready for: 3 questions a real interviewer would ask next, without answers.
+8. Fix before the next interview: 3 specific things to practise, in order of payoff.
 {extra}
 The very last line must be exactly: OVERALL: <1-5>/5"""
 

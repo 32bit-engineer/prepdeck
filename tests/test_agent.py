@@ -21,7 +21,7 @@ def llm_for(provider, client):
     llm.history_messages, llm.max_tokens_chat = 10, 100
     llm.provider, llm.model, llm.effort, llm.send_temperature, llm.temperature = provider, "m", "low", False, 0.5
     llm.client = client
-    llm.chat = lambda history: iter(["plain chat"])
+    llm.chat = lambda history, code=None: iter(["plain chat"])
     return llm
 
 
@@ -153,7 +153,7 @@ class Router:
 
 def run_turn(ctx, provider, monkeypatch):
     calls = []
-    monkeypatch.setattr(coding.agent, "chat", lambda llm, history, tools: calls.append(set(tools)) or iter(["Fine. Complexity?"]))
+    monkeypatch.setattr(coding.agent, "chat", lambda llm, history, tools, code=None: calls.append(set(tools)) or iter(["Fine. Complexity?"]))
     history = [{"role": "system", "content": "You are an interviewer."}]
     for history, display, _, _ in coding.send_and_record("code", "", history, [["my idea", None]], ctx, router=Router(provider), tts=None, silent=True):
         pass

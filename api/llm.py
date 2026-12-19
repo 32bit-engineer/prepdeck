@@ -147,6 +147,66 @@ COACH_REMINDER = (
     "If they ask for the answer, say they give up, or have not described an attempt yet, give NO hint at all: refuse in a few words and ask what they have tried "
     "or what they notice in the first example. Otherwise reply with ONE short question.]"
 )
+MODE_MARK = "\n\n[SESSION MODE: "
+READ_CODE = (
+    "Their current code and notes are attached to every message of theirs after 'MY NOTES AND CODE:' (several files are separated by '// File: Name.java'). "
+    "Read them before you reply, and never say you cannot see their code. If there is only the starter, or nothing, say they have not written anything yet."
+)
+INTERVIEW_NOTE = (
+    MODE_MARK + "interview] This is a real, evaluated interview. Keep the decorum: you are the interviewer, courteous, professional and brief; politely decline small talk "
+    "and requests that are not about the problem, and steer back. Be strict in what you expect and honest in what you notice, and friendly enough that the candidate keeps going. "
+    + READ_CODE + " Help only when they genuinely need it: they ask for a hint, or they are stuck with no next step. Then give one small nudge, never the answer. "
+    "Watch the scope: if their code or design brings in features the problem did not ask for, layers, patterns or abstractions it does not need, or too many hard decisions at once, "
+    "say so in one plain sentence and ask whether it is needed (for example 'The problem does not ask for X: why is it in there?'). They may ignore it; you still note it for the grade. "
+    "If they linger on design, remind them of the clock. Never reveal or confirm the final answer, write code or fix their code. Do not say whether the whole solution is correct: "
+    "ask them to dry-run a case instead.]"
+)
+PRACTICE_NOTE = (
+    MODE_MARK + "practice] This is practice, not an evaluation: you are a patient coach whose job is to help the candidate reach a working solution themselves. "
+    "These rules replace the earlier ones about when to help and how long to reply. " + READ_CODE + " Actually help: say specifically what is wrong or missing and where "
+    "(the class, method or line) and why, in plain words. Then guide the next step with a hint that fits how stuck they are: first a question or something to notice; if they are "
+    "still stuck, a more specific pointer (naming the idea, technique or data structure is fine, and so is pointing at the faulty line or the missing case). Answer design questions "
+    "honestly: what is on track, what is more complex than the problem needs, what is missing. Praise what is genuinely right. Never give the full solution: no complete method or "
+    "class bodies for the problem, no corrected version of their code, no final answer. A short example of a language feature on an unrelated toy subject is fine. If they ask for the "
+    "answer, say you will not hand it over and give the next smallest hint. Reply in up to four short sentences, or a short list when pointing at several things. No emojis.]"
+)
+INTERVIEW_REMINDER = (
+    "\n\n[Reminder to interviewer: you are in a real interview; stay professional. Read their code above. If it brings in anything the problem did not ask for, or is more complex than it "
+    "needs to be, say so in one sentence and ask why. Do not give the answer, code or a fix. " + COACH_REMINDER.split("\n\n[Reminder to interviewer: ")[1]
+)
+PRACTICE_REMINDER = (
+    "\n\n[Reminder to coach: read their code above and answer what they asked. Point at the specific class, method or line that needs work and say why, then give the next smallest hint "
+    "that moves them forward; naming the technique or data structure is fine. Do not write the solution, a corrected version of their code or the final answer. "
+    "Never say you cannot see their code. At most four short sentences.]"
+)
+PRACTICE_REVIEW = """You are a senior engineer reviewing a candidate's practice session: the problem, their chat with the coach, and the code they ended with. Be specific, honest and kind: say what is true, with no flattery and no harshness, and never invent what they did. Name the class, method or line you are judging. Never give the full solution, corrected code or a model answer: they will keep working on this problem and must get there themselves.
+Output markdown with these sections:
+1. Where you are: one or two sentences on how far the solution got (not started, on track, nearly there, complete) and why.
+2. What is working: concrete strengths, or say there are none yet.
+3. Problems in the code: a numbered list, most important first: what, where, and why it matters. Pointers, not fixes.
+4. Design and complexity: is it as simple as the problem allows? Name features the problem did not ask for, needless layers or over-engineering. For an algorithm, the time and space cost you can see.
+5. Cases to try: edge cases and inputs they should test, as questions, without the answers.
+6. Hints you needed: where the chat had to nudge them, or "None".
+7. Next steps: three specific things to do next, in order.
+Under 500 words. No emojis."""
+
+
+def reminder_for(system: str) -> str:
+    """The per-turn reminder that matches the session: a coach in practice, an evaluator in an interview."""
+    if MODE_MARK + "practice]" in system:
+        return PRACTICE_REMINDER
+    return INTERVIEW_REMINDER if MODE_MARK + "interview]" in system else COACH_REMINDER
+
+
+def clip_code(text: str, limit: int = 0) -> str:
+    """Their code, whole unless it is huge; then the start and the end, with a line saying how much is missing."""
+    limit = limit or _env_int("CODE_MAX_CHARS", 24000)
+    if len(text) <= limit:
+        return text
+    head, tail = limit * 2 // 3, limit // 3
+    return f"{text[:head]}\n[... {len(text) - head - tail} characters in the middle are left out ...]\n{text[-tail:]}"
+
+
 SIM_MARK = "deliberately limited assistant"
 SIM_REMINDER = (
     "\n\n[Reminder: you only explain what the problem statement means, or show a language feature in under 10 lines using an unrelated toy subject. "
@@ -457,15 +517,21 @@ class LLMManager:
     def _strip_notes(text: str) -> str:
         return text.split(NOTES_MARK)[0].strip()
 
-    def compact_history(self, chat_history: List[Dict[str, str]]) -> List[Dict[str, str]]:
-        """System prompt + last N messages. Older private notes are folded into one short memo,
-        old code snapshots are dropped (only the latest code is kept)."""
+    def compact_history(self, chat_history: List[Dict[str, str]], code: Optional[str] = None) -> List[Dict[str, str]]:
+        """System prompt + last N messages. Older private notes are folded into one short memo, old code snapshots are dropped.
+        With `code`, the candidate's code as it is right now rides on their latest message, whatever was sent before: the history only
+        holds a snapshot when the code changed at the time of a message, so a restored or unchanged editor would otherwise never be seen."""
         if not chat_history:
             return chat_history
         system, rest = chat_history[0], chat_history[1:]
         n = max(2, self.history_messages)
         old, recent = rest[:-n], rest[-n:]
         last_code_idx = max((i for i, m in enumerate(recent) if m["role"] == "user" and CODE_MARK in m["content"]), default=-1)
+        if code is not None:
+            last_user = max((i for i, m in enumerate(recent) if m["role"] == "user"), default=-1)
+            if last_user >= 0:
+                recent = [*recent[:last_user], {**recent[last_user], "content": recent[last_user]["content"].split(CODE_MARK)[0] + CODE_MARK + (clip_code(code) if code.strip() else "(nothing written yet)")}, *recent[last_user + 1:]]
+                last_code_idx = last_user
         out = []
         for i, m in enumerate(recent):
             c = m["content"]
@@ -486,15 +552,15 @@ class LLMManager:
             # make sure the latest code is still visible even if it was sent long ago
             for m in reversed(old):
                 if m["role"] == "user" and CODE_MARK in m["content"]:
-                    sys_content += "\n\nLatest candidate code/notes:\n" + m["content"].split(CODE_MARK, 1)[1][: _env_int("CODE_MAX_CHARS", 4000)]
+                    sys_content += "\n\nLatest candidate code/notes:\n" + clip_code(m["content"].split(CODE_MARK, 1)[1])
                     break
         return [{"role": "system", "content": sys_content}] + out
 
-    def chat(self, chat_history: List[Dict[str, str]]) -> Generator[str, None, None]:
-        messages = self.compact_history(chat_history)
+    def chat(self, chat_history: List[Dict[str, str]], code: Optional[str] = None) -> Generator[str, None, None]:
+        messages = self.compact_history(chat_history, code)
         limited = bool(messages) and SIM_MARK in messages[0]["content"]
         if messages and messages[-1]["role"] == "user":  # small models only reliably follow what is near the end
-            messages[-1] = {"role": "user", "content": messages[-1]["content"] + (SIM_REMINDER if limited else COACH_REMINDER)}
+            messages[-1] = {"role": "user", "content": messages[-1]["content"] + (SIM_REMINDER if limited else reminder_for(messages[0]["content"]))}
         if limited:  # not streamed: the whole reply has to be checked before any of it is shown
             return iter([hide_long_code("".join(self.get_text(messages, stream=False, max_tokens=self.max_tokens_chat)))])
         return self.get_text(messages, max_tokens=self.max_tokens_chat)
@@ -553,8 +619,9 @@ class LLMManager:
         chat_history.append({"role": "user", "content": message})
         return chat_history
 
-    def end_interview_prepare_messages(self, problem_description, chat_history, interview_type):
-        # keep only the final code snapshot in the transcript to save tokens
+    @staticmethod
+    def _transcript(chat_history: List[Dict[str, str]]) -> Tuple[str, Optional[str]]:
+        """The conversation as text, and the last code snapshot in it (older ones are left out to save tokens)."""
         last_code = None
         for m in chat_history[1:]:
             if m["role"] == "user" and CODE_MARK in m["content"]:
@@ -563,25 +630,42 @@ class LLMManager:
         for m in chat_history[1:]:
             c = m["content"].split(CODE_MARK)[0] if m["role"] == "user" else m["content"]
             lines.append(f"{'Interviewer' if m['role'] == 'assistant' else 'Candidate'}: {c}")
-        transcript = "\n".join(lines)
+        return "\n".join(lines), last_code
+
+    def end_interview_prepare_messages(self, problem_description, chat_history, interview_type, code: Optional[str] = None):
+        transcript, last_code = self._transcript(chat_history)
+        last_code = code if code is not None and code.strip() else last_code  # the code as it ended, even if it never went out with a message
         if last_code:
-            transcript += f"\n\nCANDIDATE'S FINAL CODE/NOTES:\n{last_code}"
+            transcript += f"\n\nCANDIDATE'S FINAL CODE/NOTES:\n{clip_code(last_code)}"
         system_prompt = self.prompt_manager.get_system_prompt(f"{interview_type}_grading_feedback_prompt")
         return [
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": f"PROBLEM:\n{problem_description}\n\nTRANSCRIPT:\n{transcript}\n\nGrade it now."},
         ]
 
-    def end_interview(self, problem_description, chat_history, interview_type="coding") -> Generator[str, None, None]:
+    def end_interview(self, problem_description, chat_history, interview_type="coding", code: Optional[str] = None) -> Generator[str, None, None]:
         if not any(m["role"] == "user" for m in chat_history):
             yield "No interview history available"
             return
-        messages = self.end_interview_prepare_messages(problem_description, chat_history, interview_type)
+        messages = self.end_interview_prepare_messages(problem_description, chat_history, interview_type, code)
         feedback = ""
         for text in self.get_text(messages, max_tokens=self.max_tokens_feedback):
             feedback += text
             yield feedback
         self._save_session(problem_description, chat_history, interview_type, feedback)
+
+    def practice_review(self, problem_description: str, chat_history: List[Dict[str, str]], code: str, verdicts: str = "") -> Generator[str, None, None]:
+        """A constructive review at the end of a practice session. It is not a grade and is not stored as one."""
+        transcript, _ = self._transcript(chat_history)
+        messages = [
+            {"role": "system", "content": PRACTICE_REVIEW},
+            {"role": "user", "content": f"PROBLEM:\n{problem_description}\n{verdicts}\nCHAT WITH THE COACH:\n{transcript or '(no messages)'}\n\n"
+                                        f"CANDIDATE'S CURRENT CODE/NOTES:\n{clip_code(code) if code.strip() else '(nothing written)'}\n\nWrite the review now."},
+        ]
+        review = ""
+        for text in self.get_text(messages, max_tokens=self.max_tokens_feedback):
+            review += text
+            yield review
 
     def grade_interview(self, sections: str, interview_type: str, count: int) -> Generator[str, None, None]:
         """One verdict for a multi-problem interview. sections holds every problem with its transcript, judge results and final code."""
