@@ -12,7 +12,7 @@ from typing import List, Dict, Generator, Optional, Tuple, Any
 from functools import partial
 
 from resources.data import fixed_messages, topic_lists, interview_types
-from utils.ui import add_candidate_message, add_interviewer_message
+from utils.ui import add_candidate_message, add_interviewer_message, fence_code
 from api import bank, langs, runlang, db, lists, models, runner, saved, workspace
 from api.diagram import with_diagram
 from api import agent
@@ -1031,7 +1031,7 @@ def get_problem_solving_ui(
         def add_typed_message(text, chat):
             if not text or not text.strip():
                 return "", chat
-            return "", chat + [[text.strip(), None]]
+            return "", chat + [[fence_code(text.strip()), None]]
 
         replies = []
         for trigger in (msg.submit, send_btn.click):
