@@ -314,6 +314,13 @@ details.extra > :not(summary) { margin: 0 0.75rem 0.75rem; }
 #session_bar { justify-content: flex-end; align-items: center; gap: 0.5rem !important; height: 2.25rem; padding: 0 0.25rem; background: transparent !important; border: 0 !important; }
 #end_btn { flex: 0 0 auto !important; width: auto !important; min-width: 0 !important; height: 2rem; padding: 0 1rem !important; white-space: nowrap; }
 #voice_btn { opacity: .55; }
+/* A wide code line must scroll inside its bubble. Gradio sizes a right-aligned message to its content, so without a cap the bubble
+   grows past the chat panel and the left of the code is clipped with nothing to scroll. */
+#chat .message-row, #chat .message-row .flex-wrap, #chat .message, #chat .message button, #chat .message .code_wrap {
+  min-width: 0 !important; max-width: 100% !important; box-sizing: border-box;
+}
+/* Gradio also puts 30px of margin on each side of a row, which the cap above does not count: 60px of overhang in a narrow panel. */
+#chat .message-row { margin-left: 0.5rem !important; margin-right: 0.5rem !important; max-width: calc(100% - 1rem) !important; }
 #chat pre, #problem_description pre, #feedback pre { border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; max-width: 100%; }
 #chat pre code, #problem_description pre code, #feedback pre code { font-family: var(--mono) !important; font-size: 0.8125rem; line-height: 1.55; }
 #feedback { line-height: 1.65; }
