@@ -15,6 +15,11 @@ if [ ! -f .env ]; then
 fi
 val() { grep -E "^$1=" .env | tail -1 | cut -d= -f2- | tr -d "\"' " || true; }  # a setting from .env, or nothing
 
+# The app reads .env itself and lets it win over the container's own settings. A line copied from .env.example that binds the app to 127.0.0.1
+# makes it unreachable from outside its own container (Caddy and the published port get "bad gateway"), while the health check still passes.
+bind="$(val GRADIO_SERVER_NAME)"
+case "$bind" in ''|0.0.0.0*) ;; *) fail "GRADIO_SERVER_NAME is set to ${bind%%#*} in ~/$dir/.env, which keeps the app unreachable from outside its container. Delete that line (the container sets it itself).";; esac
+
 [ -n "$(val SANDBOX_TOKEN)" ] || fail "SANDBOX_TOKEN is empty in ~/$dir/.env. Set it to a long random string (openssl rand -hex 24): the app and the code sandbox share it."
 
 # Caddy (HTTPS) is part of a public deploy. COMPOSE_PROFILES in .env can name other profiles to run instead.
