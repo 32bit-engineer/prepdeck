@@ -120,6 +120,11 @@ jobs:
           printf '%s\n' "$EC2_SSH_KEY" > ~/.ssh/deploy_key
           chmod 600 ~/.ssh/deploy_key
           printf '%s\n' "$EC2_KNOWN_HOSTS" > ~/.ssh/known_hosts  # the server's key, pinned: a different machine at that address is refused
+          # ssh-keyscan writes the address it was given at the start of each line, so the scan must have been run against the same EC2_HOST value.
+          if ! ssh-keygen -F "$EC2_HOST" -f ~/.ssh/known_hosts > /dev/null; then
+            echo "::error title=EC2_KNOWN_HOSTS does not match EC2_HOST::No key for the EC2_HOST address was found in EC2_KNOWN_HOSTS. Run ssh-keyscan -t ed25519 against exactly the EC2_HOST value (the same name or IP, not another address of the same server), and paste the whole output, which starts with that address."
+            exit 1
+          fi
           printf 'Host server\n  HostName %s\n  User %s\n  IdentityFile ~/.ssh/deploy_key\n  IdentitiesOnly yes\n  StrictHostKeyChecking yes\n  ConnectTimeout 20\n  ServerAliveInterval 15\n' \
             "$EC2_HOST" "$EC2_USER" > ~/.ssh/config
 
