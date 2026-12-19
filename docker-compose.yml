@@ -9,16 +9,21 @@ services:
     # Windows needs APP_USER=0 in .env, because the folders it mounts are not owned by 1000.
     user: "${APP_USER:-1000:1000}"
     ports:
-      # BIND_ADDR=127.0.0.1 (in .env) keeps the app off the network, for use behind a reverse proxy
-      - "${BIND_ADDR:-0.0.0.0}:7860:7860"
+      # Only this computer can reach the app directly. On a public server the caddy service below is the way in; set BIND_ADDR=0.0.0.0 to
+      # reach the app itself from other machines (not for the internet: it has no HTTPS).
+      - "${BIND_ADDR:-127.0.0.1}:7860:7860"
     env_file:
       - .env
     environment:
       - GRADIO_SERVER_NAME=0.0.0.0
+      # Code from the editor runs in the sandbox service, never here, so this container holds the only copy of your keys and data.
+      - SANDBOX_URL=http://sandbox:9000
+      - "SANDBOX_TOKEN=${SANDBOX_TOKEN:?Set SANDBOX_TOKEN in .env to any long random string, for example: openssl rand -hex 24}"
       # Ollama running on the host: override LLM_URL here or in .env
       # - LLM_URL=http://host.docker.internal:11434/v1
     extra_hosts:
       - "host.docker.internal:host-gateway"
+    networks: [default, sandbox]
     volumes:
       # The app reads /app/.env itself, and creates one from the example when it is missing, which would override the settings passed in
       # above. Mounting the real file keeps your settings in force.
@@ -26,10 +31,81 @@ services:
       - ./resume:/app/resume
       - ./sessions:/app/sessions
       - ./data:/app/data  # accounts, history and the problem bank (built on first start)
-    # 1400m suits a 2 GB machine; set MEM_LIMIT=700m on a 1 GB one. Compiling candidates' code is what needs the headroom.
-    mem_limit: ${MEM_LIMIT:-1400m}
+    # Sized for a 2 GB machine together with the sandbox below; raise both on a bigger one.
+    mem_limit: ${MEM_LIMIT:-1000m}
     logging:
       driver: json-file
       options:
         max-size: "10m"
         max-file: "3"
+
+  # Runs the code people write in the editor. It is the same image, started as sandbox/server.py, in a container that has nothing to steal
+  # and nowhere to go: no keys, no databases (the app's folders are not mounted), no internet (its network is internal), a read-only
+  # filesystem, no extra privileges, and caps on memory, processes and CPU. Inside it every run gets its own folder and user id.
+  sandbox:
+    image: ${IMAGE:-prepdeck:local}
+    container_name: prepdeck-sandbox
+    restart: unless-stopped
+    user: "0:0"  # root only to give each run its own user id; the capabilities below are all it keeps
+    init: true  # a small init as process 1, which collects the leftovers of killed runs; without it they pile up as zombies and fill the process table
+    command: ["python", "-m", "sandbox.server"]
+    environment:
+      - "SANDBOX_TOKEN=${SANDBOX_TOKEN:?Set SANDBOX_TOKEN in .env}"
+      - SANDBOX_UID_BASE=20000
+      - SANDBOX_MAX_PARALLEL=${SANDBOX_MAX_PARALLEL:-1}
+    networks: [sandbox]
+    read_only: true
+    tmpfs:
+      - /work:size=256m,mode=0755,exec  # exec: a compiled C or C++ program has to run from here (a tmpfs is no-exec by default)
+      - /tmp:size=64m,mode=1777
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, KILL, SETUID, SETGID]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 512  # a run is held to 128 by its own user id; the rest is for the server and the runs beside it
+    mem_limit: ${SANDBOX_MEM_LIMIT:-640m}
+    memswap_limit: ${SANDBOX_MEM_LIMIT:-640m}  # same as memory: no swap, so a memory hog is killed instead of slowing the machine
+    cpus: ${SANDBOX_CPUS:-1.5}
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # HTTPS in front of the app, for a public server (docker compose --profile public up -d, or COMPOSE_PROFILES=public in .env).
+  # SITE_ADDRESS is the domain name that points at this machine; Caddy gets and renews its certificate by itself.
+  caddy:
+    image: caddy:2-alpine
+    profiles: [public]
+    container_name: prepdeck-caddy
+    restart: unless-stopped
+    depends_on:
+      interviewer:
+        condition: service_healthy
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      - SITE_ADDRESS=${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data  # the certificate: keep it, or every restart asks Let's Encrypt for a new one
+      - caddy_config:/config
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+networks:
+  sandbox:
+    internal: true  # no route to the internet or the host: the app and the sandbox can reach each other, and nothing else
+
+volumes:
+  caddy_data:
+  caddy_config:

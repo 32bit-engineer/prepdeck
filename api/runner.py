@@ -3,6 +3,7 @@
 Test cases are one per line: `twoSum(new int[]{2,7}, 9) => new int[]{0,1}`. Both sides are Java; the left is called on a new Solution().
 On macOS everything runs under sandbox-exec: no network, no reading /Users (so no .env), writes only to a temp dir."""
 
+import base64
 import json
 import os
 import re
@@ -10,10 +11,14 @@ import shutil
 import signal
 import subprocess
 import tempfile
+import threading
+import time
 from pathlib import Path
 from typing import List, Tuple
 
-from api import langs
+import httpx
+
+from api import langs, users
 
 COMPILE_TIMEOUT = 30
 RUN_TIMEOUT = 25
@@ -23,8 +28,15 @@ MAX_OUTPUT = 20_000
 SEP = " => "
 
 
+def sandbox_url() -> str:
+    return os.getenv("SANDBOX_URL", "").rstrip("/")
+
+
 def unavailable_exposed() -> str:
-    """Code from the editor runs on this machine, so it is off when the app can be reached from elsewhere (any language)."""
+    """Code from the editor runs on this machine, so it is off when the app can be reached from elsewhere (any language),
+    unless SANDBOX_URL points at the sandbox service, which runs it somewhere that holds nothing of ours."""
+    if sandbox_url():
+        return ""
     if os.getenv("GRADIO_SERVER_NAME", "127.0.0.1") not in ("127.0.0.1", "localhost") and os.getenv("ALLOW_CODE_RUN") != "1":
         return "Running code is off because the app is exposed beyond localhost. Set ALLOW_CODE_RUN=1 in .env if you trust everyone who can open it."
     return ""
@@ -37,7 +49,74 @@ def unavailable() -> str:
     return unavailable_exposed()
 
 
+MAX_SEND = 6_000_000  # bytes of the working folder sent to the sandbox per run
+RUNS_PER_MINUTE = int(os.getenv("CODE_RUNS_PER_MINUTE", "40"))  # per user; compiling and then running is two of these
+_gate, _running, _recent = threading.Lock(), set(), {}
+
+
+def _admit(who) -> str:
+    """One user must not keep the shared sandbox busy at everyone else's cost: one run at a time each, and a cap per minute."""
+    now = time.time()
+    with _gate:
+        if who in _running:
+            return "Your code is still running. Wait for it to finish before starting another run."
+        hits = [t for t in _recent.get(who, []) if now - t < 60]
+        if len(hits) >= RUNS_PER_MINUTE:
+            _recent[who] = hits
+            return "You are running code too often. Wait a minute and try again."
+        _recent[who] = hits + [now]
+        _running.add(who)
+    return ""
+
+
+def _exec_remote(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
+    who = users.current.get() or 0
+    refused = _admit(who)
+    if refused:
+        return -1, refused
+    try:
+        return _send(cmd, cwd, timeout)
+    finally:
+        with _gate:
+            _running.discard(who)
+
+
+def _send(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
+    """Run the command in the sandbox service: send the folder's files, get the output back, and write back what the command created or
+    changed (a compiler's output is needed by the next step, which is another call)."""
+    base, files, total = Path(cwd), {}, 0
+    for path in base.rglob("*"):
+        if path.is_file() and not path.is_symlink():
+            data = path.read_bytes()
+            total += len(data)
+            if total > MAX_SEND:
+                return -1, "Your code is too large to run here."
+            files[str(path.relative_to(base))] = {"data": base64.b64encode(data).decode(), "exec": os.access(path, os.X_OK)}
+    try:
+        reply = httpx.post(
+            sandbox_url() + "/run", json={"cmd": cmd, "timeout": timeout, "files": files},
+            headers={"X-Sandbox-Token": os.getenv("SANDBOX_TOKEN", "")}, timeout=httpx.Timeout(timeout + 25, connect=5),
+        )
+    except httpx.HTTPError:
+        return -1, "The code runner is not reachable right now. Try again in a moment."
+    if reply.status_code == 503:
+        return -1, "The code runner is busy. Try again in a moment."
+    if reply.status_code != 200:
+        return -1, "The code runner could not run this."
+    result = reply.json()
+    for rel, f in result.get("files", {}).items():
+        target = base.joinpath(*Path(rel).parts)
+        if Path(rel).is_absolute() or ".." in Path(rel).parts or not target.resolve().is_relative_to(base.resolve()):
+            continue  # a name that would land outside this folder
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(base64.b64decode(f["data"]))
+        target.chmod(0o755 if f.get("exec") else 0o644)
+    return int(result["status"]), str(result["output"])
+
+
 def _exec(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
+    if sandbox_url():
+        return _exec_remote(cmd, cwd, timeout)
     if shutil.which("sandbox-exec"):
         q = lambda p: json.dumps(os.path.realpath(p))
         program = cmd[0] if os.path.isabs(cmd[0]) else shutil.which(cmd[0]) or cmd[0]
