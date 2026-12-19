@@ -46,6 +46,24 @@ function post(bridge, act, key, go, first) {
   return true;
 }
 
+// Plan > Import from Excel: the chosen sheet is sent as it is (a content type a form cannot send, so another site cannot post one),
+// and the Plan page then redraws and reports through the usual bridge.
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+document.addEventListener("change", async (e) => {
+  const input = e.target.closest?.("[data-plan-import]");
+  const file = input?.files[0];
+  if (!file) return;
+  input.value = "";
+  let reply;
+  try {
+    const r = await fetch("/plan/import", { method: "POST", credentials: "same-origin", headers: { "Content-Type": XLSX }, body: file });
+    reply = await r.json().catch(() => ({}));
+    if (!r.ok) reply = { error: reply.error || "The sheet could not be imported." };
+  } catch { reply = { error: "The sheet could not be sent. Check your connection and try again." }; }
+  if (reply.error) post("plan_bridge", "import_failed", reply.error);
+  else post("plan_bridge", "imported", String(reply.tasks));
+});
+
 // A page opened inside a tab (a ladder, a list, a Learn topic) is remembered for this browser tab, and reopened after a reload.
 // [view, bridge, the acts that open it, the acts that close it]
 const VIEWS = [

@@ -10,7 +10,7 @@ from api.llm import LLMManager
 from api.models import Router
 from utils.config import Config
 from resources.prompts import prompts
-from api import bank, game, lists
+from api import bank, game, lists, sheet
 from ui.achievements import get_achievements_ui
 from ui.coding import get_problem_solving_ui
 from ui.dashboard import get_dashboard_ui
@@ -114,7 +114,7 @@ def main():
     # One slow model call must never block everyone else: Gradio's default is a single running call per event function for all
     # users, and an unbounded queue. Calls are bounded in api/llm.py (timeouts and slots); here the queue is sized.
     demo.queue(default_concurrency_limit=int(os.getenv("QUEUE_CONCURRENCY", "8")), max_size=int(os.getenv("QUEUE_MAX_SIZE", "64")), api_open=False)
-    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *problem_routes, *roadmap_routes, *account.routes], "middleware": account.middleware}, show_api=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")))
+    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *sheet.routes, *problem_routes, *roadmap_routes, *account.routes], "middleware": account.middleware}, show_api=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")))
 
 
 if __name__ == "__main__":

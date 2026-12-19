@@ -1,5 +1,7 @@
 """Models tab: which model runs each interview type, and how often old problems come back."""
 
+import html
+
 import gradio as gr
 
 from api import db, models
@@ -8,14 +10,23 @@ from resources.data import interview_types
 from utils.errors import APIError
 
 
-def test_model(router: Router, spec: str) -> str:
+def test_model(router: Router, spec: str) -> tuple[bool, str]:
+    """(worked, message). Never raises: whatever goes wrong, the person who pressed Test gets told."""
+    if not spec:
+        return False, "Pick a model first."
     if models.to_spec(spec) == models.SAME:
-        return "Grading will use each interview's own model."
+        return True, "Grading will use each interview's own model."
     try:
         router.get(spec)
-        return f"{models.label(models.to_spec(spec))} is reachable."
+        return True, f"{models.label(models.to_spec(spec))} is reachable."
     except APIError as e:
-        return f"Not reachable: {e}"
+        return False, f"Not reachable: {e}"
+    except Exception as e:  # a slow or odd answer from the model server is still an answer
+        return False, f"Not reachable: {type(e).__name__}: {str(e)[:200]}"
+
+
+def say(text: str, kind: str = "") -> str:
+    return f'<p class="{kind}">{html.escape(text)}</p>' if text else ""
 
 
 def get_models_ui(router: Router) -> None:
@@ -23,7 +34,7 @@ def get_models_ui(router: Router) -> None:
         gr.HTML('<div class="page"><div class="page-head"><h1>Models</h1><p>Changes save immediately and apply to the next interview. '
                 'Local models come from Ollama or LM Studio; cloud models appear once their API key is in <code>.env</code>.</p></div></div>')
         with gr.Column(elem_id="models_page"):
-            status = gr.Markdown(elem_id="models_status")
+            status = gr.HTML(elem_id="models_status")
             dropdowns = []
 
             def row(label: str, type_: str) -> None:
@@ -37,10 +48,16 @@ def get_models_ui(router: Router) -> None:
                         return ""
                     spec = models.to_spec(spec)
                     db.set_setting(f"model.{type_}", spec)
-                    return f"Saved: {models.label(spec)}"
+                    return say(f"Saved: {models.label(spec)}", "ok")
 
                 dd.input(save, inputs=[dd], outputs=[status])
-                test.click(lambda spec: test_model(router, spec), inputs=[dd], outputs=[status])
+
+                def check(spec):
+                    ok, message = test_model(router, spec)
+                    (gr.Info if ok else gr.Warning)(message, duration=6)  # a toast, so it is seen wherever the page is scrolled to
+                    return say(message, "ok" if ok else "bad")
+
+                test.click(check, inputs=[dd], outputs=[status])
                 dropdowns.append(dd)
 
             with gr.Group(elem_classes=["settings-card"]):
