@@ -3,9 +3,9 @@
 
 import json
 import logging
-from typing import Callable, Dict, Generator, List, Tuple
+from typing import Callable, Dict, Generator, List, Optional, Tuple
 
-from api.llm import COACH_REMINDER, NOTES_MARK, SIM_MARK, bounded
+from api.llm import NOTES_MARK, SIM_MARK, bounded, reminder_for
 from utils.errors import APIError
 
 MAX_ROUNDS = 4  # model calls per candidate message; the last one is not allowed to call tools, so a reply always comes out
@@ -20,7 +20,7 @@ You are an agent with tools. Use them to check facts, never to help:
 - run_tests: runs their current code on the test cases they can see. Use it when they claim it works or ask whether it passes. Never reveal expected values, failing inputs or the fix; say only whether it passed and, if not, ask them to trace an input of their own.
 - time_left: use it to pace the interview; move them on or wrap up when time is short.
 - take_note: record a private note for the final grading after each meaningful signal: the approach they stated, a wrong claim, a bug, a missed edge case, a hint you gave and how big it was. Use this instead of writing a #NOTES# section.
-Call a tool only when the answer changes what you say next. Your reply to the candidate is still at most 2 short sentences, and it never mentions tools or notes."""
+Call a tool only when the answer changes what you say next. Your reply to the candidate keeps to the length and style rules above, and it never mentions tools or notes."""
 
 Tools = Dict[str, Tuple[str, Dict[str, str], Callable[..., str]]]  # name -> (description, {param: description}, function)
 
@@ -92,12 +92,12 @@ def _openai(llm, messages, tools: Tools, max_tokens: int) -> Generator[str, None
             kw["messages"].append({"role": "tool", "tool_call_id": c.id, "content": call(tools, c.function.name, args)})
 
 
-def chat(llm, chat_history: List[Dict[str, str]], tools: Tools) -> Generator[str, None, None]:
+def chat(llm, chat_history: List[Dict[str, str]], tools: Tools, code: Optional[str] = None) -> Generator[str, None, None]:
     """The interviewer's reply to the latest candidate message, as text chunks. Private notes come last, after #NOTES#, like in the plain chat."""
-    messages = llm.compact_history(chat_history)
+    messages = llm.compact_history(chat_history, code)
     messages[0] = {"role": "system", "content": messages[0]["content"] + RULES}
     if messages[-1]["role"] == "user":
-        messages[-1] = {"role": "user", "content": messages[-1]["content"] + COACH_REMINDER}
+        messages[-1] = {"role": "user", "content": messages[-1]["content"] + reminder_for(messages[0]["content"])}
     notes: List[str] = []
 
     def take_note(text: str) -> str:
@@ -116,7 +116,7 @@ def chat(llm, chat_history: List[Dict[str, str]], tools: Tools) -> Generator[str
         if spoke or (isinstance(e, APIError) and ("in time" in str(e) or "busy" in str(e))):
             raise
         logging.warning(f"Agent turn failed ({e}); answering without tools")
-        yield from llm.chat(chat_history)
+        yield from llm.chat(chat_history, code)
         return
     if not spoke:
         yield "Go on, I'm listening."

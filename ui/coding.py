@@ -16,7 +16,7 @@ from utils.ui import add_candidate_message, add_interviewer_message, fence_code
 from api import bank, langs, runlang, db, lists, models, runner, saved, workspace
 from api.diagram import with_diagram
 from api import agent
-from api.llm import CODE_MARK, NOTES_MARK
+from api.llm import CODE_MARK, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK
 from api.models import Router
 from utils.errors import APIError
 from api.llm import LLMManager
@@ -82,7 +82,7 @@ def send_request(
     chat_display.append([None, ""])
 
     text_chunks = []
-    reply = agent.chat(llm, chat_history, tools) if tools else llm.chat(chat_history)
+    reply = agent.chat(llm, chat_history, tools, code) if tools else llm.chat(chat_history, code)
 
     chat_history.append({"role": "assistant", "content": ""})
 
@@ -318,6 +318,14 @@ def with_language(history: list, lang: str) -> list:
     return [first, *history[1:]]
 
 
+def with_mode(history: list, mode: str) -> list:
+    """Tell the model what kind of session this is: a strict interview that is graded, or practice with a coach. Put on before with_language."""
+    if not history or SIM_MARK in history[0]["content"]:  # the timed LLD assistant has its own, narrower rules
+        return history
+    first = {**history[0], "content": history[0]["content"].split(MODE_MARK)[0] + (PRACTICE_NOTE if mode == "practice" else INTERVIEW_NOTE)}
+    return [first, *history[1:]]
+
+
 def begin_attempt(ctx, description, router: Router):
     llm = router.get(ctx["model"])
     lang = langs.norm(ctx.get("lang")) if code_langs(ctx["type"]) else "java"  # the language picked in the editor, set by start_attempt
@@ -327,7 +335,7 @@ def begin_attempt(ctx, description, router: Router):
         last = db.query("SELECT code FROM submissions WHERE attempt_id = ? ORDER BY id DESC LIMIT 1", a["id"])
         code = a["code"] or (last[0]["code"] if last else starter_for(a["problem_id"]))
         saved_chat = db.query("SELECT role, content FROM messages WHERE attempt_id = ? ORDER BY id", a["id"])
-        bot = with_language(llm.init_bot(description, ctx["type"]), lang) + saved_chat
+        bot = with_language(with_mode(llm.init_bot(description, ctx["type"]), ctx.get("mode", "practice")), lang) + saved_chat
         return {**ctx, "problem_id": a["problem_id"], "attempt_id": a["id"], "deadline": 0, "lang": lang}, bot, code, code
     if ctx["problem_id"] is None:
         # the problem is stored with a Java starter (what Java, the history and Reset code use); another language gets its own, made once
@@ -348,7 +356,7 @@ def begin_attempt(ctx, description, router: Router):
     if code_langs(ctx["type"]):
         db.set_setting("code.lang", lang)
     limited = ctx.get("minutes") and ctx["type"] == "lld"
-    return ctx, with_language(llm.init_bot(description, "lld_sim" if limited else ctx["type"]), lang), code, code
+    return ctx, with_language(with_mode(llm.init_bot(description, "lld_sim" if limited else ctx["type"]), ctx.get("mode", "interview")), lang), code, code
 
 
 CLOSED = ("This interview was closed because it sat idle or its time ran out. Your chat, code and test cases are saved. "
@@ -393,6 +401,21 @@ def exit_practice(code, diagram, chat_history, ctx):
         db.close_attempt(ctx["attempt_id"])
         gr.Info("Saved. You can pick this problem up again from History.")
     return ""
+
+
+def practice_feedback(description, code, diagram, chat_history, ctx, router: Router):
+    """A review at the end of a practice session, in the Feedback panel. It is not a grade, and nothing is marked finished."""
+    code = with_diagram(code, diagram)
+    starter = (ctx.get("starters") or {}).get(ctx.get("lang", "java"), "")
+    if not any(m["role"] == "user" for m in chat_history) and (not code.strip() or code.strip() == starter.strip()):
+        yield "There is nothing to review yet. Write some code, or ask the coach something, then ask for feedback."
+        return
+    db.touch(ctx["attempt_id"], code)
+    try:
+        yield from (db.unfence(r) for r in router.get(models.grader_for(ctx["model"])).practice_review(
+            description + db.judge_note(ctx["attempt_id"], code), chat_history, code))
+    except APIError as e:
+        yield f"**The review could not be written.** Your work is saved.\n\n{e}"
 
 
 def interviewer_tools(code: str, ctx) -> agent.Tools:
@@ -508,7 +531,7 @@ def finish_interview(description, code, previous_code, chat_history, ctx, diagra
         if group:
             stream = router.get(grader).grade_interview(sections, types.pop() if len(types) == 1 else "custom", ctx["planned"])
         else:
-            stream = router.get(grader).end_interview(description + timing_note(ctx) + db.judge_note(ctx["attempt_id"], code), chat_history, ctx["type"])
+            stream = router.get(grader).end_interview(description + timing_note(ctx) + db.judge_note(ctx["attempt_id"], code), chat_history, ctx["type"], code=code)
         for feedback in stream:
             feedback = db.unfence(feedback)
             yield feedback
@@ -772,6 +795,7 @@ def get_problem_solving_ui(
 
             with gr.Row(elem_id="session_bar"):
                 next_btn = gr.Button("Next problem", size="sm", interactive=False, visible=False, elem_id="next_btn", min_width=80, scale=0)
+                review_btn = gr.Button("Get feedback", size="sm", visible=False, elem_id="review_btn", min_width=80, scale=0)
                 exit_btn = gr.Button("Save and exit", size="sm", visible=False, elem_id="exit_btn", min_width=80, scale=0)
                 end_btn = gr.Button("End the interview", size="sm", interactive=False, variant="stop", elem_id="end_btn", min_width=80, scale=0)
 
@@ -981,6 +1005,10 @@ def get_problem_solving_ui(
             fn=None, js="() => window.goBack()"
         )
 
+        ctx.change(fn=lambda c: gr.update(visible=(c or {}).get("mode") == "practice" and bool((c or {}).get("attempt_id"))), inputs=[ctx], outputs=[review_btn], show_progress="hidden", queue=False)
+        review_btn.click(fn=lambda: gr.update(visible=True), outputs=[feedback_acc], queue=False).then(
+            fn=partial(practice_feedback, router=router), inputs=[description, code, diagram_xml, chat_history, ctx], outputs=[feedback]
+        ).then(fn=None, js="() => document.getElementById('feedback')?.scrollIntoView({ behavior: 'smooth', block: 'start' })")
         ctx.change(fn=lambda c: (c or {}).get("mode", ""), inputs=[ctx], outputs=[session_mode], show_progress="hidden", queue=False)
         ctx.change(fn=list_button, inputs=[ctx], outputs=[list_btn], show_progress="hidden", queue=False)
         ctx.change(fn=problem_extras, inputs=[ctx], outputs=[problem_extra], show_progress="hidden", queue=False)

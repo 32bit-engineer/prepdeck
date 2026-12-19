@@ -12,7 +12,7 @@ def fresh_db(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
 
 
-router = SimpleNamespace(get=lambda spec: SimpleNamespace(init_bot=lambda d, t: [{"role": "system", "content": t}], get_starter_code=lambda d, t: ("", "")))
+router = SimpleNamespace(get=lambda spec: SimpleNamespace(init_bot=lambda d, t: [{"role": "system", "content": t + (" deliberately limited assistant" if t == "lld_sim" else "")}], get_starter_code=lambda d, t: ("", "")))
 
 
 @pytest.mark.parametrize("type_,timed,limited", [("lld", True, True), ("lld", False, False), ("coding", True, False)])
@@ -22,7 +22,8 @@ def test_only_a_timed_lld_interview_gets_the_limited_assistant(type_, timed, lim
     ctx = coding.prepare_interview(type_, "Easy", "x", None, timed, 30, router)
     assert ctx["chat_model"] == ("sim" if limited else "main")
     ctx, history_, _, _ = coding.begin_attempt(ctx, "Problem", router)
-    assert history_[0]["content"] == ("lld_sim" if limited else type_)
+    assert history_[0]["content"].startswith("lld_sim" if limited else type_)
+    assert (coding.MODE_MARK in history_[0]["content"]) != limited  # the timed assistant keeps its own rules; every other session is told its mode
     assert bool(ctx["deadline"]) == timed
 
 
