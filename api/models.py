@@ -10,6 +10,7 @@ from typing import Dict, List, Tuple
 from api import db
 from api.llm import LLMManager
 from resources.prompts import prompts
+from utils.config import reach_host
 from utils.errors import APIError
 
 # provider -> (label, LLM_TYPE, url, key env var, suggested models)
@@ -32,7 +33,7 @@ SAME = "same"
 def local_url(provider: str) -> str:
     env_url = os.getenv("LLM_URL", "")
     port = {"ollama": ":11434", "lmstudio": ":1234"}[provider]
-    return env_url if port in env_url else LOCAL[provider][1]  # keeps host.docker.internal working
+    return reach_host(env_url if port in env_url else LOCAL[provider][1])  # in a container, the host's own server
 
 
 def installed(provider: str) -> List[str]:

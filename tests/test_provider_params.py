@@ -269,3 +269,25 @@ def test_openai_sdk_accepts_built_kwargs(monkeypatch):
         m = make(monkeypatch, "OPENAI_API", url, model)
         kw, _ = run_openai(m)
         assert set(kw) <= sig, set(kw) - sig
+
+
+# ---- a model server on the same machine, reached from inside a container ----
+
+@pytest.mark.parametrize("url,expected", [
+    ("http://localhost:11434/v1", "http://host.docker.internal:11434/v1"),
+    ("http://127.0.0.1:1234/v1", "http://host.docker.internal:1234/v1"),
+    ("http://localhost/v1", "http://host.docker.internal/v1"),
+    ("https://api.openai.com/v1", "https://api.openai.com/v1"),
+    ("http://ollama:11434/v1", "http://ollama:11434/v1"),  # another container or machine is left alone
+    ("", ""),
+])
+def test_in_a_container_localhost_means_the_host(monkeypatch, url, expected):
+    from utils.config import reach_host
+    monkeypatch.setattr("utils.config.os.path.exists", lambda p: p == "/.dockerenv")
+    assert reach_host(url) == expected
+
+
+def test_outside_a_container_urls_are_untouched(monkeypatch):
+    from utils.config import reach_host
+    monkeypatch.setattr("utils.config.os.path.exists", lambda p: False)
+    assert reach_host("http://localhost:11434/v1") == "http://localhost:11434/v1"

@@ -96,7 +96,7 @@ jobs:
             [ -n "${!name}" ] || missing="$missing $name"
           done
           if [ -n "$missing" ]; then
-            echo "::error title=Deploy secrets are missing::Empty or not found:$missing. Add each one as a secret (not a variable) under Settings, Secrets and variables, Actions, either on the repository or on the 'production' environment, spelled exactly like this. See 'Deploy to a server' in the README."
+            echo "::error title=Deploy secrets are missing::Empty or not found:$missing. Add each one as a secret (not a variable) under Settings, Secrets and variables, Actions, either on the repository or on the 'production' environment, spelled exactly like this. See docs/deployment.md."
             exit 1
           fi
 

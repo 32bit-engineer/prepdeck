@@ -11,7 +11,7 @@ services:
     ports:
       # Only this computer can reach the app directly. On a public server the caddy service below is the way in; set BIND_ADDR=0.0.0.0 to
       # reach the app itself from other machines (not for the internet: it has no HTTPS).
-      - "${BIND_ADDR:-127.0.0.1}:7860:7860"
+      - "${BIND_ADDR:-127.0.0.1}:${HOST_PORT:-7860}:7860"  # HOST_PORT: the port on this machine, if 7860 is taken. The app inside always uses 7860
     env_file:
       - .env
     environment:
@@ -19,8 +19,7 @@ services:
       # Code from the editor runs in the sandbox service, never here, so this container holds the only copy of your keys and data.
       - SANDBOX_URL=http://sandbox:9000
       - "SANDBOX_TOKEN=${SANDBOX_TOKEN:?Set SANDBOX_TOKEN in .env to any long random string, for example: openssl rand -hex 24}"
-      # Ollama running on the host: override LLM_URL here or in .env
-      # - LLM_URL=http://host.docker.internal:11434/v1
+      # A model server on the host (Ollama, LM Studio) is reachable at localhost in .env: the app maps that to the host by itself in a container.
     extra_hosts:
       - "host.docker.internal:host-gateway"
     networks: [default, sandbox]

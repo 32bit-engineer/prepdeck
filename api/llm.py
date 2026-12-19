@@ -200,7 +200,7 @@ def reminder_for(system: str) -> str:
 
 def clip_code(text: str, limit: int = 0) -> str:
     """Their code, whole unless it is huge; then the start and the end, with a line saying how much is missing."""
-    limit = limit or _env_int("CODE_MAX_CHARS", 24000)
+    limit = limit or _env_int("CODE_LIMIT_CHARS", 24000)  # a new name: older .env files set CODE_MAX_CHARS=4000, far too little for several files
     if len(text) <= limit:
         return text
     head, tail = limit * 2 // 3, limit // 3
