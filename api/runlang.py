@@ -188,7 +188,7 @@ def _prelude(code: str, lang: str, always: bool = False) -> str:
 
 
 def _cc(lang: str) -> List[str]:
-    return [tool(lang), *(["-std=c++17"] if lang == "cpp" else ["-std=c11"]), "-O1", "-w", "-include", "prelude.h"]
+    return [tool(lang), *(["-std=c++17"] if lang == "cpp" else ["-std=gnu11"]), "-O1", "-w", "-include", "prelude.h"]
 
 
 def _cstr(s: str) -> str:
