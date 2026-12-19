@@ -137,7 +137,13 @@
     if (!shown) return;
     bar.style.top = Math.round(r.top + (r.height - 32) / 2) + "px";
     bar.style.right = Math.round(window.innerWidth - r.right + 34) + "px";
+    bar.style.visibility = r.bottom < 0 || r.top > window.innerHeight ? "hidden" : "";  // not floating over other content once its title bar has scrolled away
   };
+  // The bar is fixed to the window, so it has to follow every scroll and resize, not wait for the timer (it lagged and slid along the page).
+  let queued = false;
+  const follow = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; placeBar(); }); } };
+  addEventListener("scroll", follow, { capture: true, passive: true });
+  addEventListener("resize", follow);
   setInterval(placeBar, 200);
   setInterval(() => {
     const ide = document.getElementById("ide");

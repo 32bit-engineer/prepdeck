@@ -173,7 +173,9 @@ footer { display: none !important; }
 .model-row { align-items: center !important; gap: 0.75rem !important; padding: 0.25rem 0; background: transparent !important; }
 .model-row .wrap-inner { background: var(--surface-3); border-radius: 8px; }
 #models_status { min-height: 1.25rem; }
-#models_status p { font-size: 0.8125rem; color: var(--muted) !important; }
+#models_status p { margin: 0; font-size: 0.8125rem; color: var(--muted) !important; }
+#models_status p.ok { color: var(--ok-text) !important; }
+#models_status p.bad { color: var(--red-text) !important; }
 
 /* ---- interview workspace ---- */
 body[data-view=session] #main_tabs > .tabitem:has(#ide:not(.hide)) { padding: 0.5rem !important; }
@@ -562,6 +564,10 @@ html[data-nav-collapsed] #interview_timer { left: 0.25rem; width: 3rem; font-siz
 .page .today-card p { margin: 0 !important; font-size: 0.875rem; }
 .gradio-container .today-card a.cta { margin: 0; }
 .page .plan-foot, .page .quiz-foot { display: flex; justify-content: flex-end; }
+.page .plan-foot { gap: 0.5rem; align-items: center; flex-wrap: wrap; }
+.page :is(a, label).ghost { display: inline-flex; align-items: center; height: 2rem; padding: 0 0.75rem; border-radius: 8px; cursor: pointer; font-size: 0.75rem; font-weight: 500; color: var(--muted); border: 1px solid var(--line); text-decoration: none; }
+.page :is(a, label).ghost:hover { color: var(--text); background: var(--surface-3); }
+.page .plan-import-row { display: flex; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin: 0 0 1rem; font-size: 0.8125rem; color: var(--muted); }
 
 /* the year */
 .page .activity { display: flex; flex-direction: column; gap: 1.25rem; }
