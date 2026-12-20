@@ -49,6 +49,8 @@
     document.querySelectorAll("iframe.reader").forEach((f) => reader(f, get() === "light"));
   };
   new MutationObserver(mount).observe(document.documentElement, { childList: true, subtree: true });
+  // opening another topic swaps srcdoc on the same iframe, which adds no node, so watch that attribute too (reader() only writes on a change, so no loop)
+  new MutationObserver((ms) => ms.forEach((m) => reader(m.target, get() === "light"))).observe(document.documentElement, { attributes: true, attributeFilter: ["srcdoc"], subtree: true });
   addEventListener("DOMContentLoaded", () => { apply(get()); mount(); });
 
   // Gradio re-scopes every rule inside a media query to the page wrapper, so media queries cannot reach what sits outside it (the sidebar
