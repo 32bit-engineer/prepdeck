@@ -62,7 +62,7 @@ def test_problem_extras_show_tags_and_earlier_solves():
     db.add_submission(first, "code", "Accepted 5/5")
     second = db.add_attempt(pid, "m")
     out = coding.problem_extras({"attempt_id": second, "problem_id": pid})
-    assert "Already solved" in out and "Previous attempts" in out
+    assert "Already solved" in out and "Previous attempts" not in out  # they live under the Submissions tab
     assert coding.problem_extras({}) == ""
 
 

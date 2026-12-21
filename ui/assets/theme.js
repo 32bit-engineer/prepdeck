@@ -1,6 +1,8 @@
 // Dark / light theme: remembered per browser, applied before the page paints, switched from the sidebar.
 (() => {
   const KEY = "theme", root = document.documentElement;
+  // phones get the tablet layout, scaled to fit, until there is a real phone layout
+  if (Math.min(screen.width, screen.height) < 600) document.querySelector("meta[name=viewport]")?.setAttribute("content", "width=820");
   const get = () => { try { return localStorage.getItem(KEY) === "light" ? "light" : "dark"; } catch { return "dark"; } };
   let button = null;
   // line icons in the sidebar's own style (stroke follows the text colour, so both themes and hover states just work)

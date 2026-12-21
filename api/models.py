@@ -1,5 +1,6 @@
 """Which model runs which interview type. A model is identified as '<provider>:<model name>'."""
 
+import hashlib
 import json
 import os
 import re
@@ -7,8 +8,8 @@ import urllib.request
 from types import SimpleNamespace
 from typing import Dict, List, Tuple
 
-from api import db
-from api.llm import LLMManager
+from api import db, keys, users
+from api.llm import LLMManager, PromptManager
 from resources.prompts import prompts
 from utils.config import reach_host
 from utils.errors import APIError
@@ -28,6 +29,21 @@ LOCAL = {
 }
 ENV_DEFAULT = "env:default"
 SAME = "same"
+NEED_KEY = "Add your own LLM API key on the Models page to use AI features."
+
+
+def my_providers() -> List[str]:
+    """Outside self-hosting: the providers the signed-in user has saved a usable key for."""
+    uid = users.current.get()
+    return [k["provider"] for k in keys.saved(uid) if k["ok"] and k["provider"] in CLOUD] if uid else []
+
+
+def has_ai() -> bool:
+    return not users.is_guest() and (keys.self_host() or bool(my_providers()))
+
+
+def usable(spec: str) -> bool:
+    return keys.self_host() or spec.partition(":")[0] in my_providers()
 
 
 def local_url(provider: str) -> str:
@@ -50,6 +66,8 @@ def label(spec: str) -> str:
     if spec == SAME:
         return "Same model as the interviewer"
     if spec == ENV_DEFAULT:
+        if not keys.self_host():
+            return "Default (your first saved key)" if has_ai() else "Default (no AI key)"
         return f"Default from .env · {os.getenv('LLM_NAME', 'not set')}"
     if provider in LOCAL:
         if name.endswith(("-cloud", ":cloud")):
@@ -63,7 +81,7 @@ def label(spec: str) -> str:
 def to_spec(value: str) -> str:
     """Inverse of label(). gr.Dropdown(allow_custom_value=True) sends back the displayed label on blur, not the value."""
     value = re.sub(r"^[^\w]+", "", value)  # labels saved by older versions started with an emoji
-    if value.startswith("Default from .env"):
+    if value.startswith(("Default from .env", "Default (")):
         return ENV_DEFAULT
     if value == label(SAME):
         return SAME
@@ -76,6 +94,8 @@ def to_spec(value: str) -> str:
 
 
 def choices() -> List[Tuple[str, str]]:
+    if not keys.self_host():  # only what the user's own keys can run: never the server's keys, never a model on the server
+        return [(label(s), s) for s in (f"{p}:{m}" for p in my_providers() for m in CLOUD[p][4])]
     specs = [f"{p}:{m}" for p in LOCAL for m in installed(p)]
     for p, (_, _, _, key, names) in CLOUD.items():
         if os.getenv(key):
@@ -85,6 +105,8 @@ def choices() -> List[Tuple[str, str]]:
 
 def default_for(type_: str) -> str:
     specs = [s for _, s in choices()]
+    if not keys.self_host():  # the user's own first model; the sentinel while they have none
+        return specs[0] if specs else ENV_DEFAULT
     if type_ in ("coding", "lld_sim"):
         return next((s for s in specs if s.startswith("ollama:")), ENV_DEFAULT)
     if type_ in ("lld", "system_design"):
@@ -93,15 +115,26 @@ def default_for(type_: str) -> str:
 
 
 def assigned(type_: str) -> str:
-    return to_spec(db.get_setting(f"model.{type_}", "")) or default_for(type_)
+    spec = to_spec(db.get_setting(f"model.{type_}", ""))
+    return spec if spec and usable(spec) else default_for(type_)
 
 
 def grader_for(interview_model: str) -> str:
     """The model that writes the debrief and score. Defaults to a cloud model when a key is set: small local models grade too generously."""
     spec = to_spec(db.get_setting("model.grading", ""))
-    if not spec:
+    if not spec or (spec != SAME and not usable(spec)):
         spec = next((s for _, s in choices() if s.partition(":")[0] in CLOUD), SAME)
     return interview_model if spec == SAME else spec
+
+
+class Offline(LLMManager):
+    """Stands in when the user has no key, for the parts that work without one: prompts are still built, a model call says why not."""
+
+    def __init__(self):
+        self.prompt_manager, self.provider, self.max_tokens_chat = PromptManager(prompts), "none", 0
+
+    def get_text(self, messages, stream=None, max_tokens=None):
+        raise APIError(NEED_KEY)
 
 
 class Router:
@@ -109,25 +142,47 @@ class Router:
         self.default = default
         self._cache: Dict[str, LLMManager] = {}
 
+    def maybe(self, spec: str) -> LLMManager:
+        """get(), except that a user without a key gets the offline stand-in instead of an error."""
+        return self.get(spec) if has_ai() else Offline()
+
     def get(self, spec: str) -> LLMManager:
         spec = to_spec(spec)
+        if users.is_guest():  # never the server's models for someone who is not signed in
+            raise APIError("Sign in to use AI features.")
+        own = not keys.self_host()
         if spec == ENV_DEFAULT:
-            return self.default
-        if spec not in self._cache:
-            provider, _, name = spec.partition(":")
-            if not name or provider not in {**CLOUD, **LOCAL}:
-                raise APIError(f"'{spec}' is not a valid model. Use provider:model, e.g. ollama:qwen2.5:7b-instruct")
+            if not own:
+                return self.default
+            if not my_providers():
+                raise APIError(NEED_KEY)
+            spec = choices()[0][1]
+        provider, _, name = spec.partition(":")
+        if not name or provider not in {**CLOUD, **LOCAL}:
+            raise APIError(f"'{spec}' is not a valid model. Use provider:model, e.g. ollama:qwen2.5:7b-instruct")
+        cached = spec
+        if own:
+            uid = users.current.get()
+            if provider not in CLOUD:
+                raise APIError(f"{label(spec)} is not available on this site. {NEED_KEY}")
+            key = keys.get(uid, provider) if uid else ""
+            if not key:
+                raise APIError(NEED_KEY)
+            cached = f"{spec}#{hashlib.sha256(key.encode()).hexdigest()}"  # one client per key, so users never share one
+        if cached not in self._cache:
             if provider in LOCAL:
                 type_, url, key = "OPENAI_API", local_url(provider), provider
             else:
                 _, type_, url, key_var, _ = CLOUD[provider]
-                key = os.getenv(key_var)
+                key = key if own else os.getenv(key_var)
                 if not key:
                     raise APIError(f"{key_var} is empty in .env. Add it, or pick another model in the Models tab.")
+            if len(self._cache) >= 200:
+                self._cache.clear()
             config = SimpleNamespace(llm=SimpleNamespace(type=type_, url=url, name=name, key=key))
-            self._cache[spec] = LLMManager(config, prompts)
-        llm = self._cache[spec]
+            self._cache[cached] = LLMManager(config, prompts)
+        llm = self._cache[cached]
         if not llm.status:
-            del self._cache[spec]  # so the next try re-checks, e.g. after starting Ollama
+            self._cache.pop(cached, None)  # so the next try re-checks, e.g. after starting Ollama
             raise APIError(f"Can't reach {label(spec)}. Check it's running / the key is valid, or pick another model in the Models tab.")
         return llm

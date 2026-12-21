@@ -38,6 +38,20 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE TABLE IF NOT EXISTS submissions (
     id INTEGER PRIMARY KEY, attempt_id INTEGER NOT NULL REFERENCES attempts(id),
     created_at REAL NOT NULL, code TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS solutions (problem_id INTEGER NOT NULL, lang TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (problem_id, lang));
+-- tested solutions of problem-bank questions, kept in the shared database so they are written once for everyone
+CREATE TABLE IF NOT EXISTS bank_solutions (slug TEXT NOT NULL, lang TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (slug, lang));
+-- solutions users chose to publish for a problem-bank question; shared database, one per user, problem and language
+CREATE TABLE IF NOT EXISTS community_solutions (
+    id INTEGER PRIMARY KEY, slug TEXT NOT NULL, lang TEXT NOT NULL, user_id INTEGER NOT NULL, created REAL NOT NULL,
+    title TEXT NOT NULL, notes TEXT NOT NULL, code TEXT NOT NULL, UNIQUE (slug, lang, user_id));
+-- pictures uploaded for those posts
+CREATE TABLE IF NOT EXISTS community_images (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created REAL NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL);
+-- usernames people gave up: held for them, so nobody else can pass as them
+CREATE TABLE IF NOT EXISTS old_usernames (name TEXT PRIMARY KEY COLLATE NOCASE, user_id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS follows (follower INTEGER NOT NULL, followed INTEGER NOT NULL, PRIMARY KEY (follower, followed));
+-- one row per visitor and day, so reloading a page does not count twice
+CREATE TABLE IF NOT EXISTS profile_views (user_id INTEGER NOT NULL, viewer_id INTEGER NOT NULL, day TEXT NOT NULL, PRIMARY KEY (user_id, viewer_id, day));
 CREATE TABLE IF NOT EXISTS feed_items (
     url TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, rank REAL NOT NULL, data TEXT NOT NULL);
 -- posts already judged and turned down, so the next refresh does not fetch and judge them again
@@ -52,6 +66,7 @@ CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UN
 CREATE TABLE IF NOT EXISTS refresh_tokens (hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL, used REAL);
 CREATE TABLE IF NOT EXISTS otps (email TEXT NOT NULL, purpose TEXT NOT NULL, hash TEXT NOT NULL, expires REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent REAL NOT NULL, PRIMARY KEY (email, purpose));
 CREATE TABLE IF NOT EXISTS llm_usage (day TEXT NOT NULL, user_id INTEGER NOT NULL, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
+CREATE TABLE IF NOT EXISTS llm_keys (user_id INTEGER NOT NULL, provider TEXT NOT NULL, sealed TEXT NOT NULL, tail TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY (user_id, provider));
 CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY, at REAL NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, score REAL);
 CREATE TABLE IF NOT EXISTS plans (
     id INTEGER PRIMARY KEY, goal TEXT NOT NULL, target TEXT NOT NULL, minutes INTEGER NOT NULL, weekdays TEXT NOT NULL);
@@ -70,13 +85,15 @@ CREATE INDEX IF NOT EXISTS idx_submissions_attempt ON submissions(attempt_id);
 """
 
 # columns added after the first release; existing databases get them on first connect
-ADDED_COLUMNS = [("problems", "tests", "TEXT NOT NULL DEFAULT ''"), ("submissions", "verdict", "TEXT NOT NULL DEFAULT ''"), ("problems", "bank_slug", "TEXT NOT NULL DEFAULT ''"), ("plans", "brief", "TEXT NOT NULL DEFAULT ''"), ("plans", "outline", "TEXT NOT NULL DEFAULT ''"),
+ADDED_COLUMNS = [("problems", "tests", "TEXT NOT NULL DEFAULT ''"), ("submissions", "verdict", "TEXT NOT NULL DEFAULT ''"), ("submissions", "lang", "TEXT NOT NULL DEFAULT ''"), ("users", "username", "TEXT NOT NULL DEFAULT ''"), ("users", "username_changed", "REAL NOT NULL DEFAULT 0"), ("users", "about", "TEXT NOT NULL DEFAULT ''"), ("users", "profile", "TEXT NOT NULL DEFAULT ''"), ("users", "avatar", "TEXT NOT NULL DEFAULT ''"), ("problems", "bank_slug", "TEXT NOT NULL DEFAULT ''"), ("plans", "brief", "TEXT NOT NULL DEFAULT ''"), ("plans", "outline", "TEXT NOT NULL DEFAULT ''"),
     # mode: interview (graded) or practice. status: active, finished or expired (closed for being idle or out of time)
     ("attempts", "mode", "TEXT NOT NULL DEFAULT 'interview'"), ("attempts", "status", "TEXT NOT NULL DEFAULT 'finished'"),
     ("attempts", "last_active", "REAL"), ("attempts", "code", "TEXT NOT NULL DEFAULT ''"), ("attempts", "interview_id", "INTEGER"), ("attempts", "lang", "TEXT NOT NULL DEFAULT 'java'")]
 
 # Indexes on columns that were added after the first release (so they cannot sit in SCHEMA) and on the ones every page filters by.
 INDEXES = """
+-- '' is an account that has not chosen one yet
+CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username COLLATE NOCASE) WHERE username != '';
 CREATE INDEX IF NOT EXISTS idx_attempts_interview ON attempts(interview_id);
 CREATE INDEX IF NOT EXISTS idx_attempts_started ON attempts(started_at);
 CREATE INDEX IF NOT EXISTS idx_problems_slug ON problems(bank_slug);
@@ -99,12 +116,34 @@ def db_path(shared: bool = False) -> str:
     if os.getenv("DB_PATH"):
         return os.environ["DB_PATH"]
     uid = None if shared else users.current.get()
+    if uid and users.is_guest(uid):
+        return str(DATA / "guests" / f"{uid[len(users.GUEST):]}.db")
     return str(DATA / "users" / f"{uid}.db") if uid else str(DATA / "interviews.db")
+
+
+GUEST_DBS = 300  # visitors who are not signed in, at once
+GUEST_TTL = 86400  # seconds a visitor's database is kept after its last write
+GUEST_PAGES = 2048  # 8 MB each: browsing needs far less, and nobody gets to fill the disk
+
+
+def _make_room(folder: Path) -> None:
+    """Before a new visitor's database: drop the stale ones, and the oldest when there are still too many."""
+    files = sorted(folder.glob("*.db"), key=lambda p: p.stat().st_mtime)
+    old = [p for p in files if time.time() - p.stat().st_mtime > GUEST_TTL]
+    for p in old + files[len(old):max(len(old), len(files) - GUEST_DBS + 1)]:
+        for name in (p, Path(f"{p}-wal"), Path(f"{p}-shm")):
+            name.unlink(missing_ok=True)
+        _ready.discard(str(p))
 
 
 @contextmanager
 def connect(shared: bool = False):
     path = db_path(shared)
+    guest = Path(path).parent.name == "guests"
+    if guest and not Path(path).exists():
+        _ready.discard(path)
+        if Path(path).parent.exists():
+            _make_room(Path(path).parent)
     if path not in _ready:
         Path(path).parent.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(path, timeout=10)
@@ -122,6 +161,8 @@ def connect(shared: bool = False):
                                 con.execute("UPDATE attempts SET status = 'expired' WHERE ended_at IS NULL")
                     con.executescript(INDEXES)
                     _ready.add(path)
+        if guest:
+            con.execute(f"PRAGMA max_page_count={GUEST_PAGES}")
         con.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, and much cheaper per commit
         with con:  # commits, or rolls back on error
             yield con
@@ -262,8 +303,8 @@ def save_messages(attempt_id: int, chat_history: List[Dict[str, str]]) -> None:
         )
 
 
-def add_submission(attempt_id: int, code: str, verdict: str = "") -> None:
-    execute("INSERT INTO submissions (attempt_id, created_at, code, verdict) VALUES (?,?,?,?)", attempt_id, time.time(), code, verdict)
+def add_submission(attempt_id: int, code: str, verdict: str = "", lang: str = "") -> None:
+    execute("INSERT INTO submissions (attempt_id, created_at, code, verdict, lang) VALUES (?,?,?,?,?)", attempt_id, time.time(), code, verdict, lang)
 
 
 def judge_note(attempt_id: int, final_code: str = "") -> str:

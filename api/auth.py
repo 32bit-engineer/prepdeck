@@ -23,7 +23,9 @@ from api import db, mailer
 ACCESS_TTL = int(os.getenv("ACCESS_TTL_SECONDS") or 600)  # seconds: the JWT (shortened only by the tests)
 REFRESH_TTL = int(os.getenv("REFRESH_TTL_SECONDS") or 86400)  # seconds: the refresh token, counted from sign-in and never extended
 OTP_TTL, OTP_TRIES, OTP_RESEND = 600, 5, 60
+RENAME_DAYS = 30
 EMAIL = re.compile(r"[^@\s]{1,64}@[^@\s]+\.[^@\s]{2,}")
+USERNAME = re.compile(r"[A-Za-z0-9]{3,20}")
 _fails: Dict[str, list] = {}
 
 
@@ -151,6 +153,60 @@ def failed(key: str) -> None:
     _fails.setdefault(key, []).append(now)
 
 
+# ---- usernames ----
+def check_username(name: str) -> str:
+    name = (name or "").strip()
+    if not USERNAME.fullmatch(name):
+        raise AuthError("A username is 3 to 20 letters and digits, nothing else.")
+    return name
+
+
+def _held(name: str, user_id: int = 0) -> bool:
+    """Someone else used to go by this name."""
+    return bool(_shared("SELECT 1 FROM old_usernames WHERE name = ? AND user_id != ?", name, user_id))
+
+
+def claim_username(user_id: int, name: str) -> None:
+    """Give this account the name, unless a confirmed one has it. An account that never confirmed its email does not hold on to one."""
+    if _held(name, user_id):
+        raise AuthError("That username is taken.", 409)
+    try:
+        _run("UPDATE users SET username = '' WHERE username = ? COLLATE NOCASE AND verified = 0 AND id != ?", name, user_id)
+        _run("UPDATE users SET username = ? WHERE id = ?", name, user_id)
+    except sqlite3.IntegrityError:
+        raise AuthError("That username is taken.", 409)
+
+
+def set_username(user_id: int, name: str) -> str:
+    """Chosen once, by an account made before usernames were (or one whose name someone else confirmed first)."""
+    name = check_username(name)
+    if (user_by_id(user_id) or {}).get("username"):
+        raise AuthError("You already have a username.", 409)
+    claim_username(user_id, name)
+    return name
+
+
+def rename_from(user_id: int) -> float:
+    """When this account may change its username again (0 or a time already past: now). Choosing the first one does not count."""
+    changed = _shared("SELECT username_changed FROM users WHERE id = ?", user_id)[0]["username_changed"]
+    return changed + RENAME_DAYS * 86400 if changed else 0
+
+
+def change_username(user_id: int, name: str) -> str:
+    name = check_username(name)
+    if name == (user_by_id(user_id) or {}).get("username"):
+        return name
+    wait = rename_from(user_id)
+    if wait > time.time():
+        raise AuthError(f"You can change your username once every {RENAME_DAYS} days. Next: {time.strftime('%d %b %Y', time.localtime(wait))}.", 429)
+    old = (user_by_id(user_id) or {}).get("username")
+    claim_username(user_id, name)
+    if old:
+        _run("INSERT OR REPLACE INTO old_usernames (name, user_id) VALUES (?, ?)", old, user_id)
+    _run("UPDATE users SET username_changed = ? WHERE id = ?", time.time(), user_id)
+    return name
+
+
 # ---- one-time codes ----
 def send_otp(email: str, purpose: str, template: str) -> None:
     """Email a fresh 6-digit code. One per minute per address and purpose."""
@@ -211,15 +267,19 @@ def logout(token: str) -> None:
 
 
 # ---- accounts ----
-def register(email: str, password: str, where: str = "") -> None:
+def register(email: str, password: str, username: str, where: str = "") -> None:
     """Create the account (unverified) and email a code. An address that is already registered gets the same answer, and a notice."""
     email = normalize(email)
     check_password_rules(password)
+    username = check_username(username)
     throttle("reg:" + email, limit=5)
     if where:  # one visitor must not be able to send codes to, or create accounts for, endless addresses
         throttle("reg-from:" + where, limit=int(os.getenv("REGISTER_PER_IP_HOUR", "10")), window=3600)
         failed("reg-from:" + where)
     failed("reg:" + email)
+    # asked before looking at the email, so the answer says nothing about which addresses have accounts
+    if _held(username) or _shared("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE AND verified = 1", username):
+        raise AuthError("That username is taken.", 409)
     row = _shared("SELECT * FROM users WHERE email = ?", email)
     if row and row[0]["verified"]:
         try:
@@ -228,9 +288,11 @@ def register(email: str, password: str, where: str = "") -> None:
             pass
         return
     if row:
-        _run("UPDATE users SET pw_hash = ? WHERE id = ?", hash_password(password), row[0]["id"])
+        uid = row[0]["id"]
+        _run("UPDATE users SET pw_hash = ? WHERE id = ?", hash_password(password), uid)
     else:
-        _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hash_password(password), time.time())
+        uid = _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hash_password(password), time.time())
+    claim_username(uid, username)
     send_otp(email, "verify", "verify")
 
 
@@ -332,5 +394,5 @@ def start_space(user_id: int, inherit: bool = False) -> None:
 
 
 def user_by_id(user_id) -> Optional[Dict[str, Any]]:
-    rows = _shared("SELECT id, email FROM users WHERE id = ? AND verified = 1", user_id)
+    rows = _shared("SELECT id, email, username FROM users WHERE id = ? AND verified = 1", user_id)
     return rows[0] if rows else None

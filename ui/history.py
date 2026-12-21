@@ -5,7 +5,11 @@ import re
 import time
 
 import gradio as gr
+import pygments
 from markdown_it import MarkdownIt
+from pygments.formatters import HtmlFormatter
+from pygments.lexers import get_lexer_by_name
+from pygments.util import ClassNotFound
 
 from api import db, lists, models, runner, saved
 from api.llm import CODE_MARK, NOTES_MARK
@@ -24,11 +28,21 @@ def verdict_label(verdict: str) -> str:
 
 def verdict_html(verdict: str) -> str:
     label = verdict_label(verdict)
-    tone = "ok" if label.startswith("Accepted") else "bad" if label.startswith(("Wrong", "Compile")) else "warn" if label.startswith("Time limit") else ""
+    tone = "ok" if label.startswith("Accepted") else "bad" if label.startswith(("Wrong", "Compile", "Runtime")) else "warn" if label.startswith(("Time limit", "Memory limit")) else ""
     return f'<span class="{tone}">{html.escape(label)}</span>' if tone else html.escape(label)
 
 
-MD = MarkdownIt("commonmark", {"html": False}).enable("table")  # model output is untrusted: raw HTML is shown as text
+def highlight(code: str, lang: str, attrs: str = "") -> str:
+    """A code block with coloured tokens (colours in style.css, one set per theme). Pygments escapes everything it wraps."""
+    try:
+        body = pygments.highlight(code, get_lexer_by_name(lang), HtmlFormatter(nowrap=True))
+    except ClassNotFound:  # no language on the fence, or one it doesn't know: plain text
+        body = html.escape(code)
+    return f'<pre class="hl"><button type="button" class="copy-code">Copy</button><code>{body}</code></pre>'
+
+
+# model output is untrusted: raw HTML is shown as text
+MD = MarkdownIt("commonmark", {"html": False, "highlight": highlight}).enable("table")
 ATTEMPTS_PER_PAGE = 5
 
 

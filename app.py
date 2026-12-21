@@ -1,3 +1,4 @@
+import logging
 import os
 from pathlib import Path
 
@@ -10,7 +11,7 @@ from api.llm import LLMManager
 from api.models import Router
 from utils.config import Config
 from resources.prompts import prompts
-from api import bank, game, lists, sheet, workspace
+from api import bank, game, keys, lists, sheet, workspace
 from ui.achievements import get_achievements_ui
 from ui.coding import get_problem_solving_ui
 from ui.dashboard import get_dashboard_ui
@@ -20,8 +21,10 @@ from ui.saved import get_saved_ui
 from ui.models import get_models_ui
 from ui.plan import get_plan_ui
 from ui import account
+from ui.community import routes as community_routes
 from ui.problems import get_problems_ui, routes as problem_routes
 from ui.roadmap import routes as roadmap_routes
+from ui.profile import get_profile_ui
 from ui.progress import get_progress_ui
 from ui.quiz import get_quiz_ui
 from ui.workspaces import get_workspaces_ui
@@ -36,7 +39,16 @@ def initialize_services():
         tuple: Containing Config, LLMManager, TTSManager, and STTManager instances.
     """
     config = Config()
-    llm = LLMManager(config, prompts)
+    if keys.self_host():
+        llm = LLMManager(config, prompts)
+    else:  # every user brings their own key, so the server's keys are not used, for speech either
+        llm = None
+        for speech in (config.tts, config.stt):
+            if speech.type == "OPENAI_API":
+                speech.type = None
+        done, lost = keys.rekey()  # after KEY_ENCRYPTION_KEYS changed, this moves every saved key to the newest one
+        if done or lost:
+            logging.info(f"saved API keys: {done} current, {lost} unreadable")
     tts = TTSManager(config)
     stt = STTManager(config)
 
@@ -64,7 +76,7 @@ def create_interface(llm, tts, stt, audio_params):
         gr.Blocks: Configured Gradio interface.
     """
     assets = Path(__file__).parent / "ui" / "assets"
-    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "stdlib.js", "symbols.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "busy.js", "game.js", "lists.js", "auth.js"))
+    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "stdlib.js", "symbols.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "busy.js", "game.js", "lists.js", "mdbar.js", "auth.js"))
     head += ('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
              '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">')
     if os.getenv("DEV"):
@@ -96,6 +108,7 @@ def create_interface(llm, tts, stt, audio_params):
             get_saved_ui()
             get_workspaces_ui()
             get_models_ui(router)
+            get_profile_ui()
 
     return demo
 
@@ -114,7 +127,7 @@ def main():
     # One slow model call must never block everyone else: Gradio's default is a single running call per event function for all
     # users, and an unbounded queue. Calls are bounded in api/llm.py (timeouts and slots); here the queue is sized.
     demo.queue(default_concurrency_limit=int(os.getenv("QUEUE_CONCURRENCY", "8")), max_size=int(os.getenv("QUEUE_MAX_SIZE", "64")), api_open=False)
-    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *sheet.routes, *workspace.routes, *problem_routes, *roadmap_routes, *account.routes], "middleware": account.middleware}, show_api=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")))
+    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *sheet.routes, *workspace.routes, *problem_routes, *roadmap_routes, *community_routes, *account.routes], "middleware": account.middleware}, show_api=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")))
 
 
 if __name__ == "__main__":

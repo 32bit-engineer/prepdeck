@@ -12,7 +12,9 @@ def fresh_db(tmp_path, monkeypatch):
     monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
 
 
-router = SimpleNamespace(get=lambda spec: SimpleNamespace(init_bot=lambda d, t: [{"role": "system", "content": t + (" deliberately limited assistant" if t == "lld_sim" else "")}], get_starter_code=lambda d, t: ("", "")))
+router = SimpleNamespace(get=lambda spec: _llm)
+router.maybe = router.get
+_llm = (SimpleNamespace(init_bot=lambda d, t: [{"role": "system", "content": t + (" deliberately limited assistant" if t == "lld_sim" else "")}], get_starter_code=lambda d, t: ("", "")))
 
 
 @pytest.mark.parametrize("type_,timed,limited", [("lld", True, True), ("lld", False, False), ("coding", True, False)])

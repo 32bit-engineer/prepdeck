@@ -336,6 +336,17 @@ def count() -> int:
     return rows[0]["n"] if rows else 0
 
 
+def totals() -> Dict[str, int]:
+    """How many questions the bank has of each difficulty."""
+    return {r["difficulty"]: r["n"] for r in _query("SELECT difficulty, COUNT(*) AS n FROM bank GROUP BY difficulty")} if count() else {}
+
+
+def any_slug(difficulty: str) -> str:
+    """A random problem of this difficulty, or "" when the bank is not there yet."""
+    rows = _query("SELECT slug FROM bank WHERE difficulty = ? ORDER BY RANDOM() LIMIT 1", difficulty)
+    return rows[0]["slug"] if rows else ""
+
+
 def get(slug: str) -> Optional[Dict[str, Any]]:
     rows = _query("SELECT * FROM bank WHERE slug = ?", slug)
     return rows[0] if rows else None

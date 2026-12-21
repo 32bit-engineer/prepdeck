@@ -14,3 +14,5 @@ huggingface_hub<0.26
 # Optional voice mode extras (not needed for text mode):
 # webrtcvad-wheels
 # transformers
+pygments
+cryptography>=42

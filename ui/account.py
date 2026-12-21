@@ -5,9 +5,12 @@ The JWT and the refresh token travel as HttpOnly cookies (so the pages just work
 for Gradio events, which run later on another task, hook_gradio() copies it from the request that started the event.
 """
 
+import functools
 import inspect
 import json
 import os
+import re
+import secrets
 import sqlite3
 from pathlib import Path
 from urllib.parse import quote
@@ -18,7 +21,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from api import auth, users
+from api import auth, db, users
 
 ASSETS = Path(__file__).parent / "assets"
 LEGACY = ("li_access", "li_refresh")  # before the names carried the port
@@ -80,6 +83,46 @@ def _identify(headers: dict, port):
         return None
 
 
+def guest_cookie(port) -> str:
+    return f"li_guest_{port}"
+
+
+# What someone who is not signed in may do: look around, open problems and write in the editor. Everything else (running or
+# submitting code, AI, sharing, profiles, files on the server, uploads) needs an account. A new event is refused until listed here.
+GUEST_EVENTS = {
+    "ui.coding": "<lambda> start_context start_timer open_workspace generate_problem start_attempt language_ui restore_chat autosave "
+                 "exit_practice list_button problem_extras reset_solutions reset_post show_solutions starter_of switch_language "
+                 "remember_tests result_html show_result leave_if_solved prefill load_retry open_stored add_typed_message send_and_record "
+                 "get_duration_string",
+    "ui.problem_tabs": "submissions_html",
+    "ui.community": "listing",
+    "ui.problems": "retry list_act act bank_act fresh open_ladder switch lists_html refresh",
+    "ui.dashboard": "<lambda> switch save_post",
+    "ui.plan": "show",
+    "ui.quiz": "act quiz_html",
+    "ui.history": "<lambda> load_table picked open_problem",
+    "ui.progress": "render",
+    "ui.achievements": "page_html",
+    "ui.learn": "show refresh",
+    "ui.saved": "refresh act",
+    "ui.models": "load",
+    "ui.roadmap": "html_page",
+    "api.audio": "read_last_message",
+    "utils.ui": "f",
+}
+# the pages and files a visitor's browser needs; uploads, Gradio's file and proxy routes and the other APIs are not here
+GUEST_GET = re.compile(r"/(|config|info|theme\.css|manifest\.json|game/state|lists|queue/data|(assets|static|svelte|heartbeat|problem|roadmap/sim|community/image)/.*)")
+GUEST_POST = {"/queue/join", "/run/predict", "/reset"}  # all of them end in hook_gradio, which checks the event
+
+
+def guest_may(fn) -> bool:
+    while isinstance(fn, functools.partial):
+        fn = fn.func
+    fn = inspect.unwrap(fn)
+    name = getattr(fn, "__qualname__", "").rsplit(".", 1)[-1]
+    return name in GUEST_EVENTS.get(getattr(fn, "__module__", ""), "").split()
+
+
 async def _body(request: Request) -> dict:
     if "application/json" not in request.headers.get("content-type", ""):
         raise auth.AuthError("Send JSON.", 415)
@@ -112,12 +155,14 @@ def _where(request: Request) -> str:
 
 
 def _signed_in(request: Request, tokens: dict) -> JSONResponse:
-    return _cookies(JSONResponse(tokens), _secure(request), _port(request), tokens)
+    response = _cookies(JSONResponse(tokens), _secure(request), _port(request), tokens)
+    response.delete_cookie(guest_cookie(_port(request)), path="/")  # or an expired session would carry on quietly as a visitor
+    return response
 
 
 async def register(request):
     data = await _body(request)
-    auth.register(str(data.get("email", "")), str(data.get("password", "")), _where(request))
+    auth.register(str(data.get("email", "")), str(data.get("password", "")), str(data.get("username") or ""), _where(request))
     return JSONResponse({"ok": True})
 
 
@@ -173,7 +218,15 @@ async def me(request):
     if not user:
         return JSONResponse({"error": "Not signed in."}, status_code=401)
     token = headers.get("authorization", "")[7:] or _cookie(headers, cookie_names(_port(request))[0])
-    return JSONResponse({"email": user["email"], "exp": auth.read_jwt(token)["exp"]})
+    return JSONResponse({"email": user["email"], "username": user["username"], "exp": auth.read_jwt(token)["exp"]})
+
+
+async def username(request):
+    uid = _identify(_headers(request.scope), _port(request))  # /auth/* is outside the gate
+    if not uid or not auth.user_by_id(uid):
+        raise auth.AuthError("Not signed in.", 401)
+    data = await _body(request)  # JSON only, so another site's form cannot post here
+    return JSONResponse({"username": auth.set_username(uid, str(data.get("username") or ""))})
 
 
 async def login_page(request):
@@ -183,7 +236,7 @@ async def login_page(request):
 
 
 routes = [Route("/login", login_page)] + [Route(f"/auth/{name}", _endpoint(fn), methods=["POST"]) for name, fn in
-          (("register", register), ("resend", resend), ("verify", verify), ("login", login), ("refresh", refresh), ("logout", logout), ("forgot", forgot), ("reset", reset))] + [Route("/auth/me", _endpoint(me))]
+          (("register", register), ("resend", resend), ("verify", verify), ("login", login), ("refresh", refresh), ("logout", logout), ("forgot", forgot), ("reset", reset), ("username", username))] + [Route("/auth/me", _endpoint(me))]
 
 
 class AuthGate:
@@ -210,14 +263,29 @@ class AuthGate:
                 fresh = None
             except sqlite3.Error:  # the database is busy or briefly unavailable: that is not a sign-out, so do not send anyone to /login
                 return await JSONResponse({"detail": "Temporarily unavailable. Try again."}, status_code=503, headers={"Retry-After": "2"})(scope, receive, send)
+        new_guest = ""
+        if uid is None and not refresh_token and "authorization" not in headers:  # someone whose session ran out is sent to sign in, not shown an empty app
+            method, token = scope["method"], _cookie(headers, guest_cookie(port))
+            known = re.fullmatch(r"[0-9a-f]{32}", token)
+            allowed = GUEST_GET.fullmatch(path) if method in ("GET", "HEAD") else path in GUEST_POST
+            if allowed and not known and method == "GET" and (path == "/" or path.startswith("/problem/")):
+                token = new_guest = secrets.token_hex(16)  # only a page load makes a visitor
+            if allowed and (known or new_guest):
+                uid = users.GUEST + token
         if uid is None:
             page = scope["method"] == "GET" and "text/html" in headers.get("accept", "")
             response = RedirectResponse("/login?next=" + quote(path, safe="/")) if page else JSONResponse({"detail": "Not signed in."}, status_code=401)
+            if page and refresh_token:  # a session that is over: forget it, so the next visit can browse as a guest
+                _cookies(response, _secure(scope), port)
             return await response(scope, receive, send)
         scope.setdefault("state", {})["user"] = uid
         token = users.current.set(uid)
 
         async def send_with_cookie(message):
+            if new_guest and message["type"] == "http.response.start":
+                visitor = Response()
+                visitor.set_cookie(guest_cookie(port), new_guest, max_age=db.GUEST_TTL, httponly=True, samesite="lax", secure=_secure(scope), path="/")
+                message = {**message, "headers": [*message.get("headers", []), *(h for h in visitor.raw_headers if h[0] == b"set-cookie")]}
             if fresh and message["type"] == "http.response.start":
                 carrier = _cookies(Response(), _secure(scope), port, fresh, refresh=bool(not _cookie(headers, cookie_names(port)[1])))
                 message = {**message, "headers": [*message.get("headers", []), *(h for h in carrier.raw_headers if h[0] == b"set-cookie")]}
@@ -326,6 +394,13 @@ def hook_gradio() -> None:
         uid = getattr(getattr(getattr(req, "request", None), "state", None), "user", None)
         token = users.current.set(uid)
         try:
+            if uid is None:  # no identity would mean the shared database: nothing runs like that
+                raise gr.Error("Sign in to do that.")
+            if users.is_guest(uid):
+                block = given.get("block_fn")
+                block = self.fns[block] if isinstance(block, int) else block
+                if not guest_may(block.fn):
+                    raise gr.Error("Sign in to do that. Browsing is open to everyone; running and submitting code, sharing and AI features need an account.")
             return await original(self, *args, **kwargs)
         finally:
             users.current.reset(token)

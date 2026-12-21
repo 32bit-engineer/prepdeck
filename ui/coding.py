@@ -6,11 +6,13 @@ import os
 import random
 import re
 import time
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from itertools import chain
 from typing import List, Dict, Generator, Optional, Tuple, Any
 from functools import partial
 
+from resources import questions
 from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import add_candidate_message, add_interviewer_message, fence_code
 from api import bank, langs, runlang, db, lists, models, runner, saved, workspace
@@ -20,7 +22,7 @@ from api.llm import CODE_MARK, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_N
 from api.models import Router
 from utils.errors import APIError
 from api.llm import LLMManager
-from ui import history
+from ui import community, history, problem_tabs
 from api.audio import TTSManager, STTManager
 
 DEMO_MESSAGE: str = """<span style="color: red;"> 
@@ -157,14 +159,13 @@ def list_button(c) -> str:
 
 
 def problem_extras(c) -> str:
-    """Under the statement: a note and the earlier attempts if this problem was solved before, and a collapsed list of its tags."""
+    """Under the statement: a note if this problem was solved before, and a collapsed list of its tags."""
     p = db.get_problem(c["problem_id"]) if c.get("attempt_id") else None
     if not p:
         return ""
     out = ""
     if db.query("SELECT 1 FROM submissions s JOIN attempts a ON a.id = s.attempt_id WHERE a.problem_id = ? AND s.verdict LIKE '%Accepted%' LIMIT 1", p["id"]):
-        out += ('<p class="solved-note"><b>Already solved.</b> You have had this problem Accepted before.</p>'
-                f'<details class="extra"><summary>Previous attempts</summary>{history.attempts_view(p["id"])[0]}</details>')
+        out += '<p class="solved-note"><b>Already solved.</b> You have had this problem Accepted before.</p>'
     tags = [p["topic"]] if p["topic"] and not p["bank_slug"] else []
     if p["bank_slug"]:
         row = bank.get(p["bank_slug"]) or {}
@@ -190,8 +191,15 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
     practice = replay_id is not None
     problem_id = replay_id
     if problem_id is None:
+        if interview_type == db.RANDOM and not models.has_ai():
+            # the types with written questions; coding only once the problem bank is there
+            interview_type = random.choice(("coding", "lld", "system_design") if bank.count() else ("lld", "system_design"))
         chance = float(db.get_setting("revision_chance", "20")) / 100
         interview_type, difficulty, topic, problem_id = db.resolve(interview_type, difficulty, topic, chance)
+    if not models.has_ai():  # no key: nothing can grade, so it is practice, on a written question
+        practice = True
+        if problem_id is None:
+            problem_id = written_problem(interview_type, difficulty, topic)
     if problem_id is not None:
         p = db.get_problem(problem_id)
         if not p:
@@ -211,6 +219,20 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
             planned = 1
         ctx.update(interview_id=db.add_interview(minutes, planned), planned=planned, index=1, choice=choice)
     return ctx
+
+
+def written_problem(interview_type: str, difficulty: str, topic: str) -> int:
+    """A problem that needs no model to write it: from the problem bank for coding, from resources/questions.py for design."""
+    if interview_type == "coding" and (slug := bank.any_slug(difficulty)):
+        return bank.open_problem(slug)
+    text = questions.statement(interview_type, topic)
+    if not text:
+        raise gr.Error(f"An AI-written question needs your own key. {models.NEED_KEY} Without one you can solve coding, LLD and HLD problems from the listed topics.", duration=15)
+    old = db.query("SELECT id FROM problems WHERE type = ? AND statement = ?", interview_type, text)
+    if old:
+        return old[0]["id"]
+    starter = langs.fallback_starter("java", "lld") if interview_type == "lld" else ""
+    return db.add_problem(interview_type, topic, difficulty, text, starter, models.ENV_DEFAULT)
 
 
 def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router) -> Dict[str, Any]:
@@ -235,7 +257,8 @@ def connect(ctx, router: Router) -> None:
     if ctx.get("mode") != "practice":  # practice is never graded, so it doesn't need the grader to be reachable
         specs.add(models.grader_for(ctx["model"]))
     with ThreadPoolExecutor(len(specs)) as pool:  # a model's first use sends it a test request, so don't queue them up
-        list(pool.map(router.get, specs))
+        # each thread gets the request's context: it says whose key and settings to use
+        list(pool.map(lambda job: job[0].run(router.get, job[1]), [(contextvars.copy_context(), s) for s in specs]))
 
 
 def generate_problem(ctx, requirements, resume_file, router: Router):
@@ -243,7 +266,8 @@ def generate_problem(ctx, requirements, resume_file, router: Router):
     known = stored_statement(ctx)
     yield known or "Connecting to the model...", gr.update()  # a stored problem keeps its real text on screen the whole time
     try:
-        connect(ctx, router)
+        if models.has_ai() or not known:  # a written question can be solved without any model
+            connect(ctx, router)
         for text in problem_text(ctx, requirements, resume_file, router):
             yield text, gr.update()
     except APIError as e:
@@ -327,7 +351,7 @@ def with_mode(history: list, mode: str) -> list:
 
 
 def begin_attempt(ctx, description, router: Router):
-    llm = router.get(ctx["model"])
+    llm = router.maybe(ctx["model"])
     lang = langs.norm(ctx.get("lang")) if code_langs(ctx["type"]) else "java"  # the language picked in the editor, set by start_attempt
     if ctx.get("resume"):  # pick up an unfinished attempt where it stopped: same chat, same code, same test cases
         a = db.resume_attempt(ctx["resume"])
@@ -454,7 +478,13 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
     if code != previous_code and code.strip():
         db.add_submission(ctx["attempt_id"], code)
     db.touch(ctx["attempt_id"], code)
-    llm = router.get(ctx.get("chat_model") or ctx["model"])
+    try:
+        llm = router.get(ctx.get("chat_model") or ctx["model"])
+    except APIError as e:
+        db.save_messages(ctx["attempt_id"], chat_history)
+        chat_display.append([None, str(e)])
+        yield chat_history, chat_display, previous_code, b""
+        return
     tools = interviewer_tools(raw_code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
     try:
         yield from send_request(code, previous_code, chat_history, chat_display, llm, tts, silent, tools)
@@ -553,15 +583,20 @@ def finish_interview(description, code, previous_code, chat_history, ctx, diagra
 
 
 def verdict_of(output: str) -> str:
+    """What Submit records. Empty when nothing was judged (no runner, no tests), so that is not kept as a result."""
     m = re.search(r"^(\d+)/(\d+) tests passed", output, re.M)
-    if m:
-        ok = m[1] == m[2]
-        return f"{'Accepted' if ok else 'Wrong answer'} {m[1]}/{m[2]}"
-    if "Compilation failed" in output:
+    score = f" {m[1]}/{m[2]}" if m else ""
+    if m and m[1] == m[2]:
+        return "Accepted" + score
+    if "Compilation failed" in output or "Your code compiles, but" in output:
         return "Compile error"
-    if "took longer than" in output or "Infinite loop" in output:
+    if re.search(r"OutOfMemoryError|\bMemoryError\b|std::bad_alloc|heap out of memory", output):
+        return "Memory limit exceeded" + score
+    if re.search(r"^TIMEOUT\b|took longer than|Infinite loop", output, re.M):
         return "Time limit exceeded"
-    return ""
+    if re.search(r"^ERROR  Test|Exception in thread|StackOverflowError|segmentation fault|Traceback \(most recent", output, re.M):
+        return "Runtime error" + score
+    return "Wrong answer" + score if m else ""
 
 
 def unfinished_case(tests: str) -> str:
@@ -585,8 +620,24 @@ def submit_solution(code, tests, ctx, lang="java"):
     verdict = verdict_of(output)
     if not verdict:
         return output
-    db.add_submission(ctx["attempt_id"], code, verdict)
+    db.add_submission(ctx["attempt_id"], code, verdict, lang)
     return f"{verdict}   (saved to History)\n\n{output}"
+
+
+def solution_judge(ctx, lang):
+    """How to test a written solution for this problem: code -> (verdict, output). None when there is nothing that can run it."""
+    if not (ctx or {}).get("problem_id"):
+        return None
+    slug = bank.slug_of(ctx)
+    tests = db.get_problem(ctx["problem_id"])["tests"] or ""
+    if not slug and not (lang == "java" and runner.parse_tests(tests)):  # stored tests of other problems are written in Java
+        return None
+
+    def judge(code):
+        output = bank.submit(code, slug, lang) if slug else runlang.run_tests(code, tests, lang)
+        return verdict_of(output), output
+
+    return judge
 
 
 def remember_tests(tests, ctx):
@@ -597,7 +648,7 @@ def remember_tests(tests, ctx):
 
 def starter_of(ctx, router: Router):
     lang = ctx.get("lang", "java")
-    return starter_text(ctx, lang, db.get_problem(ctx["problem_id"])["statement"], router.get(ctx["model"]) if lang != "java" else None)
+    return starter_text(ctx, lang, db.get_problem(ctx["problem_id"])["statement"], router.maybe(ctx["model"]) if lang != "java" else None)
 
 
 def generate_tests(description, code, existing, ctx, lang, router: Router):
@@ -623,8 +674,8 @@ def result_html(output: str) -> str:
         return '<p class="cases-empty">Run or submit your code to see the result here.</p>'
     tones = (
         ("ok", r"(PASS\b|Accepted|Compiled successfully|Added \d+ test)"),
-        ("bad", r"(FAIL\b|ERROR\b|Wrong answer|Compile error|Compilation failed|Your code compiles, but|Could not|.*Exception\b|.*error:)"),
-        ("warn", r"(TIMEOUT\b|Time limit exceeded|Stopped after|\s*took longer|No test cases|No JDK|The model didn't|.*warning:)"),
+        ("bad", r"(FAIL\b|ERROR\b|Runtime error|Wrong answer|Compile error|Compilation failed|Your code compiles, but|Could not|.*Exception\b|.*error:)"),
+        ("warn", r"(TIMEOUT\b|Time limit exceeded|Memory limit exceeded|Stopped after|\s*took longer|No test cases|No JDK|The model didn't|.*warning:)"),
     )
     lines = []
     for line in output.split("\n"):
@@ -693,7 +744,7 @@ def switch_language(lang, code, tests, ctx, history, description, router: Router
     drafts = {**ctx.get("drafts", {}), old: {"code": code, "tests": tests}}
     starters = dict(ctx.get("starters", {}))
     if lang not in starters:
-        starters[lang] = starter_text({**ctx, "starters": starters}, lang, description, router.get(ctx["model"]))
+        starters[lang] = starter_text({**ctx, "starters": starters}, lang, description, router.maybe(ctx["model"]))
     draft = drafts.get(lang)
     java_tests = db.get_problem(ctx["problem_id"])["tests"]
     new_tests = tests if bank.slug_of(ctx) else draft["tests"] if draft else java_tests if lang == "java" else ""
@@ -703,6 +754,34 @@ def switch_language(lang, code, tests, ctx, history, description, router: Router
     label, monaco, mode, debug_hint, example = lang_parts(lang, ctx["type"])
     return (ctx, draft["code"] if draft else starters[lang], starters[lang], gr.update(value=new_tests, placeholder=example),
             label, monaco, mode, debug_hint, with_language(history, lang), gr.update())
+
+
+def _icon(paths: str) -> str:
+    return f'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">{paths}</svg>'
+
+
+MD_TOOLS = (  # (what mdbar.js does, its name, its drawing); None is a divider
+    ("heading", "Heading", '<path d="M6 5v14M18 5v14M6 12h12"/>'),
+    ("bold", "Bold (Ctrl+B)", '<path d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" stroke-width="2.6"/>'),
+    ("italic", "Italic (Ctrl+I)", '<path d="M19 5h-9M14 19H5M15 5L9 19"/>'),
+    ("inline", "Inline code", '<path d="M8 7l-5 5 5 5M16 7l5 5-5 5M14 5l-4 14"/>'),
+    ("link", "Link (Ctrl+K)", '<path d="M10 14a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.700 5.700l1.5-1.5"/>'),
+    None,
+    ("list", "Bulleted list", '<path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/>'),
+    ("numbers", "Numbered list", '<path d="M10 6h10M10 12h10M10 18h10M4 4h1v4M4 8h2M4 14h2l-2 4h2"/>'),
+    ("tasks", "Checklist", '<path d="M11 6h9M11 12h9M11 18h9M3 6l1.5 1.5L7 5M3 12l1.5 1.5L7 11M3 18l1.5 1.5L7 17"/>'),
+    ("quote", "Quote", '<path d="M4 5v14M9 8h11M9 12h11M9 16h7"/>'),
+    None,
+    ("image", "Picture", '<path d="M20 11.500l-8 8a5 5 0 0 1-7-7l8.500-8.500a3.300 3.300 0 0 1 4.700 4.700l-8.500 8.500a1.700 1.700 0 0 1-2.400-2.400l7.700-7.700"/>'),
+    ("table", "Table", '<path d="M4 4h16v16H4zM4 10h16M4 15h16M10 4v16"/>'),
+    ("code", "Code block", '<path d="M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zM10 9l-3 3 3 3M14 9l3 3-3 3"/>'),
+    ("mycode", "Insert the code from my editor", '<path d="M12 3v11M8 10l4 4 4-4M4 17v3h16v-3"/>'),
+    None,
+    ("preview", "Preview", '<path d="M2 12s3.500-6 10-6 10 6 10 6-3.500 6-10 6-10-6-10-6z"/><circle cx="12" cy="12" r="2.500"/>'),
+)
+MD_BAR = ('<div id="md_bar" role="toolbar" aria-label="Formatting">' + "".join(
+    f'<button type="button" data-md="{tool[0]}" title="{tool[1]}" aria-label="{tool[1]}">{_icon(tool[2])}</button>' if tool else '<i></i>'
+    for tool in MD_TOOLS) + '<span class="md-msg" role="status"></span></div>')
 
 
 def get_problem_solving_ui(
@@ -799,15 +878,47 @@ def get_problem_solving_ui(
                 exit_btn = gr.Button("Save and exit", size="sm", visible=False, elem_id="exit_btn", min_width=80, scale=0)
                 end_btn = gr.Button("End the interview", size="sm", interactive=False, variant="stop", elem_id="end_btn", min_width=80, scale=0)
 
+            with gr.Column(visible=False, elem_id="post_editor") as post_editor:
+                share_title = gr.Textbox(placeholder="Title of your solution", show_label=False, container=False, max_lines=1,
+                                         max_length=community.MAX_TITLE, elem_id="post_title")
+                gr.HTML(MD_BAR)
+                share_body = gr.Textbox(show_label=False, container=False, lines=18, max_lines=18, max_length=community.MAX_BODY, elem_id="share_notes",
+                                        placeholder="Explain your approach, with the solution in a code block")
+                gr.HTML('<div id="post_monaco"></div>', elem_id="post_monaco_host")
+                share_preview = gr.HTML(elem_id="share_preview")
+                preview_go = gr.Button(elem_id="preview_go", elem_classes=["offscreen"])
+                with gr.Row(elem_id="post_foot"):
+                    editor_status = gr.Markdown("Everyone using this app can see what you share. One code block must pass all tests.", elem_id="post_note")
+                    close_btn = gr.Button("Close", size="sm", scale=0, min_width=90, elem_id="post_close")
+                    share_btn = gr.Button("Share", size="sm", variant="primary", scale=0, min_width=130)
+
             with gr.Column(visible=False, elem_id="ide") as solution_acc:
                 with gr.Column(elem_id="panel_problem", min_width=0):
-                    panel_head("Description")
-                    problem_meta = gr.HTML(elem_id="problem_meta")
-                    description = gr.Markdown(elem_id=f"problem_description", line_breaks=True)
-                    problem_extra = gr.HTML(elem_id="problem_extra")
-                    with gr.Row(elem_id="problem_actions"):
-                        save_problem_btn = gr.Button("Save problem", size="sm", elem_id="save_problem_btn", scale=0, min_width=130)
-                        list_btn = gr.HTML(elem_id="problem_list_btn")
+                    panel_head("Problem")
+                    with gr.Tabs(elem_id="problem_tabs"):
+                        with gr.Tab("Description", id="description"):
+                            problem_meta = gr.HTML(elem_id="problem_meta")
+                            description = gr.Markdown(elem_id=f"problem_description", line_breaks=True)
+                            problem_extra = gr.HTML(elem_id="problem_extra")
+                            with gr.Row(elem_id="problem_actions"):
+                                save_problem_btn = gr.Button("Save problem", size="sm", elem_id="save_problem_btn", scale=0, min_width=130)
+                                list_btn = gr.HTML(elem_id="problem_list_btn")
+                        with gr.Tab("Solutions", id="solutions"):
+                            solutions_view = gr.HTML(elem_id="solutions_view")
+                            solutions_btn = gr.Button("Show solutions", size="sm", visible=False, scale=0, min_width=150)
+                        with gr.Tab("Community", id="community"):
+                            community_none = gr.Markdown("Community solutions are shared on problem-bank problems in practice mode.")
+                            with gr.Column(visible=False) as community_acc:
+                                community_view = gr.HTML(elem_id="community_view")
+                                community_btn = gr.Button("Show community solutions", size="sm", scale=0, min_width=220)
+                                with gr.Row():
+                                    write_btn = gr.Button("Write a solution", size="sm", variant="primary", scale=0, min_width=150)
+                                    edit_btn = gr.Button("Edit my post", size="sm", visible=False, scale=0, min_width=130)
+                                    delete_btn = gr.Button("Delete my post", size="sm", visible=False, scale=0, min_width=130, elem_id="delete_post")
+                                share_status = gr.Markdown()
+                                post_key = gr.State("")
+                        with gr.Tab("Submissions", id="submissions"):
+                            submissions_view = gr.HTML(elem_id="submissions_view")
 
                 with gr.Column(elem_id="panel_code", min_width=0):
                     panel_head("Code")
@@ -1021,6 +1132,64 @@ def get_problem_solving_ui(
         ctx.change(fn=lambda c: (c or {}).get("mode", ""), inputs=[ctx], outputs=[session_mode], show_progress="hidden", queue=False)
         ctx.change(fn=list_button, inputs=[ctx], outputs=[list_btn], show_progress="hidden", queue=False)
         ctx.change(fn=problem_extras, inputs=[ctx], outputs=[problem_extra], show_progress="hidden", queue=False)
+        def show_solutions(c, lang):
+            yield from problem_tabs.solutions(c, lang, router, starter_text(c, lang) if c.get("problem_id") else "", solution_judge(c, lang))
+
+        def reset_solutions(c):
+            panel, can_ask = problem_tabs.solutions_reset(c)
+            return panel, gr.update(visible=can_ask)
+
+        note = "Everyone using this app can see what you share. One code block must pass all tests."
+
+        def own_post(c, lang):
+            """(write button, edit button, delete button, share button) for whether you already have a post here."""
+            has = bool(community.mine(c, lang))
+            return gr.update(visible=not has), gr.update(visible=has), gr.update(visible=has), gr.update(value="Save changes" if has else "Share")
+
+        def reset_post(c, lang, key):
+            """Clear the community part, only when the question or language changed: a half-written post survives everything else."""
+            slug = community.shared_slug(c)
+            new = f"{slug}|{lang}" if slug else ""
+            if new == key:
+                return [gr.update()] * 13
+            return [new, gr.update(visible=bool(slug)), "", "", gr.update(visible=False), "", "", note, *own_post(c, lang), gr.update(visible=not slug)]
+
+        def write_post(c, lang, title, body, editor_code):
+            if not community.shared_slug(c):
+                return [gr.update()] * 3
+            fresh = not (title or "").strip() and not (body or "").strip()  # otherwise carry on with the draft
+            return gr.update(visible=True), community.template(lang, editor_code) if fresh else gr.update(), note
+
+        def edit_post(c, lang):
+            post = community.mine(c, lang)
+            if not post:
+                return [gr.update()] * 4
+            return gr.update(visible=True), post["title"], post["body"], note
+
+        def share(c, lang, title, body):
+            status = community.publish(c, lang, title, body, solution_judge(c, lang))
+            done = status.startswith(("Shared", "Saved"))  # a refusal keeps the editor open, with the reason beside the button
+            return [gr.update(visible=not done), note if done else status, status if done else "", community.listing(c, lang), *own_post(c, lang)]
+
+        def delete_post(c, lang):
+            status = community.delete(c, lang)
+            return [status, community.listing(c, lang), "", "", *own_post(c, lang)]
+
+        post_outputs = [post_key, community_acc, community_view, share_status, post_editor, share_title, share_body, editor_status, write_btn, edit_btn, delete_btn, share_btn, community_none]
+        for event in (ctx.change, lang_select.input):
+            event(fn=reset_solutions, inputs=[ctx], outputs=[solutions_view, solutions_btn], show_progress="hidden", queue=False)
+            event(fn=reset_post, inputs=[ctx, lang_select, post_key], outputs=post_outputs, show_progress="hidden", queue=False)
+        ctx.change(fn=problem_tabs.submissions_html, inputs=[ctx], outputs=[submissions_view], show_progress="hidden", queue=False)
+        solutions_btn.click(fn=show_solutions, inputs=[ctx, lang_select], outputs=[solutions_view], show_progress="minimal")
+        community_btn.click(fn=community.listing, inputs=[ctx, lang_select], outputs=[community_view])
+        preview_go.click(fn=community.render, inputs=[share_body], outputs=[share_preview], show_progress="hidden", queue=False)
+        write_btn.click(fn=write_post, inputs=[ctx, lang_select, share_title, share_body, code], outputs=[post_editor, share_body, editor_status])
+        edit_btn.click(fn=edit_post, inputs=[ctx, lang_select], outputs=[post_editor, share_title, share_body, editor_status])
+        close_btn.click(fn=lambda: gr.update(visible=False), outputs=[post_editor], queue=False)
+        share_btn.click(fn=share, inputs=[ctx, lang_select, share_title, share_body],
+                        outputs=[post_editor, editor_status, share_status, community_view, write_btn, edit_btn, delete_btn, share_btn])
+        delete_btn.click(fn=delete_post, inputs=[ctx, lang_select],
+                         outputs=[share_status, community_view, share_title, share_body, write_btn, edit_btn, delete_btn, share_btn])
         save_problem_btn.click(fn=lambda c: gr.Info(saved.add_problem(c.get("problem_id"))), inputs=[ctx])
         reset_btn.click(fn=partial(starter_of, router=router), inputs=[ctx], outputs=[code])
         lang_select.input(
@@ -1033,6 +1202,7 @@ def get_problem_solving_ui(
             return gr.Tabs(selected="result")
 
         submit_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=submit_solution, inputs=[code, tests_box, ctx, lang_select], outputs=[run_output]).then(
+            fn=problem_tabs.submissions_html, inputs=[ctx], outputs=[submissions_view], show_progress="hidden").then(
             fn=leave_if_solved, inputs=[run_output, code, diagram_xml, chat_history, ctx], outputs=[session_state]
         ).then(fn=None, inputs=[session_state], js="(s) => { if (s === '') setTimeout(() => window.goBack(), 1800); }")
         tests_box.change(fn=remember_tests, inputs=[tests_box, ctx])

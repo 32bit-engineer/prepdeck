@@ -67,14 +67,28 @@ def test_forged_and_broken_tokens_are_refused(servers, name, build):
     assert httpx.get(a.url + "/", headers={"authorization": "Bearer " + token, **PAGE}, timeout=10).status_code == 307, name
 
 
-ROUTES = ["/", "/config", "/info", "/queue/data?session_hash=x", "/game/state", "/problem/two-sum", "/theme.css", "/file=/etc/hosts", "/file=.env", "/file=data/interviews.db",
+ROUTES = ["/config", "/info", "/queue/data?session_hash=x", "/game/state", "/problem/two-sum", "/theme.css", "/file=/etc/hosts", "/file=.env", "/file=data/interviews.db",
           "/static/img/logo.svg", "/assets/index.js", "/gradio_api/config", "/run/predict", "/upload"]
 
 
 @pytest.mark.parametrize("path", ROUTES)
-def test_nothing_but_the_sign_in_pages_is_served_to_strangers(servers, path):
+def test_nothing_is_served_to_a_stranger_who_has_not_opened_a_page(servers, path):
     r = httpx.request("POST" if path in ("/run/predict", "/upload") else "GET", servers["a"].url + path, headers=PAGE if path == "/" else {}, timeout=10)
     assert r.status_code in (307, 401), (path, r.status_code)
+
+
+def test_a_visitor_sees_the_app_but_no_files_and_no_account(servers):
+    a = servers["a"]
+    with httpx.Client(base_url=a.url, timeout=20) as c:
+        assert c.get("/", headers=PAGE).status_code == 200 and c.get("/config").status_code == 200
+        assert c.get("/auth/me").status_code == 401
+        for path in ("/file=/etc/hosts", "/file=.env", "/file=data/interviews.db", "/plan/export.xlsx", "/workspace/download/x.zip", "/proxy=http://127.0.0.1/"):
+            assert c.get(path).status_code == 401, path
+        assert c.post("/upload", files={"files": ("a.txt", b"x")}).status_code == 401
+        fns = c.get("/config").json()
+        go = next(i for i, b in enumerate(fns["dependencies"]) if any(c_["id"] == t[0] and c_["props"].get("value") == "Reset selected" for t in b["targets"] for c_ in fns["components"]))
+        refused = c.post("/run/predict", json={"fn_index": go, "data": [[]], "session_hash": "x", "event_data": None, "trigger_id": None})
+        assert refused.status_code != 200 or "data" not in refused.json()  # an event not on the list never runs
 
 
 @pytest.mark.parametrize("path", ["/file=/etc/hosts", "/file=/etc/passwd", "/file=.env", "/file=../.env", "/file=data/interviews.db", "/file=%2e%2e/%2e%2e/etc/passwd",

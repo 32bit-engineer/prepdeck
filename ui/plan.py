@@ -75,7 +75,7 @@ def longest_streak(days) -> int:
     return best
 
 
-def heatmap(days, today: dt.date) -> str:
+def heatmap(days, today: dt.date, title: str = "Your year") -> str:
     """The last 53 weeks, one square per day, with what was done that day on hover."""
     start = today - dt.timedelta(today.weekday() + 7 * 52)
     cells, months, last_month, last_label = [], [], None, -9
@@ -105,7 +105,7 @@ def heatmap(days, today: dt.date) -> str:
     tiles = "".join(f"<div><b>{v}</b><span>{label}</span></div>" for v, label in stats)
     mix = "".join(f'<span class="mix"><b>{totals[k]}</b> {LABELS[k][totals[k] != 1]}</span>' for k in LABELS)
     t = days.get(today.isoformat(), {})
-    return f'''<div class="card activity"><div class="activity-head"><div><h3>Your year</h3><p>Today: {e(describe(t) or "nothing yet")}</p></div>
+    return f'''<div class="card activity"><div class="activity-head"><div><h3>{e(title)}</h3><p>Today: {e(describe(t) or "nothing yet")}</p></div>
       <div class="legend">Less<i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>More</div></div>
       <div class="year-scroll"><div class="year" role="img" aria-label="{count} activities on {len(active)} days in the last year">{"".join(months)}{week_days}{"".join(cells)}</div></div>
       <div class="activity-stats">{tiles}</div><div class="activity-mix">{mix}</div></div>'''

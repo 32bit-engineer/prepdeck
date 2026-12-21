@@ -152,7 +152,7 @@ def test_history_attempt_shows_feedback_chat_and_code():
     db.save_messages(a, [{"role": "system", "content": "s"}, {"role": "user", "content": "hi\n\nMY NOTES AND CODE:\nint x;"}, {"role": "assistant", "content": "Why?#NOTES#secret"}])
     db.finish_attempt(a, "**No Hire**\n\n| A | 1 |\n|---|---|\n| B | 2 |\n\nOVERALL: 1/5", 1.0)
     html_, *_ = history.attempts_view(pid, 0)
-    assert "No Hire" in html_ and "<table>" in html_ and "Why?" in html_ and "secret" not in html_ and "int x;" in html_ and "Graded 1/5" in html_
+    assert "No Hire" in html_ and "<table>" in html_ and "Why?" in html_ and "secret" not in html_ and ">int</span>" in html_ and "Graded 1/5" in html_
 
 
 def test_bank_accepts_java_style_values_in_added_cases():

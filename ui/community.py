@@ -1,0 +1,275 @@
+"""Solutions people share for a problem-bank question: the posts, their formatting and their pictures."""
+
+import html
+import io
+import os
+import re
+import secrets
+import time
+
+from markdown_it import MarkdownIt
+from PIL import Image, ImageOps
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response
+from starlette.routing import Route
+
+from api import auth, db, users
+from ui.history import highlight, when
+from ui.problem_tabs import _locked, _note
+
+MAX_TITLE, MAX_BODY = 120, 30_000
+MAX_TRIES = 3  # code blocks tried against the tests before giving up
+FENCE_NAMES = {"js": "javascript", "c++": "cpp", "py": "python"}
+MAX_PIXELS, MAX_SIDE, MAX_IMAGES = 25_000_000, 1600, 100
+IMAGE_PATH = "/community/image/"
+OUR_IMAGE = re.compile(re.escape(IMAGE_PATH) + r"[0-9a-f]{32}")
+
+# ---- formatting: what other people wrote is untrusted ----
+MD = MarkdownIt("commonmark", {"html": False, "highlight": highlight}).enable("table")
+
+
+def _link_open(tokens, idx, options, env):
+    token = tokens[idx]
+    href = token.attrGet("href") or ""
+    if re.match(r"https?://", href, re.I):  # elsewhere only, in a new tab, telling that site nothing
+        token.attrSet("target", "_blank")
+        token.attrSet("rel", "noopener noreferrer nofollow ugc")
+        token.attrSet("title", href)  # shows where it really goes
+    else:  # a path on this app (or anything odd) stays text
+        token.attrs.pop("href", None)
+    return MD.renderer.renderToken(tokens, idx, options, env)
+
+
+def _image(tokens, idx, options, env):
+    token = tokens[idx]
+    src, alt = token.attrGet("src") or "", html.escape(token.content)
+    # only pictures uploaded here: one from another site would tell it who is reading
+    return f'<img src="{src}" alt="{alt}" loading="lazy">' if OUR_IMAGE.fullmatch(src) else alt
+
+
+MD.renderer.rules["link_open"] = _link_open
+MD.renderer.rules["image"] = _image
+
+
+def render(text: str) -> str:
+    out = re.sub(r"<li>(\s*(?:<p>)?)\[([ xX])\] ", lambda m: f'<li class="task">{m[1]}<input type="checkbox" disabled{"" if m[2] == " " else " checked"}> ', MD.render(text or ""))
+    return f'<div class="post">{out}</div>'
+
+
+def code_blocks(text: str, lang: str) -> list:
+    """The fenced blocks of a post that are written in this language (or do not say)."""
+    found = []
+    for token in MD.parse(text or ""):
+        name = (token.info.split() or [""])[0].lower() if token.type == "fence" else None
+        if name is not None and FENCE_NAMES.get(name, name) in ("", lang):
+            found.append(token.content.rstrip())
+    return found
+
+
+def template(lang: str, code: str) -> str:
+    """What a new post starts as."""
+    return f"## Approach\n\n\n\n## Code\n\n```{lang}\n{(code or '').rstrip()}\n```\n"
+
+
+def _body(row: dict, lang: str) -> str:
+    """A post's text. Early posts kept the code apart from it."""
+    if row["code"] in code_blocks(row["notes"], lang):
+        return row["notes"]
+    return f'{row["notes"]}\n\n```{lang}\n{row["code"]}\n```\n'.lstrip()
+
+
+# ---- pictures ----
+def save_image(user_id: int, raw: bytes) -> str:
+    """Keep an uploaded picture and return its address. It is decoded and written out again, so only a real picture is stored
+    and what a camera adds to it (such as where it was taken) is dropped."""
+    try:
+        with Image.open(io.BytesIO(raw), formats=["PNG", "JPEG", "GIF", "WEBP"]) as im:
+            if im.width * im.height * getattr(im, "n_frames", 1) > MAX_PIXELS:
+                raise ValueError("That picture is too big.")
+            kind, out = im.format, io.BytesIO()
+            if kind == "GIF":
+                im.save(out, "GIF", save_all=True, comment=b"")
+            else:
+                still = ImageOps.exif_transpose(im)
+                still.thumbnail((MAX_SIDE, MAX_SIDE))
+                still.info.clear()
+                still.save(out, kind)
+    except (OSError, SyntaxError, Image.DecompressionBombError):
+        raise ValueError("Only PNG, JPEG, GIF and WebP pictures can be added.")
+    _drop_unused(user_id, older_than=86400)  # uploads that never made it into a post
+    if db.query("SELECT COUNT(*) AS n FROM community_images WHERE user_id = ?", user_id, shared=True)[0]["n"] >= MAX_IMAGES:
+        raise ValueError(f"You have reached the limit of {MAX_IMAGES} pictures.")
+    name = secrets.token_hex(16)
+    db.execute("INSERT INTO community_images VALUES (?,?,?,?,?)", name, user_id, time.time(), f"image/{kind.lower()}", out.getvalue(), shared=True)
+    return IMAGE_PATH + name
+
+
+def load_image(name: str):
+    rows = db.query("SELECT mime, data FROM community_images WHERE id = ?", name, shared=True)
+    return (rows[0]["mime"], rows[0]["data"]) if rows else None
+
+
+def _drop_unused(user_id: int, older_than: float = 0) -> None:
+    db.execute("""DELETE FROM community_images WHERE user_id = ? AND created <= ?
+                  AND NOT EXISTS (SELECT 1 FROM users WHERE users.avatar = community_images.id) AND NOT EXISTS
+                  (SELECT 1 FROM community_solutions s WHERE instr(s.notes, community_images.id))""", user_id, time.time() - older_than, shared=True)
+
+
+async def _upload(request: Request):
+    if not request.headers.get("content-type", "").startswith("image/"):  # a form on another site cannot send this type
+        return JSONResponse({"error": "Send a picture."}, status_code=415)
+    try:
+        return JSONResponse({"url": save_image(request.state.user, await request.body())})
+    except ValueError as e:
+        return JSONResponse({"error": str(e)}, status_code=400)
+
+
+async def _picture(request: Request):
+    found = load_image(request.path_params["name"])
+    if not found:
+        return Response(status_code=404)
+    return Response(found[1], media_type=found[0], headers={"Cache-Control": "private, max-age=86400"})
+
+
+routes = [Route("/community/image", _upload, methods=["POST"]), Route(IMAGE_PATH + "{name}", _picture)]
+
+
+# ---- posts: one per user, question and language ----
+def shared_slug(ctx) -> str:
+    """The bank question this session is on, if its community solutions may be seen now: practice only. Your own AI-written
+    problems exist for nobody else, so they have none."""
+    return "" if _locked(ctx) else db.get_problem(ctx["problem_id"])["bank_slug"]
+
+
+def mine(ctx, lang: str):
+    """Your own post for this question and language, or None."""
+    slug = shared_slug(ctx)
+    rows = db.query("SELECT created, title, notes, code FROM community_solutions WHERE slug = ? AND lang = ? AND user_id = ?",
+                    slug, lang, users.current.get() or 0, shared=True) if slug else []
+    return {**rows[0], "body": _body(rows[0], lang)} if rows else None
+
+
+def listing(ctx, lang: str) -> str:
+    slug = shared_slug(ctx)
+    if not slug:
+        return ""
+    rows = db.query("""SELECT s.id, s.user_id, s.created, s.title, s.notes, s.code, u.username FROM community_solutions s
+                       LEFT JOIN users u ON u.id = s.user_id WHERE s.slug = ? AND s.lang = ? ORDER BY s.id DESC LIMIT 50""", slug, lang, shared=True)
+    if not rows:
+        return _note("Nobody has shared a solution in this language yet.")
+    me = users.current.get() or 0
+
+    def who(r):  # a username (letters and digits) or a number, never an email address
+        name = html.escape(r["username"] or "")
+        return f'<a href="/?profile={name}#profile" target="_blank">{name}</a>' if name else f'user {r["user_id"]}'
+
+    return "".join(
+        f'<details class="extra"><summary>{html.escape(r["title"])}<span class="muted"> · {who(r)}'
+        f'{" (you)" if r["user_id"] == me else ""} · {when(r["created"])} · #{r["id"]}</span></summary><div>{render(_body(r, lang))}</div></details>'
+        for r in rows
+    )
+
+
+def publish(ctx, lang: str, title: str, body: str, judge) -> str:
+    """Share a post, or save changes to yours. One of its code blocks must pass every test. Returns what happened."""
+    slug = shared_slug(ctx)
+    if not slug or not judge:
+        return "Only problem-bank questions open in practice can be shared."
+    uid = users.current.get() or 0
+    if not db.query("SELECT 1 FROM users WHERE id = ? AND username != ''", uid, shared=True):
+        return "Choose a username first (reload the page)."
+    title, body = (title or "").strip(), (body or "").strip()
+    if not title:
+        return "Give your post a title."
+    if len(title) > MAX_TITLE or len(body) > MAX_BODY:
+        return f"Too long: the title is limited to {MAX_TITLE} characters and the post to {MAX_BODY}."
+    blocks = [b for b in code_blocks(body, lang) if b]
+    if not blocks:
+        return "Add your solution as a code block."
+    old = mine(ctx, lang)
+    code = old["code"] if old and old["code"] in blocks else ""  # already tested, and still in the post
+    verdict = ""
+    for block in [] if code else blocks[::-1][:MAX_TRIES]:  # the full solution usually comes last
+        verdict = judge(block)[0]
+        if verdict.startswith("Accepted"):
+            code = block
+            break
+    if not code:
+        return f"Not shared: one code block has to pass every test. The last one tried: {verdict or 'could not be tested'}."
+    db.execute("""INSERT INTO community_solutions (slug, lang, user_id, created, title, notes, code) VALUES (?,?,?,?,?,?,?)
+                  ON CONFLICT (slug, lang, user_id) DO UPDATE SET title = excluded.title, notes = excluded.notes, code = excluded.code""",
+               slug, lang, uid, time.time(), title, body, code, shared=True)
+    _drop_unused(uid, older_than=3600)  # pictures taken out of the post; a fresh upload may belong to another draft
+    return "Saved your changes." if old else "Shared. Others can now see it. You can edit or delete it below."
+
+
+def _remove(post: dict) -> None:
+    """Delete a post (id, user_id, notes) and its pictures, unless another post shows them."""
+    db.execute("DELETE FROM community_solutions WHERE id = ?", post["id"], shared=True)
+    for name in re.findall(re.escape(IMAGE_PATH) + r"([0-9a-f]{32})", post["notes"]):
+        db.execute("""DELETE FROM community_images WHERE id = ? AND user_id = ? AND NOT EXISTS
+                      (SELECT 1 FROM community_solutions WHERE instr(notes, ?))""", name, post["user_id"], name, shared=True)
+
+
+def delete(ctx, lang: str) -> str:
+    slug = shared_slug(ctx)
+    rows = db.query("SELECT id, user_id, notes FROM community_solutions WHERE slug = ? AND lang = ? AND user_id = ?",
+                    slug, lang, users.current.get() or 0, shared=True) if slug else []
+    if not rows:
+        return ""
+    _remove(rows[0])
+    return "Your post is deleted."
+
+
+# ---- moderation: the accounts named in ADMIN_EMAILS ----
+ADMIN_PAGE = 50
+
+
+def is_admin() -> bool:
+    """Checked on every admin action, not only when the panel is drawn."""
+    admins = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
+    user = auth.user_by_id(users.current.get()) if admins and users.current.get() else None
+    return bool(user) and user["email"] in admins
+
+
+def admin_list(search: str) -> str:
+    """Every shared post, newest first. A number (or #number) finds that post; other text matches title, username or problem."""
+    if not is_admin():
+        return ""
+    search = (search or "").strip()
+    number = db.sane_id(search.lstrip("#"))
+    where, args = "", []
+    if number:
+        where, args = "WHERE s.id = ?", [number]
+    elif search:
+        where = "WHERE instr(lower(s.title), ?) OR instr(lower(COALESCE(u.username, '')), ?) OR instr(s.slug, ?)"
+        args = [search.lower()] * 3
+    source = f"FROM community_solutions s LEFT JOIN users u ON u.id = s.user_id {where}"
+    total = db.query(f"SELECT COUNT(*) AS n {source}", *args, shared=True)[0]["n"]
+    if not total:
+        return _note("No posts found.")
+    rows = db.query(f"SELECT s.*, u.username {source} ORDER BY s.id DESC LIMIT {ADMIN_PAGE}", *args, shared=True)
+    shown = f"{total} post(s)" + (f", newest {ADMIN_PAGE} shown: narrow the search to find older ones" if total > ADMIN_PAGE else "")
+    return _note(shown) + "".join(
+        f'<details class="extra"><summary>#{r["id"]} {html.escape(r["title"])}<span class="muted"> · {html.escape(r["username"] or "user " + str(r["user_id"]))}'
+        f' · {html.escape(r["slug"])} · {html.escape(r["lang"])} · {when(r["created"])}</span></summary><div>{render(_body(r, r["lang"]))}</div></details>'
+        for r in rows
+    )
+
+
+def admin_delete(ids: str) -> str:
+    if not is_admin():
+        return "Only an admin can do that."
+    parts = [p.lstrip("#") for p in re.split(r"[\s,]+", (ids or "").strip()) if p]
+    numbers = [db.sane_id(p) if p.isdigit() else None for p in parts]
+    if not parts or None in numbers:
+        return "Enter post numbers, separated by commas."
+    done, missing = 0, []
+    for number in dict.fromkeys(numbers):
+        rows = db.query("SELECT id, user_id, notes FROM community_solutions WHERE id = ?", number, shared=True)
+        if rows:
+            _remove(rows[0])
+            done += 1
+        else:
+            missing.append(f"#{number}")
+    return f"Deleted {done} post(s)." + (f" Not found: {', '.join(missing)}." if missing else "")

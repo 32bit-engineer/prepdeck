@@ -168,3 +168,12 @@ document.addEventListener("keydown", (e) => {
     });
   }, true);
 })();
+
+// Copy button on highlighted code blocks (ui/history.py)
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("button.copy-code");
+  if (!b) return;
+  const done = (text) => { b.textContent = text; setTimeout(() => { b.textContent = "Copy"; }, 1500); };
+  // the clipboard only exists on https and localhost: elsewhere say so instead of doing nothing
+  (navigator.clipboard?.writeText(b.parentElement.querySelector("code").textContent) ?? Promise.reject()).then(() => done("Copied"), () => done("Copy failed"));
+});

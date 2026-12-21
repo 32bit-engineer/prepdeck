@@ -25,7 +25,7 @@
   input.code { font-family: ui-monospace, Menlo, monospace; font-size: 1.25rem; letter-spacing: 0.4em; text-align: center; }
   button.primary { width: 100%; padding: 0.625rem; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 500; cursor: pointer; }
   button.primary:disabled { opacity: 0.6; cursor: default; }
-  button.link { padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: 0.8125rem; cursor: pointer; }
+  .link { padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: 0.8125rem; cursor: pointer; text-decoration: none; }
   button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .row { display: flex; justify-content: space-between; margin-top: 1rem; }
   @media (max-width: 640px) { input { font-size: 16px; } main { padding: 1.25rem; } }  /* under 16px, iOS zooms the page when a field is focused */
@@ -50,12 +50,13 @@
       <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
       <button class="primary">Sign in</button>
     </form>
-    <div class="row"><button type="button" class="link" data-go="forgot">Forgot password?</button></div>
+    <div class="row"><button type="button" class="link" data-go="forgot">Forgot password?</button><a class="link" href="/">Continue without signing in</a></div>
   </section>
 
   <section id="signup" hidden>
     <form data-form="register" autocomplete="on">
       <label>Email<input name="email" type="email" autocomplete="username" required></label>
+      <label>Username (letters and digits, shown on solutions you share)<input name="username" autocomplete="nickname" autocapitalize="off" spellcheck="false" minlength="3" maxlength="20" pattern="[A-Za-z0-9]{3,20}" title="3 to 20 letters and digits" required></label>
       <label>Password (8 or more characters)<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
       <button class="primary">Create account</button>
     </form>

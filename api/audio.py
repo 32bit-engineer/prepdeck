@@ -8,6 +8,7 @@ try:
 except ImportError:
     webrtcvad = None
 from typing import List, Optional, Generator, Tuple, Any
+from api import users
 from utils.errors import APIError, AudioConversionError
 
 SAMPLE_RATE: int = 48000
@@ -385,5 +386,5 @@ class TTSManager:
         Yields:
             bytes: Audio data for the last message.
         """
-        if chat_history and chat_history[-1][1]:
+        if chat_history and chat_history[-1][1] and not users.is_guest():
             yield from self.read_text(chat_history[-1][1])

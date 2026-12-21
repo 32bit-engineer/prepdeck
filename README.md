@@ -60,6 +60,15 @@ Open <http://localhost:7860>. `./start.sh --dev` reloads when the code changes, 
 
 ### Connect a model
 
+`SELF_HOST` in `.env` says who pays for the AI:
+
+| Setting | For | Model keys |
+| --- | --- | --- |
+| `SELF_HOST=true` | running it for yourself | the ones in `.env`, as below |
+| `SELF_HOST=false`, or not set | a site other people use | each user saves their own on the **Models** page, stored encrypted; the keys in `.env` are never used |
+
+For a shared site, create an encryption key with `python -m api.keys new` and set it as `KEY_ENCRYPTION_KEYS`. To rotate it, set `NEW,OLD`, restart, then remove the old one. If it ever leaks together with the database, run `python -m api.keys forget-all`. Without a key of their own, users can still solve problems, run and submit code; visitors who are not signed in can read problems but not run anything.
+
 Settings live in `.env`, which is created from `.env.example` on first start. Pick **one** "Active LLM" block in it, then restart.
 
 | Provider | What to do |

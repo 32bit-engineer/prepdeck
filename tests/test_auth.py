@@ -28,8 +28,8 @@ def client(tmp_path, monkeypatch, mails):
     return TestClient(Starlette(routes=[who, *account.routes], middleware=account.middleware), follow_redirects=False)
 
 
-def signup(client, mails, email="a@b.co", password="correct horse"):
-    assert client.post("/auth/register", json={"email": email, "password": password}).status_code == 200
+def signup(client, mails, email="a@b.co", password="correct horse", username="alice1"):
+    assert client.post("/auth/register", json={"email": email, "password": password, "username": username}).status_code == 200
     return mails[-1][2]["code"]
 
 
@@ -83,15 +83,14 @@ def test_a_new_code_cannot_be_requested_every_second(client, mails):
 def test_registering_a_taken_email_says_the_same_thing_and_warns_the_owner(client, mails):
     client.post("/auth/verify", json={"email": "a@b.co", "code": signup(client, mails)})
     auth._fails.clear()
-    r = client.post("/auth/register", json={"email": "A@B.co", "password": "another one"})
+    r = client.post("/auth/register", json={"email": "A@B.co", "password": "another one", "username": "other1"})
     assert r.status_code == 200 and r.json() == {"ok": True} and mails[-1][1] == "already_registered"
     assert client.post("/auth/login", json={"email": "a@b.co", "password": "another one"}).status_code == 401  # password was not replaced
 
 
 def test_password_rules_and_bad_email(client):
-    assert client.post("/auth/register", json={"email": "nope", "password": "long enough"}).status_code == 400
-    assert client.post("/auth/register", json={"email": "a@b.co", "password": "short"}).status_code == 400
-    assert client.post("/auth/register", json={"email": "a@b.co", "password": "x" * 73}).status_code == 400
+    for email, password in (("nope", "long enough"), ("a@b.co", "short"), ("a@b.co", "x" * 73)):
+        assert client.post("/auth/register", json={"email": email, "password": password, "username": "alice1"}).status_code == 400
     assert client.post("/auth/register", content="email=a", headers={"content-type": "text/plain"}).status_code == 415
 
 
@@ -325,8 +324,8 @@ def test_responses_carry_security_headers(client):
 def test_one_address_cannot_register_endless_accounts(client, mails, monkeypatch):
     monkeypatch.setenv("REGISTER_PER_IP_HOUR", "3")
     for n in range(3):
-        assert client.post("/auth/register", json={"email": f"u{n}@b.co", "password": "correct horse"}).status_code == 200
-    r = client.post("/auth/register", json={"email": "u9@b.co", "password": "correct horse"})
+        assert client.post("/auth/register", json={"email": f"u{n}@b.co", "password": "correct horse", "username": f"user{n}"}).status_code == 200
+    r = client.post("/auth/register", json={"email": "u9@b.co", "password": "correct horse", "username": "user9"})
     assert r.status_code == 429
     assert len(mails) == 3  # the fourth never reached the mailer
 
@@ -334,7 +333,7 @@ def test_one_address_cannot_register_endless_accounts(client, mails, monkeypatch
 def test_behind_the_proxy_each_visitor_is_counted_by_their_own_address(client, mails, monkeypatch):
     monkeypatch.setenv("TRUSTED_PROXY", "1")
     monkeypatch.setenv("REGISTER_PER_IP_HOUR", "1")
-    ok = lambda ip, n: client.post("/auth/register", json={"email": f"v{n}@b.co", "password": "correct horse"}, headers={"X-Forwarded-For": ip}).status_code
+    ok = lambda ip, n: client.post("/auth/register", json={"email": f"v{n}@b.co", "password": "correct horse", "username": f"v{n}name"}, headers={"X-Forwarded-For": ip}).status_code
     assert ok("203.0.113.5", 1) == 200
     assert ok("203.0.113.5", 2) == 429  # same visitor
     assert ok("198.51.100.7", 3) == 200  # a different visitor is not caught by it
@@ -343,6 +342,35 @@ def test_behind_the_proxy_each_visitor_is_counted_by_their_own_address(client, m
 def test_the_forwarded_address_is_ignored_unless_the_proxy_is_trusted(client, mails, monkeypatch):
     monkeypatch.delenv("TRUSTED_PROXY", raising=False)
     monkeypatch.setenv("REGISTER_PER_IP_HOUR", "1")
-    post = lambda ip, n: client.post("/auth/register", json={"email": f"w{n}@b.co", "password": "correct horse"}, headers={"X-Forwarded-For": ip}).status_code
+    post = lambda ip, n: client.post("/auth/register", json={"email": f"w{n}@b.co", "password": "correct horse", "username": f"w{n}name"}, headers={"X-Forwarded-For": ip}).status_code
     assert post("203.0.113.5", 1) == 200
     assert post("198.51.100.7", 2) == 429  # a spoofed header does not buy a fresh allowance
+
+
+def test_a_username_is_required_letters_and_digits_and_unique(client, mails):
+    for bad in (None, "", "ab", "has space", "under_score", "<b>x</b>", "a" * 21, "éé1"):
+        r = client.post("/auth/register", json={"email": "a@b.co", "password": "long enough", "username": bad})
+        assert r.status_code == 400, bad
+    client.post("/auth/verify", json={"email": "a@b.co", "code": signup(client, mails)})
+    assert client.get("/auth/me").json()["username"] == "alice1"
+    auth._fails.clear()
+    r = client.post("/auth/register", json={"email": "c@d.co", "password": "long enough", "username": "ALICE1"})
+    assert r.status_code == 409 and "taken" in r.json()["error"]
+
+
+def test_an_account_that_never_confirms_does_not_keep_a_username(client, mails):
+    signup(client, mails, email="squat@b.co", username="bob")
+    client.post("/auth/verify", json={"email": "a@b.co", "code": signup(client, mails, username="Bob")})
+    assert client.get("/auth/me").json()["username"] == "Bob"
+
+
+def test_an_existing_account_chooses_its_username_once(client, mails):
+    sign_in(client, mails)
+    db.execute("UPDATE users SET username = ''", shared=True)  # as accounts made before usernames are
+    assert client.get("/auth/me").json()["username"] == ""
+    assert client.post("/auth/username", json={"username": "no way"}).status_code == 400
+    assert client.post("/auth/username", content="username=abc", headers={"content-type": "text/plain"}).status_code == 415
+    assert client.post("/auth/username", json={"username": "carol9"}).json() == {"username": "carol9"}
+    assert client.post("/auth/username", json={"username": "another"}).status_code == 409
+    client.cookies.clear()
+    assert client.post("/auth/username", json={"username": "mallory"}).status_code == 401

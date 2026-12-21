@@ -105,7 +105,7 @@ def test_sign_out_ends_the_session_everywhere_it_was_used(servers):
         assert other.get(a.url + "/", headers=PAGE).status_code == 200
         assert c.post(a.url + "/auth/logout").status_code == 200
         assert cookie_names(c) == []
-        assert c.get(a.url + "/", headers=PAGE).status_code == 307
+        assert c.get(a.url + "/auth/me").status_code == 401  # "/" now shows the app as a visitor sees it
         time.sleep(a.access + 1)  # a JWT already handed out stays good until it lapses (10 minutes in real use), then nothing can renew it
         other.cookies.delete(f"li_access_{a.port}")
         assert other.get(a.url + "/", headers=PAGE).status_code == 307  # the refresh token itself is gone, not just this browser's copy
@@ -121,9 +121,7 @@ def test_when_the_refresh_token_expires_the_user_is_signed_out_for_real(servers)
         assert c.get(c_server.url + "/", headers=PAGE).status_code == 200  # JWT lapsed, refresh token alive: still in
         time.sleep(6)
         c.cookies.delete(f"li_access_{c_server.port}")
-        r = c.get(c_server.url + "/", headers=PAGE)
-        assert r.status_code == 307 and r.headers["location"].startswith("/login")  # the refresh token's time is up: a real logout
-        assert c.get(c_server.url + "/config").status_code == 401
+        assert c.get(c_server.url + "/auth/me").status_code == 401  # the refresh token's time is up: a real logout
         assert c.post(c_server.url + "/auth/refresh").status_code == 401
 
 

@@ -25,6 +25,9 @@ class FakeRouter:
     def __init__(self):
         self.asked = []
 
+    def maybe(self, spec):
+        return self.get(spec)
+
     def get(self, spec):
         self.asked.append(spec)
         return fake_llm()
@@ -74,6 +77,9 @@ def test_grading_failure_leaves_attempt_unscored(tmp_path, monkeypatch):
     db.set_setting("model.grading", "openai:grader")
 
     class Down:
+        def maybe(self, spec):
+            return self.get(spec)
+
         def get(self, spec):
             raise coding.APIError("offline")
 

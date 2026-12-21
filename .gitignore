@@ -183,3 +183,6 @@ resume/
 
 *.building-journal
 .DS_Store
+
+# personal files, never published
+myresume/
