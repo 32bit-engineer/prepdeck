@@ -1,8 +1,24 @@
 # Prepdeck
 
-**An open-source, self-hosted platform for interview preparation.** Practise data structures and algorithms, low-level design, system design and backend concepts with an AI interviewer, solve problems in an in-browser editor with hidden tests, and follow a study plan that tracks your progress.
+**A free, open-source AI mock interviewer for DSA, low-level design and system design. Run it yourself, with your own model, even a free local one.**
 
-You bring the model: a free local one such as [Ollama](https://ollama.com), or an API key for OpenAI, Anthropic, Google Gemini, OpenRouter, Groq or DeepSeek. Your accounts, code and history stay on the machine that runs Prepdeck.
+Solve problems in an in-browser editor with hidden tests, design systems with a diagram canvas, then get grilled and graded by an AI interviewer that does not hand you the answer.
+
+![Writing and running a low-level design solution next to the question and the interviewer](docs/images/workspace.jpg)
+
+- **Interviews, not only problems.** DSA, LLD, HLD, resume deep-dives, backend concepts and SQL, with a scored debrief at the end.
+- **Your model, your data.** [Ollama](https://ollama.com) on your own machine, or your own key for OpenAI, Anthropic, Google Gemini, OpenRouter, Groq or DeepSeek.
+- **Useful without AI.** Coding, LLD and HLD problems open, run and save with no key at all.
+
+```bash
+git clone https://github.com/32bit-engineer/prepdeck.git
+cd prepdeck
+./start.sh --docker   # then open http://localhost:7860
+```
+
+Details, and how to run it without Docker, are under [Quick start](#quick-start).
+
+![The roadmap: every DSA pattern as one tree](docs/images/roadmap.jpg)
 
 ## Features
 
@@ -25,7 +41,7 @@ You bring the model: a free local one such as [Ollama](https://ollama.com), or a
 
 ### Self-hosted and private
 
-- Sign-up with email and password, one private data set per account, light and dark themes, works on phones.
+- Sign-up with email and password, one private data set per account, light and dark themes, and a tablet layout on phones.
 - Per-user and site-wide daily limits on model calls, so a public site cannot run up your bill.
 
 ## Quick start
