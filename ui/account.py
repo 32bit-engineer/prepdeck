@@ -400,7 +400,7 @@ def hook_gradio() -> None:
                 block = given.get("block_fn")
                 block = self.fns[block] if isinstance(block, int) else block
                 if not guest_may(block.fn):
-                    raise gr.Error("Sign in to do that. Browsing is open to everyone; running and submitting code, sharing and AI features need an account.")
+                    raise gr.Error("Sign in to perform this operation.")
             return await original(self, *args, **kwargs)
         finally:
             users.current.reset(token)
