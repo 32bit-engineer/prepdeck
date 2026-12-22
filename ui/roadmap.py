@@ -108,6 +108,6 @@ def html_page() -> str:
             f'<div class="rm-wrap"><div class="rm-list">{stages}</div><div class="rm-view" tabindex="0" aria-label="Roadmap of patterns">{tools}'
             f'<div class="rm-stage" style="width:{g["width"]}px;height:{g["height"]}px" data-w="{g["width"]}" data-h="{g["height"]}">{boxes}'
             f'<svg class="rm-edges" width="{g["width"]}" height="{g["height"]}" aria-hidden="true"><defs>'
-            f'<marker id="rm-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto"><path d="M0,1 L9,5 L0,9 z" class="rm-head"/></marker>'
-            f'<marker id="rm-arrow-on" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto"><path d="M0,1 L9,5 L0,9 z" class="rm-head on"/></marker></defs>{lines}</svg>{titles}{nodes}</div></div>'
+            f'<marker id="rm-arrow" viewBox="0 0 9 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="10" orient="auto"><path d="M0,1 L9,5 L0,9 z" class="rm-head"/></marker>'
+            f'<marker id="rm-arrow-on" viewBox="0 0 9 10" refX="0" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="10" orient="auto"><path d="M0,1 L9,5 L0,9 z" class="rm-head on"/></marker></defs>{lines}</svg>{titles}{nodes}</div></div>'
             f'<aside class="rm-panel" aria-label="Pattern details">{panels}</aside></div></div>')

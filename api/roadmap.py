@@ -56,17 +56,13 @@ def geometry() -> Dict[str, Any]:
                 nodes[n["name"]] = {"x": round(x + PAD_X + i * (NODE_W + GAP_X)), "y": y + TITLE_H, "w": NODE_W, "h": NODE_H, "level": n["level"]}
             x += w + GROUP_GAP
         y += box_h + ROW_GAP
-    # Where an arrow leaves or enters a box: several arrows on one side are spread along it, ordered so they do not cross.
+    # Every arrow leaves and enters a box at the middle of its edge; the line stops at the base of the arrowhead (HEAD long), whose tip touches the box.
+    HEAD = 9
     centre = lambda n: nodes[n]["x"] + nodes[n]["w"] / 2
-    out_of, into = {}, {}
-    for a, b in LAYOUT["edges"]:
-        out_of.setdefault(a, []).append(b)
-        into.setdefault(b, []).append(a)
-    port = lambda n, others, other: nodes[n]["x"] + nodes[n]["w"] * (sorted(others, key=centre).index(other) + 1) / (len(others) + 1)
     edges = []
     for a, b in LAYOUT["edges"]:
         p, q = nodes[a], nodes[b]
-        x1, y1, x2, y2 = port(a, out_of[a], b), p["y"] + p["h"], port(b, into[b], a), q["y"] - 1
+        x1, y1, x2, y2 = centre(a), p["y"] + p["h"], centre(b), q["y"] - 1 - HEAD
         k = (y2 - y1) / 2
         edges.append({"a": a, "b": b, "d": f"M{x1:g},{y1:g} C{x1:g},{y1 + k:g} {x2:g},{y2 - k:g} {x2:g},{y2:g}"})
     return {"width": round(width), "height": y - ROW_GAP + MARGIN, "groups": groups, "nodes": nodes, "edges": edges}
