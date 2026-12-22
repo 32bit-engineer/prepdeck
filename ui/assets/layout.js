@@ -32,7 +32,7 @@
       e.classList.toggle("closed", closed && !full);
       e.classList.toggle("minimized", collapsed);
       e.classList.toggle("minimized-column", collapsed && column);
-      e.dataset.title ||= e.querySelector(".panel-title")?.textContent.trim() || "";
+      e.dataset.title = e.querySelector(".panel-title")?.textContent.trim() || "";
       if (collapsed) {
         if (slots[p] === "a") size.c1 = bar;
         else if (slots[p] === "d") size.c2 = bar;
@@ -136,7 +136,7 @@
     bar.classList.toggle("in-head", shown);
     if (!shown) return;
     bar.style.top = Math.round(r.top + (r.height - 32) / 2) + "px";
-    bar.style.right = Math.round(window.innerWidth - r.right + 34) + "px";
+    bar.style.right = Math.round(window.innerWidth - r.right + 48) + "px";
     bar.style.visibility = r.bottom < 0 || r.top > window.innerHeight ? "hidden" : "";  // not floating over other content once its title bar has scrolled away
   };
   // The bar is fixed to the window, so it has to follow every scroll and resize, not wait for the timer (it lagged and slid along the page).

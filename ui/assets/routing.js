@@ -124,9 +124,18 @@
     const focus = inSession && active && mode === "interview", practice = inSession && mode === "practice";
     document.body.toggleAttribute("data-focus", focus);
     document.body.toggleAttribute("data-practice", practice);
+    document.body.toggleAttribute("data-interview", inSession && mode === "interview");
     const from = practice ? slugOf(saved()?.hash) : "";
     tabs().forEach((t) => t.classList.toggle("origin", practice && slug(t) === (from === "session" || from === "interview" ? "problems" : from)));
   }, 250);
+  // Between pressing Generate and the problem being ready, show one calm loading screen instead of empty panels (and, for an interview, without the sidebar).
+  const preparing = () => {
+    const on = location.hash === "#session" && (document.querySelector("#session_state textarea")?.value || "") === "starting";
+    document.body.toggleAttribute("data-preparing", on);
+    if (on && document.querySelector("#session_mode textarea")?.value === "interview") document.body.setAttribute("data-focus", "");
+    requestAnimationFrame(preparing);
+  };
+  preparing();
   const wait = setInterval(() => { if (tabs().length) { clearInterval(wait); show(); keepPage(); window.reopenViews?.(); } }, 100);
 
   // "Resume" card on the home page, and a second click before a running interview is replaced.
@@ -142,7 +151,7 @@
   setInterval(() => {
     const card = document.getElementById("resume_card");
     if (!card) return;
-    const t = CARDS[state()];
+    const t = document.querySelector("#session_mode textarea")?.value === "practice" ? null : CARDS[state()];  // a practice problem is not an interview to go back to
     card.hidden = !t;
     if (!t) return;
     set(card.querySelector("span"), t[0]);
