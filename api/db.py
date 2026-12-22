@@ -56,6 +56,8 @@ CREATE TABLE IF NOT EXISTS feed_items (
     url TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, rank REAL NOT NULL, data TEXT NOT NULL);
 -- posts already judged and turned down, so the next refresh does not fetch and judge them again
 CREATE TABLE IF NOT EXISTS feed_seen (url TEXT PRIMARY KEY, seen REAL NOT NULL);
+-- the full text of a post, fetched once when the first user saves it; everyone after copies it from here
+CREATE TABLE IF NOT EXISTS feed_pages (url TEXT PRIMARY KEY, page BLOB NOT NULL);
 CREATE TABLE IF NOT EXISTS saved (
     id INTEGER PRIMARY KEY, kind TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
     created REAL NOT NULL, page BLOB, UNIQUE(kind, key));

@@ -34,11 +34,16 @@ def add_post(url: str) -> str:
         return "That post is no longer in your feed."
     if url in keys("post"):
         return "Already saved."
-    try:
-        page = archive.pack(archive.capture(url))
-    except archive.ArchiveError as e:
-        _add("post", url, rows[0]["title"], url)
-        return f"Saved the link only. {e}"
+    cached = db.query("SELECT page FROM feed_pages WHERE url = ?", url, shared=True)
+    if cached:
+        page = cached[0]["page"]
+    else:
+        try:
+            page = archive.pack(archive.capture(url))
+        except archive.ArchiveError as e:
+            _add("post", url, rows[0]["title"], url)
+            return f"Saved the link only. {e}"
+        db.execute("INSERT OR REPLACE INTO feed_pages (url, page) VALUES (?, ?)", url, page, shared=True)  # the next person to save it skips the download
     _add("post", url, rows[0]["title"], url, page)
     return f"Saved with full text ({max(1, len(page) // 1024)} KB)."
 

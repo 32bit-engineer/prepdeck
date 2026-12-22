@@ -38,6 +38,18 @@ def test_save_post_with_text_then_remove(monkeypatch):
     assert saved.listing("post") == []
 
 
+def test_a_post_is_downloaded_once_for_everyone_who_saves_it(monkeypatch):
+    feed.store("blogs", [{"url": "https://b.dev/1", "title": "One", "created": 1}])
+    fetched = []
+    monkeypatch.setattr(archive, "capture", lambda url: fetched.append(url) or "<p>the whole article</p>")
+    saved.add_post("https://b.dev/1")
+    saved.remove(saved.listing("post")[0]["id"])  # stands in for a second user: their own list is empty
+    assert "full text" in saved.add_post("https://b.dev/1")
+    assert len(fetched) == 1 and archive.unpack(saved.get(saved.listing("post")[0]["id"])["page"]) == "<p>the whole article</p>"
+    feed.store("blogs", [{"url": f"https://b.dev/n{i}", "title": "N", "created": 9 + i} for i in range(feed.MAX_STORED)])  # pushes the first post out of the archive
+    assert db.query("SELECT 1 FROM feed_pages WHERE url = ?", "https://b.dev/1", shared=True) == []
+
+
 def test_unreadable_post_is_kept_as_a_link(monkeypatch):
     feed.store("blogs", [{"url": "https://b.dev/1", "title": "One", "created": 1}])
 

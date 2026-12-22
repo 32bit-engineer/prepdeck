@@ -169,6 +169,7 @@ def store(kind: str, items: List[Dict[str, Any]]) -> None:
             "DELETE FROM feed_items WHERE kind = ? AND url NOT IN (SELECT url FROM feed_items WHERE kind = ? ORDER BY created DESC LIMIT ?)",
             (kind, kind, MAX_STORED),
         )
+        conn.execute("DELETE FROM feed_pages WHERE url NOT IN (SELECT url FROM feed_items)")  # a post that left the archive takes its cached text with it
 
 
 def load(search: str = "") -> Dict[str, Any]:
