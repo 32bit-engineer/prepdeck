@@ -150,7 +150,7 @@ def _leetcode_post(url: str, topic_id: str) -> str:
     content = post["content"]
     if "\n" not in content:
         content = content.replace("\\n", "\n")
-    return markdown_page(f"# {post['title']}\n\n{content}\n\n---\n\n[Original post]({url})", url)
+    return markdown_page(f"# {post['title']}\n\n{content}", url)  # the saved view already links to the original
 
 
 def capture(url: str) -> str:

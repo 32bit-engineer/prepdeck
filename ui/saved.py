@@ -34,21 +34,26 @@ def list_html(kind: str) -> str:
 
 
 def detail_html(row) -> str:
-    link = f'<p><a href="{html.escape(feed.web_url(row["url"]))}" target="_blank" rel="noopener noreferrer">Open the original</a></p>' if feed.web_url(row["url"]) else ""
+    url = feed.web_url(row["url"]) if row["kind"] == "post" else ""
+    bar = (
+        '<div class="saved-bar">'
+        + (f'<a href="{html.escape(url)}" target="_blank" rel="noopener noreferrer">Open the original</a>' if url else "<span></span>")
+        + f'<button type="button" class="close" aria-label="Close" data-bridge="saved_bridge" data-act="close" data-key="{row["id"]}">Close ×</button></div>'
+    )
     if row["kind"] == "topic":
         try:
-            return archive.reader(learn.page(row["key"]))
+            return bar + archive.reader(learn.page(row["key"]))
         except archive.ArchiveError as e:
-            return f'<p class="empty">{html.escape(str(e))}</p>'
+            return bar + f'<p class="empty">{html.escape(str(e))}</p>'
     if row["kind"] == "problem":
         p = db.get_problem(int(row["key"]))
         if not p:
-            return '<p class="empty">This problem is no longer in your history.</p>'
-        page = archive.markdown_page(p["statement"])
-        return f'<p><a class="cta" href="/?retry={p["id"]}#interview">Solve this problem</a></p>' + archive.reader(page)
+            return bar + '<p class="empty">This problem is no longer in your history.</p>'
+        solve = f'<p><a class="cta" href="/?retry={p["id"]}#interview">Solve this problem</a></p>'
+        return bar + solve + archive.reader(archive.markdown_page(p["statement"]))
     if row["page"]:
-        return link + archive.reader(archive.unpack(row["page"]))
-    return link + '<p class="empty">Only the link could be saved for this one.</p>'
+        return bar + archive.reader(archive.unpack(row["page"]))
+    return bar + '<p class="empty">Only the link could be saved for this one.</p>'
 
 
 def get_saved_ui() -> None:
@@ -77,6 +82,8 @@ def get_saved_ui() -> None:
             if m.get("act") == "remove":
                 saved.remove(row["id"])
                 return refresh(label)
+            if m.get("act") == "close":
+                return gr.update(), ""
             return gr.update(), detail_html(row)
 
         tab.select(refresh, inputs=[kind], outputs=[items, view])
