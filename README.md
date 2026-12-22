@@ -4,10 +4,11 @@
 
 Solve problems in an in-browser editor with hidden tests, design systems with a diagram canvas, then get grilled and graded by an AI interviewer that does not hand you the answer.
 
-![Writing and running a low-level design solution next to the question and the interviewer](docs/images/workspace.jpg)
+![A low-level design practice problem: the question, a code editor with tests, and the AI teaching panel](docs/images/workspace.jpg)
 
 - **Interviews, not only problems.** DSA, LLD, HLD, resume deep-dives, backend concepts and SQL, with a scored debrief at the end.
 - **Your model, your data.** [Ollama](https://ollama.com) on your own machine, or your own key for OpenAI, Anthropic, Google Gemini, OpenRouter, Groq or DeepSeek.
+- **Practice with a teacher, or be interviewed.** Practice problems come with an optional AI teacher that explains the approach and why; interviews are graded and the interviewer never hands you the answer.
 - **Useful without AI.** Coding, LLD and HLD problems open, run and save with no key at all.
 
 ```bash
@@ -25,22 +26,27 @@ Details, and how to run it without Docker, are under [Quick start](#quick-start)
 ### Interviews and practice
 
 - Mock interviews for DSA, LLD, HLD, resume deep-dives, backend concepts, SQL or any custom topic, with optional timed multi-problem loops. A finished interview gets a scored debrief: verdict, scores, every mistake, what to study next.
-- Practice is separate from interviews. Open any problem to practise with a coach that points you in the right direction without handing over the answer, then ask for a written review of your session.
-- While a graded interview runs, the interface narrows to the problem, the chat, the editor and the tests, with an **End the interview** button.
+- Practice and interviews are separate screens, each with only its own controls. A graded interview narrows to the problem, the **Interviewer** chat, the editor and the tests, with an **End the interview** button.
+- **AI teaching** (practice only, on or off with one switch, remembered per account). When it is on, the AI teacher explains how to approach the problem, why each decision is the right one, shows a small example, and says what a wrong choice would cause and what to do instead. It never writes the full solution. When it is off, the chat is disabled. Ask for **Get feedback** to get a written review of your session.
+- **LLD and HLD practice.** The **LLD & HLD** view in Problems lists 18 low-level and 20 high-level design questions, each opening as a practice session. A design counts as done when its AI review scores 4 out of 5 or better (this needs your own key).
 
 ### Code editor
 
 - Java, Python, JavaScript, C++ and C, with Run, Format, Compile, Debug, your own test cases and hidden tests on Submit. LLD gets a multi-file project view.
 - Your code runs in an isolated sandbox with time and memory limits.
 
+![LLD and HLD questions you can practise, with a tick when a review passes](docs/images/design.jpg)
+
 ### Learn and track
 
 - About 2,600 problems with test cases, 23 pattern ladders, and a **Roadmap**: all patterns as one tree, each with a diagram you can run on your own input, how to recognise the pattern, practice problems and a quiz.
+- A **Dashboard** feed of engineering blogs and interview experiences, fetched once for everyone. **Save** a post to keep your own private copy of its full text, readable offline in **Saved**, along with saved problems and Learn topics.
 - Quizzes, a daily challenge, short revision pages, XP, streaks, badges and per-topic progress.
 - A study **Plan** run as weekly sprints. Each sprint is rated from how you did and reviewed by two AI reviewers (a product owner and an engineering lead). Export the plan to Excel, edit it, and import it back.
 
 ### Self-hosted and private
 
+- Anyone can browse problems without an account; running and submitting code, sharing and AI features need one. Share your solutions with the community and see others'.
 - Sign-up with email and password, one private data set per account, light and dark themes, and a tablet layout on phones.
 - Per-user and site-wide daily limits on model calls, so a public site cannot run up your bill.
 

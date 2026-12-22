@@ -166,7 +166,6 @@ analysis.ipynb
 logs/
 sessions/
 data/
-resume/
 .pid
 .env
 .env.*
