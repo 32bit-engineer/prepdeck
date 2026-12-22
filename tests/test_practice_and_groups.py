@@ -72,7 +72,7 @@ def test_resume_reopens_it_as_practice_with_chat_code_and_tests():
     assert back["attempt_id"] == ctx["attempt_id"] and a["mode"] == "practice" and a["status"] == "active"
     assert code2 == "typed" and [m["role"] for m in history2] == ["system", "user", "assistant"]
     assert db.get_problem(pid)["tests"] == "twoSum(1) => 2"
-    assert coding.restore_chat(back)[0][1] == coding.fixed_messages["start"]
+    assert coding.restore_chat(back)[0][1] == coding.fixed_messages["start_practice"]
     db.expire_stale(time.time() + 10 ** 7)
     assert db.get_attempt(ctx["attempt_id"])["status"] == "active"  # practice does not expire
 

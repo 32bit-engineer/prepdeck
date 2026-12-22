@@ -261,6 +261,11 @@ class STTManager:
             return False
 
 
+def silent(chat_history) -> None:
+    """Stands in for reading a reply aloud when SILENT is set. A named function, so the guest check can allow it."""
+    return None
+
+
 class TTSManager:
     """Manages text-to-speech operations."""
 

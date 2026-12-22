@@ -189,10 +189,38 @@ Output markdown with these sections:
 6. Hints you needed: where the chat had to nudge them, or "None".
 7. Next steps: three specific things to do next, in order.
 Under 500 words. No emojis."""
+RATING = """
+Finish with one last line, exactly `SCORE: N/5`, where N is a whole number: 1 barely started, 2 early, 3 partly there, 4 a sound design with small gaps, 5 complete and well argued. Judge only what they wrote."""
+
+
+TEACH_START, TEACH_END = "\n\n[TEACHING MODE: ", "[/TEACHING]"
+TEACH_NOTE = (
+    TEACH_START + "the candidate switched on AI-assisted teaching. This adds to the practice rules and, where they clash, replaces the ones about hints and reply length. "
+    "Teach them to solve THIS problem. For the step they are on: say what to do, why that is the right decision (the requirement, constraint or number that forces it), and show it "
+    "with a short concrete example (a small input traced by hand, a tiny scenario, or the rough numbers for a design). Then name the tempting alternatives and what goes wrong with "
+    "each: the complexity that blows up, the race, the bottleneck, the principle it breaks. When something they wrote or said is a wrong choice, say plainly that it is, show a case "
+    "where it fails, and describe in words what to do instead and why that holds. Keep them doing the work: do not write the complete solution, whole methods or classes, or a "
+    "corrected version of their code; one-line fragments and snippets on an unrelated toy subject are fine. Up to about ten short sentences, or a short list. No emojis." + TEACH_END
+)
+TEACH_REMINDER = (
+    "\n\n[Reminder to coach: teach, do not just hint. Read their code above, then explain the next step, why it is the right call, a short example, and what a wrong choice here would "
+    "cause and what to do instead. If they made a wrong choice, say so and show where it breaks. No complete solution or corrected code.]"
+)
+_TEACH = re.compile(re.escape(TEACH_START) + r".*?" + re.escape(TEACH_END), re.S)
+
+
+def with_teaching(history: List[Dict[str, str]], on: bool) -> List[Dict[str, str]]:
+    """Switch the teaching rules on or off in the system message. They sit apart from the session rules, so this works in the middle of a conversation."""
+    if not history or SIM_MARK in history[0]["content"]:
+        return history
+    base = _TEACH.sub("", history[0]["content"])
+    return [{**history[0], "content": base + (TEACH_NOTE if on else "")}, *history[1:]]
 
 
 def reminder_for(system: str) -> str:
     """The per-turn reminder that matches the session: a coach in practice, an evaluator in an interview."""
+    if TEACH_START in system:
+        return TEACH_REMINDER
     if MODE_MARK + "practice]" in system:
         return PRACTICE_REMINDER
     return INTERVIEW_REMINDER if MODE_MARK + "interview]" in system else COACH_REMINDER
@@ -563,7 +591,8 @@ class LLMManager:
             messages[-1] = {"role": "user", "content": messages[-1]["content"] + (SIM_REMINDER if limited else reminder_for(messages[0]["content"]))}
         if limited:  # not streamed: the whole reply has to be checked before any of it is shown
             return iter([hide_long_code("".join(self.get_text(messages, stream=False, max_tokens=self.max_tokens_chat)))])
-        return self.get_text(messages, max_tokens=self.max_tokens_chat)
+        teaching = bool(messages) and TEACH_START in messages[0]["content"]
+        return self.get_text(messages, max_tokens=_env_int("MAX_TOKENS_TEACH", 900) if teaching else self.max_tokens_chat)  # a lesson needs more room than a hint
 
     # ------------------------------------------------------------- interview
     def init_bot(self, problem: str, interview_type: str = "coding") -> List[Dict[str, str]]:
@@ -654,11 +683,11 @@ class LLMManager:
             yield feedback
         self._save_session(problem_description, chat_history, interview_type, feedback)
 
-    def practice_review(self, problem_description: str, chat_history: List[Dict[str, str]], code: str, verdicts: str = "") -> Generator[str, None, None]:
+    def practice_review(self, problem_description: str, chat_history: List[Dict[str, str]], code: str, verdicts: str = "", rated: bool = False) -> Generator[str, None, None]:
         """A constructive review at the end of a practice session. It is not a grade and is not stored as one."""
         transcript, _ = self._transcript(chat_history)
         messages = [
-            {"role": "system", "content": PRACTICE_REVIEW},
+            {"role": "system", "content": PRACTICE_REVIEW + (RATING if rated else "")},
             {"role": "user", "content": f"PROBLEM:\n{problem_description}\n{verdicts}\nCHAT WITH THE COACH:\n{transcript or '(no messages)'}\n\n"
                                         f"CANDIDATE'S CURRENT CODE/NOTES:\n{clip_code(code) if code.strip() else '(nothing written)'}\n\nWrite the review now."},
         ]

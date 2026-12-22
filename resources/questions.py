@@ -44,6 +44,10 @@ _HLD = {
 }
 
 
+def topics(interview_type: str) -> list:
+    return list({"lld": _LLD, "system_design": _HLD}.get(interview_type, {}))
+
+
 def statement(interview_type: str, topic: str) -> str:
     """The written question for this topic, or "" when there is none."""
     entry = {"lld": _LLD, "system_design": _HLD}.get(interview_type, {}).get(topic)

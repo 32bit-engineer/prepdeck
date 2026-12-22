@@ -93,7 +93,7 @@ GUEST_EVENTS = {
     "ui.coding": "<lambda> start_context start_timer open_workspace generate_problem start_attempt language_ui restore_chat autosave "
                  "exit_practice list_button problem_extras reset_solutions reset_post show_solutions starter_of switch_language "
                  "remember_tests result_html show_result leave_if_solved prefill load_retry open_stored add_typed_message send_and_record "
-                 "get_duration_string",
+                 "get_duration_string chat_panel",
     "ui.problem_tabs": "submissions_html",
     "ui.community": "listing",
     "ui.problems": "retry list_act act bank_act fresh open_ladder switch lists_html refresh",
@@ -107,7 +107,7 @@ GUEST_EVENTS = {
     "ui.saved": "refresh act",
     "ui.models": "load",
     "ui.roadmap": "html_page",
-    "api.audio": "read_last_message",
+    "api.audio": "read_last_message silent",
     "utils.ui": "f",
 }
 # the pages and files a visitor's browser needs; uploads, Gradio's file and proxy routes and the other APIs are not here

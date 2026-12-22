@@ -55,6 +55,7 @@ topic_lists = {
 fixed_messages = {
     "intro": "Hi! Pick an interview type and click 'Generate a problem' to start.",
     "start": "Read the problem. Type your thoughts or clarifying questions below (Enter to send). Put code/notes in the editor - it is sent with your next message. Type 'hint' if stuck.",
+    "start_practice": "Read the problem and give it a try. Ask the AI teacher how to approach it, why a choice works, or what goes wrong with another. Your code in the editor is sent with each message.",
     "end": "Interview over. Your scored debrief is coming up.",
     "error": "An error occurred. Please try again.",
 }

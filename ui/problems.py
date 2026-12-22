@@ -12,7 +12,9 @@ import gradio as gr
 from starlette.responses import RedirectResponse
 from starlette.routing import Route
 
-from api import bank, db, lists
+from resources import questions
+
+from api import bank, db, design, lists
 
 e = html.escape
 GUIDE = json.loads((Path(__file__).resolve().parent.parent / "resources" / "pattern_guide.json").read_text())
@@ -38,7 +40,10 @@ async def open_route(request):
     """/problem/<slug | stored id | mystery>: the same page as clicking Solve, for a new tab or a bookmark."""
     key = request.path_params["key"]
     try:
-        pid = int(key) if key.isdigit() else bank.open_problem(mystery_slug() if key == "mystery" else key)
+        if key.split(":")[0] in design.KINDS:  # "lld:Parking Lot": a written design question
+            pid = design.open_problem(*key.split(":", 1))
+        else:
+            pid = int(key) if key.isdigit() else bank.open_problem(mystery_slug() if key == "mystery" else key)
         if not db.get_problem(pid):
             raise ValueError
     except ValueError:
@@ -122,6 +127,23 @@ def ladder_html(name: str, now: float = None) -> str:
       <div class="ladder-cols"><ol class="steps">{rows}</ol>
         <aside class="ladder-side"><div class="concept"><div><div class="eyebrow">The idea</div><p>{e(l["idea"])}</p></div><div class="trap"><div class="eyebrow">Where people slip</div><p>{e(l["trap"])}</p></div></div>
         {guide_html(l["name"])}</aside></div></div>'''
+
+
+def design_html() -> str:
+    """LLD and HLD questions to practise: no tests to pass, so a design counts as done after a review that scores 4 of 5 or better."""
+    finished = design.done()
+    sections = ""
+    for kind, name in design.KINDS.items():
+        rows = ""
+        for topic in questions.topics(kind):
+            key = f"{kind}:{topic}"
+            ok = key in finished
+            rows += (f'<li class="bank-row design{" done" if ok else ""}"><span class="bank-check" title="{"Done" if ok else "Not done yet"}"></span>'
+                     f'<span class="bank-title">{e(topic)}</span><span class="row-actions">{link("Practise again" if ok else "Practise", "design", key, "ghost" if ok else "primary")}</span></li>')
+        count = sum(f"{kind}:{t}" in finished for t in questions.topics(kind))
+        sections += f'<div class="ladder-head"><h3 class="section">{name}</h3><span>{count} of {len(questions.topics(kind))} done</span></div><ul class="bank-list">{rows}</ul>'
+    return (f'<div class="page"><p class="muted">Each question opens as practice with a coach. Ask for feedback when you are ready: a review that scores {design.BAR} of 5 or better marks it done. '
+            f'The review needs your own AI key; without one you can still work through the questions.</p>{sections}</div>')
 
 
 def results_html(text: str, difficulty: str, tag: str, page: int):
@@ -210,7 +232,7 @@ def get_problems_ui() -> None:
         opened = gr.State("")
         page = gr.State(0)
         opened_list = gr.State(0)
-        view = gr.Radio(["Roadmap", "Pattern ladders", "All problems", "My lists"], value="Roadmap", show_label=False, container=False, elem_classes=["segmented"], elem_id="problems_view")
+        view = gr.Radio(["Roadmap", "Pattern ladders", "All problems", "LLD & HLD", "My lists"], value="Roadmap", show_label=False, container=False, elem_classes=["segmented"], elem_id="problems_view")
         with gr.Column(elem_id="problems_roadmap") as road:
             road_body = gr.HTML(roadmap_page)
         with gr.Column(visible=False, elem_id="problems_ladders") as ladders:
@@ -221,6 +243,8 @@ def get_problems_ui() -> None:
                 difficulty = gr.Dropdown(["All", "Easy", "Medium", "Hard"], value="All", label="Difficulty")
                 tag = gr.Dropdown(["All"] + bank.tags(), value="All", label="Topic")
             results = gr.HTML()
+        with gr.Column(visible=False, elem_id="problems_design") as designs:
+            design_body = gr.HTML()
         with gr.Column(visible=False, elem_id="problems_lists") as mine:
             mine_body = gr.HTML()
         link = gr.Textbox(show_label=False, container=False, elem_classes=["offscreen"])
@@ -266,6 +290,12 @@ def get_problems_ui() -> None:
             if action == "page" and key.isdigit():
                 found, at = results_html(text, level, topic, int(key))
                 return [gr.update(), current, found, at, ""]
+            if action == "design":
+                try:
+                    pid = design.open_problem(*key.split(":", 1))
+                except (ValueError, TypeError) as err:
+                    raise gr.Error(str(err))
+                return [gr.update(), current, gr.update(), at, f"/?retry={pid}#interview"]
             if action in ("solve", "mystery"):
                 try:
                     pid = bank.open_problem(mystery_slug() if action == "mystery" else key)
@@ -305,7 +335,7 @@ def get_problems_ui() -> None:
         tag.input(fresh, inputs=filters, outputs=[results, page])
         def switch(v, current):
             return (gr.update(visible=v == "Roadmap"), gr.update(visible=v == "Pattern ladders"), gr.update(visible=v == "All problems"),
-                    gr.update(visible=v == "My lists"), lists_html(current))
+                    gr.update(visible=v == "LLD & HLD"), design_html() if v == "LLD & HLD" else gr.update(), gr.update(visible=v == "My lists"), lists_html(current))
 
         def open_ladder(message):
             """'Read the full lesson' on the roadmap (or a remembered ladder after a reload) shows the ladder pages."""
@@ -317,7 +347,7 @@ def get_problems_ui() -> None:
             return ["Pattern ladders", gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False)]
 
         go.click(open_ladder, inputs=[bridge], outputs=[view, road, ladders, browse, mine])
-        view.input(switch, inputs=[view, opened_list], outputs=[road, ladders, browse, mine, mine_body])
+        view.input(switch, inputs=[view, opened_list], outputs=[road, ladders, browse, designs, design_body, mine, mine_body])
         tab.select(lists_html, inputs=[opened_list], outputs=[mine_body])
         shown = [notice, timer, body, results, page, tag, road_body]
         tab.select(refresh, inputs=[opened, page] + filters, outputs=shown)

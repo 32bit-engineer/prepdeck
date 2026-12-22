@@ -6,7 +6,7 @@ import gradio as gr
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from api.audio import STTManager, TTSManager
+from api.audio import STTManager, TTSManager, silent
 from api.llm import LLMManager
 from api.models import Router
 from utils.config import Config
@@ -57,7 +57,7 @@ def initialize_services():
 
     # Disable TTS in silent mode
     if os.getenv("SILENT", False):
-        tts.read_last_message = lambda x: None
+        tts.read_last_message = silent
 
     return config, llm, tts, stt
 

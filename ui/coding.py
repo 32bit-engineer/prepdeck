@@ -12,13 +12,12 @@ from itertools import chain
 from typing import List, Dict, Generator, Optional, Tuple, Any
 from functools import partial
 
-from resources import questions
 from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import add_candidate_message, add_interviewer_message, fence_code
-from api import bank, langs, runlang, db, lists, models, runner, saved, workspace
+from api import bank, design, langs, runlang, db, lists, models, runner, saved, workspace
 from api.diagram import with_diagram
 from api import agent
-from api.llm import CODE_MARK, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK
+from api.llm import CODE_MARK, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, with_teaching
 from api.models import Router
 from utils.errors import APIError
 from api.llm import LLMManager
@@ -225,14 +224,10 @@ def written_problem(interview_type: str, difficulty: str, topic: str) -> int:
     """A problem that needs no model to write it: from the problem bank for coding, from resources/questions.py for design."""
     if interview_type == "coding" and (slug := bank.any_slug(difficulty)):
         return bank.open_problem(slug)
-    text = questions.statement(interview_type, topic)
-    if not text:
+    try:
+        return design.open_problem(interview_type, topic, difficulty)
+    except ValueError:
         raise gr.Error(f"An AI-written question needs your own key. {models.NEED_KEY} Without one you can solve coding, LLD and HLD problems from the listed topics.", duration=15)
-    old = db.query("SELECT id FROM problems WHERE type = ? AND statement = ?", interview_type, text)
-    if old:
-        return old[0]["id"]
-    starter = langs.fallback_starter("java", "lld") if interview_type == "lld" else ""
-    return db.add_problem(interview_type, topic, difficulty, text, starter, models.ENV_DEFAULT)
 
 
 def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router) -> Dict[str, Any]:
@@ -395,12 +390,16 @@ def is_closed(ctx) -> bool:
     return db.get_attempt(ctx["attempt_id"])["status"] == "expired"
 
 
+def greeting(ctx) -> str:
+    return fixed_messages["start_practice" if (ctx or {}).get("mode") == "practice" else "start"]
+
+
 def restore_chat(ctx):
     """On resume: the conversation so far, as it was."""
     if not ctx.get("resume"):
         return gr.update()
     from ui.history import chat_of
-    return [[None, fixed_messages["start"]]] + chat_of(ctx["attempt_id"])
+    return [[None, greeting(ctx)]] + chat_of(ctx["attempt_id"])
 
 
 def autosave(code, diagram, ctx):
@@ -427,6 +426,34 @@ def exit_practice(code, diagram, chat_history, ctx):
     return ""
 
 
+TEACH_OFF = "AI teaching is off. Switch it on at the top of this panel to ask how to solve this problem."
+ASK = "Explain your approach or ask a clarifying question. Enter to send, 'hint' if stuck."
+ASK_PRACTICE = "Ask how to solve it, why a choice works, or what goes wrong otherwise. Enter to send."
+ASK_OFF = "AI teaching is off. Switch it on above to ask questions."
+
+
+def teaching_on() -> bool:
+    return db.get_setting("teaching", "1") == "1"
+
+
+def chat_inputs(ctx):
+    """(send button, message box): a practice chat is closed while AI teaching is switched off, so nothing can be typed or sent."""
+    practice = (ctx or {}).get("mode") == "practice"
+    off = practice and models.has_ai() and not teaching_on()
+    return gr.update(interactive=not off), gr.update(interactive=not off, placeholder=ASK_OFF if off else ASK_PRACTICE if practice else ASK)
+
+
+def chat_panel(ctx):
+    """Practice has an AI teacher (with a switch), an interview has the interviewer: this panel is one or the other."""
+    practice = (ctx or {}).get("mode") == "practice"
+    return gr.update(value=head_html("AI teaching" if practice else "Interviewer")), gr.update(visible=practice and bool((ctx or {}).get("attempt_id")) and models.has_ai(), value=teaching_on())
+
+
+def set_teaching(on, ctx):
+    db.set_setting("teaching", "1" if on else "0")
+    return chat_inputs(ctx)
+
+
 def practice_feedback(description, code, diagram, chat_history, ctx, router: Router):
     """A review at the end of a practice session, in the Feedback panel. It is not a grade, and nothing is marked finished."""
     code = with_diagram(code, diagram)
@@ -435,9 +462,15 @@ def practice_feedback(description, code, diagram, chat_history, ctx, router: Rou
         yield "There is nothing to review yet. Write some code, or ask the coach something, then ask for feedback."
         return
     db.touch(ctx["attempt_id"], code)
+    rated = ctx.get("type") in design.KINDS  # a design has no tests, so a good enough review is what counts it as done
     try:
-        yield from (db.unfence(r) for r in router.get(models.grader_for(ctx["model"])).practice_review(
-            description + db.judge_note(ctx["attempt_id"], code), chat_history, code))
+        review = ""
+        for review in router.get(models.grader_for(ctx["model"])).practice_review(description + db.judge_note(ctx["attempt_id"], code), chat_history, code, rated=rated):
+            yield db.unfence(design.split_score(review)[0] if rated else review)
+        score = design.split_score(review)[1] if rated else None
+        if score:
+            first = design.record(ctx["type"], ctx["topic"], score)
+            yield db.unfence(design.split_score(review)[0]) + f"\n\n**Score: {score} of 5.**" + (" This design now counts as done." if first else "" if score >= design.BAR else f" A {design.BAR} counts it as done.")
     except APIError as e:
         yield f"**The review could not be written.** Your work is saved.\n\n{e}"
 
@@ -485,6 +518,12 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
         chat_display.append([None, str(e)])
         yield chat_history, chat_display, previous_code, b""
         return
+    if ctx.get("mode") == "practice":  # a lesson only in practice, never in a graded interview; read each turn, so the switch works mid-conversation
+        if not teaching_on() and models.has_ai():  # the teacher is switched off: no model call, just say so
+            chat_display.append([None, TEACH_OFF])
+            yield chat_history, chat_display, previous_code, b""
+            return
+        chat_history[:] = with_teaching(chat_history, True)
     tools = interviewer_tools(raw_code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
     try:
         yield from send_request(code, previous_code, chat_history, chat_display, llm, tts, silent, tools)
@@ -692,10 +731,14 @@ def _light(kind: str, label: str, glyph: str) -> str:
     return f'<button type="button" class="light {kind}" aria-label="{label}" title="{label}">{svg}</button>'
 
 
-def panel_head(title: str) -> None:
-    """Title bar with Mac-style close, minimize and full-screen buttons (layout.js handles the clicks)."""
+def head_html(title: str) -> str:
     lights = "".join((_light("close", f"Close {title}", "M2.5 2.5l5 5M7.5 2.5l-5 5"), _light("min", f"Minimize {title}", "M2 5h6"), _light("full", f"Full screen {title}", "M3 7l4-4M3.5 3H7v3.5")))
-    gr.HTML(f'<div class="panel-head" title="Drag to move this panel"><span class="lights">{lights}</span><span class="panel-title">{title}</span><i aria-hidden="true"></i></div>')
+    return f'<div class="panel-head" title="Drag to move this panel"><span class="lights">{lights}</span><span class="panel-title">{title}</span><i aria-hidden="true"></i></div>'
+
+
+def panel_head(title: str):
+    """Title bar with Mac-style close, minimize and full-screen buttons (layout.js handles the clicks)."""
+    return gr.HTML(head_html(title))
 
 
 IDE_SHELL = """<div id="ide_shell">
@@ -866,6 +909,7 @@ def get_problem_solving_ui(
                     start_btn = gr.Button("Generate a problem", variant="primary", elem_id=f"start_btn")
 
         with gr.Column(elem_id="interview_session"):
+            gr.HTML('<div id="preparing" role="status"><i class="spin" aria-hidden="true"></i><b>Preparing your problem</b><span>Writing it and setting up your workspace.</span></div>')
             # Workspace: four panels in a grid. ui/assets/layout.js makes them resizable and movable.
             with gr.Column(visible=False) as feedback_acc:
                 with gr.Accordion("Feedback", open=True):
@@ -895,18 +939,18 @@ def get_problem_solving_ui(
             with gr.Column(visible=False, elem_id="ide") as solution_acc:
                 with gr.Column(elem_id="panel_problem", min_width=0):
                     panel_head("Problem")
-                    with gr.Tabs(elem_id="problem_tabs"):
+                    with gr.Tabs(elem_id="problem_tabs") as problem_tabset:
                         with gr.Tab("Description", id="description"):
                             problem_meta = gr.HTML(elem_id="problem_meta")
                             description = gr.Markdown(elem_id=f"problem_description", line_breaks=True)
                             problem_extra = gr.HTML(elem_id="problem_extra")
-                            with gr.Row(elem_id="problem_actions"):
+                            with gr.Row(elem_id="problem_actions") as problem_actions:
                                 save_problem_btn = gr.Button("Save problem", size="sm", elem_id="save_problem_btn", scale=0, min_width=130)
                                 list_btn = gr.HTML(elem_id="problem_list_btn")
-                        with gr.Tab("Solutions", id="solutions"):
+                        with gr.Tab("Solutions", id="solutions") as solutions_tab:
                             solutions_view = gr.HTML(elem_id="solutions_view")
                             solutions_btn = gr.Button("Show solutions", size="sm", visible=False, scale=0, min_width=150)
-                        with gr.Tab("Community", id="community"):
+                        with gr.Tab("Community", id="community") as community_tab:
                             community_none = gr.Markdown("Community solutions are shared on problem-bank problems in practice mode.")
                             with gr.Column(visible=False) as community_acc:
                                 community_view = gr.HTML(elem_id="community_view")
@@ -990,11 +1034,13 @@ def get_problem_solving_ui(
                                 gr.HTML('<p class="ide-note">Download the project, open the folder in VS Code or IntelliJ on your computer, then zip the folder and upload it back to bring your code into the editor.</p>')
 
                 with gr.Column(elem_id="panel_chat", min_width=0):
-                    panel_head("Interviewer")
+                    chat_head = panel_head("Interviewer")
+                    teach = gr.Checkbox(label="AI teaching", value=True, visible=False, elem_id="teach_toggle", container=False,
+                                        info="Explains how to solve it, why, and what goes wrong otherwise.")
                     chat = gr.Chatbot(label="Chat", show_label=False, show_share_button=False, elem_id=f"chat")
                     msg = gr.Textbox(
                         show_label=False,
-                        placeholder="Ask a question or explain your idea. Enter to send, 'hint' if stuck.",
+                        placeholder=ASK,
                         lines=3,
                         max_lines=3,  # equal to lines: turns off gradio autosize so the drag handle sticks
                         elem_id="msg",
@@ -1028,7 +1074,7 @@ def get_problem_solving_ui(
             known = stored_statement(c)
             wait = "Loading your code..." if known else "Your starter code will appear here as soon as the question is ready."
             placeholder = f"{langs.LANGS[chosen]['comment']} {wait}" if code_langs(c["type"]) else ""
-            saved_chat = [[None, fixed_messages["start"]]]
+            saved_chat = [[None, greeting(c)]]
             if c.get("resume"):  # an unfinished attempt reopens with its conversation, not the greeting that is swapped out a moment later
                 from ui.history import chat_of
                 saved_chat += chat_of(c["resume"])
@@ -1098,7 +1144,7 @@ def get_problem_solving_ui(
             beginning.success(
                 fn=lambda c: (db.get_problem(c["problem_id"])["tests"] if bank.slug_of(c) or c.get("lang", "java") == "java" else "",
                               gr.update(interactive=True), gr.update(interactive=True), gr.update(interactive=True), gr.update(interactive=code_langs(c["type"])),
-                              *[gr.update(interactive=True) for _ in needs_attempt]),
+                              *chat_inputs(c), *[gr.update(interactive=True) for _ in needs_attempt[2:]]),
                 inputs=[ctx],
                 outputs=[tests_box, end_btn, audio_input, next_btn, lang_select] + needs_attempt,
             ).success(
@@ -1126,6 +1172,11 @@ def get_problem_solving_ui(
         )
 
         ctx.change(fn=lambda c: gr.update(visible=(c or {}).get("mode") == "practice" and bool((c or {}).get("attempt_id"))), inputs=[ctx], outputs=[review_btn], show_progress="hidden", queue=False)
+        ctx.change(fn=chat_panel, inputs=[ctx], outputs=[chat_head, teach], show_progress="hidden", queue=False)
+        # Solutions, Community and saving a problem are for studying: an interview does not show them
+        ctx.change(fn=lambda c: (gr.update(visible=(c or {}).get("mode") == "practice"),) * 3 + (gr.Tabs(selected="description") if (c or {}).get("mode") != "practice" else gr.update(),),
+                   inputs=[ctx], outputs=[solutions_tab, community_tab, problem_actions, problem_tabset], show_progress="hidden", queue=False)
+        teach.input(fn=set_teaching, inputs=[teach, ctx], outputs=[send_btn, msg], show_progress="hidden", queue=False)
         review_btn.click(fn=lambda: gr.update(visible=True), outputs=[feedback_acc], queue=False).then(
             fn=partial(practice_feedback, router=router), inputs=[description, code, diagram_xml, chat_history, ctx], outputs=[feedback]
         ).then(fn=None, js="() => document.getElementById('feedback')?.scrollIntoView({ behavior: 'smooth', block: 'start' })")
