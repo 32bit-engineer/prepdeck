@@ -1354,7 +1354,7 @@ body[data-practice] #main_tabs > .tab-nav button.origin::before { color: var(--a
 .rm-inputs label:last-of-type { grid-column: 1; }
 .rm-inputs input { height: 2rem; padding: 0 0.625rem; border: 1px solid var(--line-strong); border-radius: 6px; background: var(--surface-2); color: var(--text); font: 400 0.8125rem var(--mono); }
 .rm-inputs input:focus { outline: none; border-color: var(--accent); }
-.gradio-container .rm-inputs button { height: 2rem; padding: 0 0.875rem; font-size: 0.75rem; }
+.gradio-container .rm-inputs button { height: 2rem; margin: 0; padding: 0 0.875rem; font-size: 0.75rem; }
 .rm-inputs > button:not(.rm-run) { grid-column: 3; }
 .rm-err { margin: 0 0 0.5rem !important; padding: 0.375rem 0.625rem; border-radius: 6px; background: var(--red-bg); color: var(--red-text) !important; font-size: 0.75rem !important; }
 .rm-err[hidden] { display: none; }
