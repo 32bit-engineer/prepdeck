@@ -35,12 +35,20 @@ def of_label(text: str) -> str:
 
 # ---------------------------------------------------------------- signatures
 
+def _plain(java: str) -> str:
+    """List<List<Integer>> as int[][]: the other languages have one kind of list."""
+    java = re.sub(r"\bInteger\b", "int", re.sub(r"\bBoolean\b", "boolean", java))
+    while (out := re.sub(r"\bList<([\w\[\]]+)>", r"\1[]", java)) != java:
+        java = out
+    return java
+
+
 SIGNATURE = re.compile(r"public\s+([\w\[\]]+)\s+(\w+)\s*\(([^)]*)\)")
 
 
 def signature(java_starter: str) -> Optional[Tuple[str, str, List[Tuple[str, str]]]]:
     """(return kind, method name, [(kind, parameter name)]) read from a problem-bank Java starter, or None."""
-    m = SIGNATURE.search(java_starter or "")
+    m = SIGNATURE.search(_plain(java_starter or ""))
     if not m:
         return None
     params = []
@@ -88,8 +96,10 @@ def starter_from_bank(lang: str, java_starter: str) -> str:
     """The editor's starting text for a problem-bank problem."""
     lang = norm(lang)
     sig = signature(java_starter)
-    if lang == "java" or not sig:
+    if lang == "java":
         return java_starter
+    if not sig:
+        return fallback_starter(lang, "coding")
     ret, name, params = sig
     names = ", ".join(n for _, n in params)
     if lang == "python":

@@ -17,18 +17,18 @@ services:
     environment:
       - GRADIO_SERVER_NAME=0.0.0.0
       # Code from the editor runs in the sandbox service, never here, so this container holds the only copy of your keys and data.
-      - SANDBOX_URL=http://sandbox:9000
+      - SANDBOX_URL=unix:/run/sandbox/sandbox.sock
       - "SANDBOX_TOKEN=${SANDBOX_TOKEN:?Set SANDBOX_TOKEN in .env to any long random string, for example: openssl rand -hex 24}"
       # A model server on the host (Ollama, LM Studio) is reachable at localhost in .env: the app maps that to the host by itself in a container.
     extra_hosts:
       - "host.docker.internal:host-gateway"
-    networks: [default, sandbox]
     volumes:
       # The app reads /app/.env itself, and creates one from the example when it is missing, which would override the settings passed in
       # above. Mounting the real file keeps your settings in force.
       - ./.env:/app/.env:ro
       - ./resume:/app/resume
       - ./sessions:/app/sessions
+      - sandbox_socket:/run/sandbox:ro  # how the app reaches the sandbox, which has no network
       - ./data:/app/data  # accounts, history and the problem bank (built on first start)
     # Sized for a 2 GB machine together with the sandbox below; raise both on a bigger one.
     mem_limit: ${MEM_LIMIT:-1000m}
@@ -39,7 +39,7 @@ services:
         max-file: "3"
 
   # Runs the code people write in the editor. It is the same image, started as sandbox/server.py, in a container that has nothing to steal
-  # and nowhere to go: no keys, no databases (the app's folders are not mounted), no internet (its network is internal), a read-only
+  # and nowhere to go: no keys, no databases (the app's folders are not mounted), no network at all (the app talks to it through a socket file), a read-only
   # filesystem, no extra privileges, and caps on memory, processes and CPU. Inside it every run gets its own folder and user id.
   sandbox:
     image: ${IMAGE:-prepdeck:local}
@@ -50,9 +50,12 @@ services:
     command: ["python", "-m", "sandbox.server"]
     environment:
       - "SANDBOX_TOKEN=${SANDBOX_TOKEN:?Set SANDBOX_TOKEN in .env}"
+      - SANDBOX_SOCKET=/run/sandbox/sandbox.sock
       - SANDBOX_UID_BASE=20000
       - SANDBOX_MAX_PARALLEL=${SANDBOX_MAX_PARALLEL:-1}
-    networks: [sandbox]
+    network_mode: none
+    volumes:
+      - sandbox_socket:/run/sandbox
     read_only: true
     tmpfs:
       - /work:size=256m,mode=0755,exec  # exec: a compiled C or C++ program has to run from here (a tmpfs is no-exec by default)
@@ -66,7 +69,7 @@ services:
     memswap_limit: ${SANDBOX_MEM_LIMIT:-640m}  # same as memory: no swap, so a memory hog is killed instead of slowing the machine
     cpus: ${SANDBOX_CPUS:-1.5}
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:9000/health', timeout=4)"]
+      test: ["CMD", "python", "-c", "import socket; s = socket.socket(socket.AF_UNIX); s.settimeout(4); s.connect('/run/sandbox/sandbox.sock'); s.sendall(b'GET /health HTTP/1.0\\r\\n\\r\\n'); assert b' 200 ' in s.recv(64)"]
       interval: 30s
       timeout: 5s
       retries: 3
@@ -101,10 +104,7 @@ services:
         max-size: "10m"
         max-file: "3"
 
-networks:
-  sandbox:
-    internal: true  # no route to the internet or the host: the app and the sandbox can reach each other, and nothing else
-
 volumes:
+  sandbox_socket:
   caddy_data:
   caddy_config:

@@ -109,7 +109,7 @@ def test_an_unusable_reply_is_tried_twice_then_reported():
 def test_a_new_or_deleted_plan_and_a_reset_clear_the_reviews():
     finish(made()[0]["tasks"][0])
     sprints.review(model(json.dumps(GOOD)), 1, MON)
-    plan.delete()
+    plan.delete(plan.current()["id"])
     assert sprints.reviews() == {}
     finish(made()[0]["tasks"][0])
     sprints.review(model(json.dumps(GOOD)), 1, MON)

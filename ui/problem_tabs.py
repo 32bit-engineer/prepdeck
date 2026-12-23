@@ -46,18 +46,19 @@ def submissions_html(ctx) -> str:
     if not rows:
         return _note("No submissions yet. Press Submit and every result is kept here.")
     items = "".join(
-        f'<details class="extra sub"><summary>{verdict_html(r["verdict"])}<span class="muted"> · {html.escape(r["lang"] or r["attempt_lang"])}'
-        f' · {when(r["created_at"])} · {html.escape(r["mode"])}</span></summary>{highlight(r["code"], r["lang"] or r["attempt_lang"])}</details>'
+        f'<details class="extra sub"><summary><span class="title-line"><b>{verdict_html(r["verdict"])}</b><small>{html.escape(r["lang"] or r["attempt_lang"])}'
+        f' · {when(r["created_at"])} · {html.escape(r["mode"])}</small></span></summary>{highlight(r["code"], r["lang"] or r["attempt_lang"])}</details>'
         for r in rows
     )
-    return f'<div class="subs">{_note(f"{len(rows)} submission(s), newest first")}{items}</div>'
+    count = "1 submission" if len(rows) == 1 else f"{len(rows)} submissions, newest first"
+    return f'<div class="subs">{_note(count)}{items}</div>'
 
 
 def _locked(ctx) -> str:
     if not (ctx or {}).get("problem_id"):
         return "Solutions appear once the problem is ready."
     if ctx.get("mode") != "practice":
-        return "Solutions are hidden during an interview. Open this problem again from History to practise it and see them."
+        return "Solutions are hidden during an interview. Open this problem again from History to practice it and see them."
     return ""
 
 

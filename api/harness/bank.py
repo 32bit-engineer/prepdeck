@@ -105,6 +105,8 @@ def same(a, b):
 def unordered(o, depth):
     if depth == 0 or not isinstance(o, list):
         return o
+    if depth == 3:  # only the lists inside are free
+        return [unordered(x, 1) for x in o]
     return sorted((unordered(x, depth - 1) for x in o), key=text)
 
 

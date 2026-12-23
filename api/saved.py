@@ -1,9 +1,16 @@
 """Things the user bookmarked: posts (with their full text), problems and Learn topics."""
 
+import contextvars
+import logging
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List, Optional, Set
 
-from api import archive, db, learn
+from api import archive, db, learn, users
+
+log = logging.getLogger(__name__)
+_downloads = ThreadPoolExecutor(4, thread_name_prefix="save-post")  # a page with its pictures can take half a minute
+_fetching: Set[tuple] = set()  # (user, url) while the text is on its way; after a restart such a post keeps its link only
 
 
 def keys(kind: str) -> Set[str]:
@@ -23,29 +30,40 @@ def remove(saved_id) -> None:
     db.execute("DELETE FROM saved WHERE id = ?", saved_id)
 
 
+def fetching(url: str) -> bool:
+    return (users.current.get(), url) in _fetching
+
+
 def _add(kind: str, key: str, title: str, url: str = "", page: Optional[bytes] = None) -> None:
     db.execute("INSERT OR IGNORE INTO saved (kind, key, title, url, created, page) VALUES (?,?,?,?,?,?)", kind, key, title, url, time.time(), page)
 
 
 def add_post(url: str) -> str:
-    """Save a post from the feed with its full text. Returns what to tell the user."""
+    """Save a post from the feed. Its full text follows in the background. Returns what to tell the user."""
     rows = db.query("SELECT title FROM feed_items WHERE url = ?", url, shared=True)
     if not rows:
         return "That post is no longer in your feed."
     if url in keys("post"):
         return "Already saved."
     cached = db.query("SELECT page FROM feed_pages WHERE url = ?", url, shared=True)
-    if cached:
-        page = cached[0]["page"]
-    else:
-        try:
-            page = archive.pack(archive.capture(url))
-        except archive.ArchiveError as e:
-            _add("post", url, rows[0]["title"], url)
-            return f"Saved the link only. {e}"
+    _add("post", url, rows[0]["title"], url, cached[0]["page"] if cached else None)
+    if not cached:
+        _fetching.add((users.current.get(), url))
+        _downloads.submit(contextvars.copy_context().run, _fetch_text, url)  # the context carries whose database this is
+    return "Saved."
+
+
+def _fetch_text(url: str) -> None:
+    try:
+        page = archive.pack(archive.capture(url))
         db.execute("INSERT OR REPLACE INTO feed_pages (url, page) VALUES (?, ?)", url, page, shared=True)  # the next person to save it skips the download
-    _add("post", url, rows[0]["title"], url, page)
-    return f"Saved with full text ({max(1, len(page) // 1024)} KB)."
+        db.execute("UPDATE saved SET page = ? WHERE kind = 'post' AND key = ?", page, url)
+    except archive.ArchiveError:
+        pass  # the link stays, and the page says so
+    except Exception:
+        log.exception("could not keep the text of a saved post")
+    finally:
+        _fetching.discard((users.current.get(), url))
 
 
 def add_problem(problem_id) -> str:

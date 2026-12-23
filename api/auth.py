@@ -18,7 +18,7 @@ from typing import Any, Dict, Optional
 
 import bcrypt
 
-from api import db, mailer
+from api import db, mailer, users
 
 ACCESS_TTL = int(os.getenv("ACCESS_TTL_SECONDS") or 600)  # seconds: the JWT (shortened only by the tests)
 REFRESH_TTL = int(os.getenv("REFRESH_TTL_SECONDS") or 86400)  # seconds: the refresh token, counted from sign-in and never extended
@@ -293,7 +293,11 @@ def register(email: str, password: str, username: str, where: str = "") -> None:
     else:
         uid = _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hash_password(password), time.time())
     claim_username(uid, username)
-    send_otp(email, "verify", "verify")
+    try:
+        send_otp(email, "verify", "verify")
+    except AuthError as err:
+        if err.status != 429:  # the code sent a moment ago still works
+            raise
 
 
 def verify(email: str, code: str) -> Dict[str, Any]:
@@ -307,7 +311,7 @@ def verify(email: str, code: str) -> Dict[str, Any]:
     user = _shared("SELECT * FROM users WHERE email = ?", email)
     if not user:
         raise AuthError("That code has expired. Ask for a new one.")
-    first = not _shared("SELECT 1 FROM users WHERE verified = 1 LIMIT 1")
+    first = not _shared("SELECT 1 FROM users WHERE verified = 1 AND email != ? LIMIT 1", admin_email())  # the .env admin is not anybody's first account
     _run("UPDATE users SET verified = 1 WHERE id = ?", user[0]["id"])
     start_space(user[0]["id"], inherit=first)
     try:
@@ -396,3 +400,43 @@ def start_space(user_id: int, inherit: bool = False) -> None:
 def user_by_id(user_id) -> Optional[Dict[str, Any]]:
     rows = _shared("SELECT id, email, username FROM users WHERE id = ? AND verified = 1", user_id)
     return rows[0] if rows else None
+
+
+# ---- the admin ----
+def admin_email() -> str:
+    return os.getenv("ADMIN_EMAIL", "").strip().lower()
+
+
+def is_admin(user_id=None) -> bool:
+    """The account in ADMIN_EMAIL, and any others named in ADMIN_EMAILS. Asked again on every admin action, not only when the page is drawn."""
+    admins = {e.strip().lower() for e in [admin_email(), *os.getenv("ADMIN_EMAILS", "").split(",")] if e.strip()}
+    uid = user_id if user_id is not None else users.current.get()
+    user = user_by_id(uid) if admins and uid and not users.is_guest(uid) else None
+    return bool(user) and user["email"] in admins
+
+
+def ensure_admin() -> None:
+    """At startup: create the account in ADMIN_EMAIL / ADMIN_PASSWORD, or bring its password in line with .env.
+    A changed password signs out every device that used the old one."""
+    email, password = admin_email(), os.getenv("ADMIN_PASSWORD", "")
+    if not email or not password:
+        return
+    email = normalize(email)
+    if len(password) < 12:
+        raise AuthError("ADMIN_PASSWORD needs at least 12 characters: this account can see every user.")
+    check_password_rules(password)
+    row = _shared("SELECT id, pw_hash, verified, username FROM users WHERE email = ?", email)
+    if not row:
+        uid = _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,1,?)", email, hash_password(password), time.time())
+        start_space(uid)
+    else:
+        uid = row[0]["id"]
+        if not row[0]["verified"] or not bcrypt.checkpw(password.encode(), row[0]["pw_hash"].encode()):
+            _run("UPDATE users SET pw_hash = ?, verified = 1 WHERE id = ?", hash_password(password), uid)
+            _run("DELETE FROM refresh_tokens WHERE user_id = ?", uid)
+            start_space(uid)
+    if not (row and row[0]["username"]):
+        try:
+            claim_username(uid, check_username(os.getenv("ADMIN_USERNAME", "") or "admin"))
+        except AuthError:
+            pass  # taken: the page asks for another one after sign-in

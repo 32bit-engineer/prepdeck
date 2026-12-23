@@ -15,6 +15,7 @@ from starlette.routing import Route
 from resources import questions
 
 from api import bank, db, design, lists
+from utils.ui import box, empty
 
 e = html.escape
 GUIDE = json.loads((Path(__file__).resolve().parent.parent / "resources" / "pattern_guide.json").read_text())
@@ -30,26 +31,30 @@ def button(label: str, act: str, key="", cls: str = "primary") -> str:
 
 
 def link(label: str, act: str, key="", cls: str = "primary") -> str:
-    """Opens a problem. A real link, so the browser's own right-click menu can open it in a new tab; a plain click is handled in the page (bridge.js)."""
+    """Opens a problem. A real link, so the browser's own right-click menu can open it in a new tab; a plain click is handled in the page (routing.js).
+    It goes on with the last attempt; a button that says "again" starts from an empty editor."""
     target = "mystery" if act == "mystery" else quote(str(key), safe="")
-    return (f'<a class="{cls}" href="/problem/{target}" data-bridge="problems_bridge" data-act="{act}" data-key="{e(str(key))}" '
-            f'data-guard="Leaves your running interview. Click again">{e(label)}</a>')
+    return (f'<a class="{cls}" href="/problem/{target}{"?fresh=1" if "again" in label.lower() else ""}">{e(label)}</a>')
+
+
+def problem_id(key: str) -> int:
+    """The stored problem behind /problem/<slug | stored id | mystery | lld:Parking Lot>. Raises ValueError when there is none."""
+    if key.split(":")[0] in design.KINDS:
+        return design.open_problem(*key.split(":", 1))
+    pid = int(key) if key.isdigit() else bank.open_problem(mystery_slug() if key == "mystery" else key)
+    if not db.get_problem(pid):
+        raise ValueError(f"No problem {key}")
+    return pid
 
 
 async def open_route(request):
-    """/problem/<slug | stored id | mystery>: the same page as clicking Solve, for a new tab or a bookmark."""
-    key = request.path_params["key"]
+    """/problem/<key>: the same page as clicking Solve, for a new tab or a bookmark."""
     try:
-        if key.split(":")[0] in design.KINDS:  # "lld:Parking Lot": a written design question
-            pid = design.open_problem(*key.split(":", 1))
-        else:
-            pid = int(key) if key.isdigit() else bank.open_problem(mystery_slug() if key == "mystery" else key)
-        if not db.get_problem(pid):
-            raise ValueError
-    except ValueError:
-        return RedirectResponse("/#problems")
+        pid = problem_id(request.path_params["key"])
+    except (ValueError, TypeError):
+        return RedirectResponse(f"/?retry={quote(request.path_params['key'], safe='')}#session")  # opening it there says why it cannot be opened
     back = request.query_params.get("back")
-    return RedirectResponse(f"/?retry={pid}" + (f"&back={quote(back, safe='')}" if back else "") + "#interview")
+    return RedirectResponse(f"/?retry={pid}" + ("&fresh=1" if request.query_params.get("fresh") else "") + (f"&back={quote(back, safe='')}" if back else "") + "#interview")
 
 
 routes = [Route("/problem/{key}", open_route)]
@@ -118,7 +123,7 @@ def ladder_html(name: str, now: float = None) -> str:
             day = dt.date.fromtimestamp(r["due"])
             note, action = "Give it time to fade a little, then see if you can still do it.", f'<span class="step-locked">Opens {day.day} {day:%b}</span>'
         else:
-            note, action = "Solve step 2 again from an empty editor, without looking at your old code.", link("Solve", "solve", r["slug"])
+            note, action = "Solve step 2 again from an empty editor, without looking at your old code.", link("Solve again", "solve", r["slug"])
         rows += (f'<li class="step{" done" if r["solved"] else ""}"><span class="step-n">{len(l["steps"]) + 1}</span>'
                  f'<div class="step-main"><div class="eyebrow">Revisit</div><div class="step-title">A week later</div><p>{note}</p></div>{action}</li>')
     quiz = f'<a class="ghost-link" href="#quiz" data-bridge="quiz_bridge" data-act="start" data-key="{e("pq:" + name)}" data-go="quiz" data-first="1">Quiz me on {e(name.split(" (")[0])}</a>'
@@ -130,7 +135,7 @@ def ladder_html(name: str, now: float = None) -> str:
 
 
 def design_html() -> str:
-    """LLD and HLD questions to practise: no tests to pass, so a design counts as done after a review that scores 4 of 5 or better."""
+    """LLD and HLD questions to practice: no tests to pass, so a design counts as done after a review that scores 4 of 5 or better."""
     finished = design.done()
     sections = ""
     for kind, name in design.KINDS.items():
@@ -139,7 +144,7 @@ def design_html() -> str:
             key = f"{kind}:{topic}"
             ok = key in finished
             rows += (f'<li class="bank-row design{" done" if ok else ""}"><span class="bank-check" title="{"Done" if ok else "Not done yet"}"></span>'
-                     f'<span class="bank-title">{e(topic)}</span><span class="row-actions">{link("Practise again" if ok else "Practise", "design", key, "ghost" if ok else "primary")}</span></li>')
+                     f'<span class="bank-title">{e(topic)}</span><span class="row-actions">{link("Practice again" if ok else "Practice", "design", key, "ghost" if ok else "primary")}</span></li>')
         count = sum(f"{kind}:{t}" in finished for t in questions.topics(kind))
         sections += f'<div class="ladder-head"><h3 class="section">{name}</h3><span>{count} of {len(questions.topics(kind))} done</span></div><ul class="bank-list">{rows}</ul>'
     return (f'<div class="page"><p class="muted">Each question opens as practice with a coach. Ask for feedback when you are ready: a review that scores {design.BAR} of 5 or better marks it done. '
@@ -149,17 +154,18 @@ def design_html() -> str:
 def results_html(text: str, difficulty: str, tag: str, page: int):
     rows, total, page = bank.search(text, difficulty, tag, page)
     if not total:
-        return '<div class="page"><p class="empty">No problems match.</p></div>', 0
+        return f'<div class="page">{empty("Nothing matches", "Try fewer filters.")}</div>', 0
     solved = bank.solved()
     items = ""
     for r in rows:
         tags = "".join(f'<span class="chip">{e(t)}</span>' for t in json.loads(r["tags"])[:3])
         done = r["slug"] in solved
+        first = next(iter(json.loads(r["tags"])), "")
         items += (f'<li class="bank-row{" done" if done else ""}"><span class="bank-check" title="{"Solved" if done else "Not solved yet"}"></span>'
-                  f'<span class="bank-num">{r["num"]}</span><span class="bank-title">{e(r["title"])}{"" if done else XP}</span><span class="bank-tags">{tags}</span>{badge(r["difficulty"])}'
-                  f'<span class="row-actions">{lists.button_html("bank:" + r["slug"], r["title"])}{link("Solve", "solve", r["slug"])}</span></li>')
+                  f'<span class="bank-title"><b>{r["num"]}. {e(r["title"])}</b><small>{e(r["difficulty"])}{", " + e(first) if first else ""}</small></span><span class="bank-tags">{tags}</span>{badge(r["difficulty"])}'
+                  f'<span class="row-actions">{lists.button_html("bank:" + r["slug"], r["title"])}{link("Solve again" if done else "Solve", "solve", r["slug"], "ghost" if done else "primary")}</span></li>')
     pages = -(-total // 15)
-    pager = (f'<div class="bank-pager">{button("Previous", "page", page - 1, "ghost") if page else "<span></span>"}'
+    pager = (f'<div class="bank-pager" data-page-now="{page}">{button("Previous", "page", page - 1, "ghost") if page else "<span></span>"}'
              f'<span>Page {page + 1} of {pages} · {total} problem{"s" if total != 1 else ""}</span>'
              f'{button("Next", "page", page + 1, "ghost") if page + 1 < pages else "<span></span>"}</div>')
     return f'<div class="page"><ul class="bank-list">{items}</ul>{pager}</div>', page
@@ -183,9 +189,9 @@ def lists_html(list_id: int = 0) -> str:
                  f'{button("Remove", "list_remove", p["ref"], "ghost")}{link("Solve again" if p["solved"] else "Solve", p["act"], p["key"])}</span></li>')
     done = sum(p["solved"] for p in found)
     body = f'<ul class="bank-list">{rows}</ul>' if found else '<p class="empty">This list is empty. Use <b>Add to list</b> on any problem in All problems, a pattern ladder, History or the interview page.</p>'
-    drop = f'<button type="button" class="danger" data-bridge="problems_bridge" data-act="list_delete" data-key="{list_id}" data-confirm="Click again to delete the list">Delete list</button>'
-    return (f'<div class="page">{refresh}<div class="list-head">{button("All lists", "list_home", cls="ghost")}<div><h3>{e(current["name"])}</h3>'
-            f'<span>{done} of {len(found)} solved</span></div>{drop}</div>{body}</div>')
+    drop = f'<button type="button" class="danger" data-bridge="problems_bridge" data-act="list_delete" data-key="{list_id}" data-confirm="1">Delete list</button>'
+    return (f'<div class="page">{refresh}{button("All lists", "list_home", cls="quiet back")}<div class="page-head"><h2>{e(current["name"])}</h2>'
+            f'<p>{done} of {len(found)} solved</p><div class="page-acts">{drop}</div></div>{body}</div>')
 
 
 def mystery_slug(rng=random):
@@ -209,146 +215,115 @@ def bank_notice() -> str:
             f'<p><b>{e(message)}</b></p><p class="muted">About 100 MB. You can keep using the rest of the app meanwhile; this page fills in by itself.</p></div></div>')
 
 
+VIEWS = ("Roadmap", "Patterns", "All problems", "Design", "Lists")  # routing.js has the short names used in the address
+
+
+LEVELS = ["All", "Easy", "Medium", "Hard"]
+
+
 def get_problems_ui() -> None:
     from ui.roadmap import html_page as roadmap_page  # imported here: the roadmap module uses this one
 
     with gr.Tab("Problems") as tab:
-        gr.HTML('''<div class="page"><div class="page-head"><h1>Problems</h1><p>Learn a pattern, solve it, then solve it when it is disguised. Every problem comes with hidden test cases, and none of them costs tokens to generate.</p></div></div>''')
+        gr.HTML('''<div class="page"><div class="page-head"><h1>Problems</h1><p>Learn a pattern, solve it, then solve it when it is disguised. Every problem comes with hidden test cases.</p></div></div>''')
         bridge = gr.Textbox(show_label=False, container=False, elem_id="problems_bridge", elem_classes=["offscreen"])
         go = gr.Button(elem_id="problems_bridge_go", elem_classes=["offscreen"])
-        url = gr.Textbox(show_label=False, container=False, elem_classes=["offscreen"])
         notice = gr.HTML(bank_notice())
         timer = gr.Timer(2, active=False)  # polls while the bank is being built
 
-        def retry(message):
-            try:
-                m = json.loads(message)
-                key = str(m["key"]) if m.get("act") == "retry" else ""
-            except (ValueError, KeyError, TypeError, AttributeError):
-                return ""
-            return f"/?retry={key}#interview" if key.isdigit() else ""
-
-        go.click(retry, inputs=[bridge], outputs=[url]).then(fn=None, inputs=[url], js="(u) => { if (u) window.openPractice(u); }")
         opened = gr.State("")
         page = gr.State(0)
         opened_list = gr.State(0)
-        view = gr.Radio(["Roadmap", "Pattern ladders", "All problems", "LLD & HLD", "My lists"], value="Roadmap", show_label=False, container=False, elem_classes=["segmented"], elem_id="problems_view")
+        sent = gr.State({})  # what each view last showed, so coming back does not send and redraw the same page
+        view = gr.Radio(list(VIEWS), value="Roadmap", show_label=False, container=False, elem_classes=["segmented"], elem_id="problems_view")
         with gr.Column(elem_id="problems_roadmap") as road:
-            road_body = gr.HTML(roadmap_page)
-        with gr.Column(visible=False, elem_id="problems_ladders") as ladders:
+            road_body = gr.HTML()
+        with gr.Column(elem_classes=["off"], elem_id="problems_ladders") as ladders:
             body = gr.HTML()
-        with gr.Column(visible=False, elem_id="problems_all") as browse:
+        with gr.Column(elem_classes=["off"], elem_id="problems_all") as browse:
             with gr.Row(equal_height=True, elem_id="problems_filters"):
                 search = gr.Textbox(label="Search", placeholder="Title or problem number", max_lines=1)
-                difficulty = gr.Dropdown(["All", "Easy", "Medium", "Hard"], value="All", label="Difficulty")
+                difficulty = gr.Dropdown(LEVELS, value="All", label="Difficulty")
                 tag = gr.Dropdown(["All"] + bank.tags(), value="All", label="Topic")
             results = gr.HTML()
-        with gr.Column(visible=False, elem_id="problems_design") as designs:
+        with gr.Column(elem_classes=["off"], elem_id="problems_design") as designs:
             design_body = gr.HTML()
-        with gr.Column(visible=False, elem_id="problems_lists") as mine:
+        with gr.Column(elem_classes=["off"], elem_id="problems_lists") as mine:
             mine_body = gr.HTML()
-        link = gr.Textbox(show_label=False, container=False, elem_classes=["offscreen"])
+        parts = {"Roadmap": (road, road_body), "Patterns": (ladders, body), "All problems": (browse, results), "Design": (designs, design_body), "Lists": (mine, mine_body)}
         filters = [search, difficulty, tag]
+        states = [view, opened, page, opened_list, sent, *filters]
+        outputs = [*states[:5], notice, timer, tag, *(x for pair in parts.values() for x in pair)]
 
-        def list_act(message, current):
+        def refresh(v, current, at, list_id, before, search_, level, topic, kept=""):
+            """Show view `v`: only its own content is made, and only sent when it is not what the page already has.
+            After a reload the page also sends the filters and the page number it showed (routing.js): `kept`."""
+            f, restored = (search_, level, topic), {}
             try:
-                m = json.loads(message)
-                action, key = m["act"], str(m.get("key", ""))
-            except (ValueError, KeyError, TypeError):
-                return gr.update(), current
-            if not action.startswith("list_"):
-                return gr.update(), current
-            try:
-                if action == "list_home":
-                    current = 0
-                elif action == "list_open" and key.isdigit():
-                    current = int(key)
-                elif action == "list_create":
-                    current = lists.create(key)
-                elif action == "list_delete" and key.isdigit():
-                    lists.delete(int(key))
-                    current = 0
-                elif action == "list_remove" and current:
-                    lists.put(current, key, False)
-            except ValueError as err:
-                raise gr.Error(str(err))
-            return lists_html(current), current
-
-        go.click(list_act, inputs=[bridge, opened_list], outputs=[mine_body, opened_list])
-
-        def act(message, current, at, text, level, topic):
-            keep = [gr.update(), current, gr.update(), at, ""]
-            try:
-                m = json.loads(message)
-                action, key = m["act"], str(m.get("key", ""))
-            except (ValueError, KeyError, TypeError):
-                return keep
-            if action == "home":
-                return [home_html(), "", gr.update(), at, ""]
-            if action == "ladder":
-                return [ladder_html(key), key, gr.update(), at, ""]
-            if action == "page" and key.isdigit():
-                found, at = results_html(text, level, topic, int(key))
-                return [gr.update(), current, found, at, ""]
-            if action == "design":
-                try:
-                    pid = design.open_problem(*key.split(":", 1))
-                except (ValueError, TypeError) as err:
-                    raise gr.Error(str(err))
-                return [gr.update(), current, gr.update(), at, f"/?retry={pid}#interview"]
-            if action in ("solve", "mystery"):
-                try:
-                    pid = bank.open_problem(mystery_slug() if action == "mystery" else key)
-                except ValueError as err:
-                    raise gr.Error(str(err))
-                return [gr.update(), current, gr.update(), at, f"/?retry={pid}#interview"]
-            return keep
-
-        go.click(act, inputs=[bridge, opened, page] + filters, outputs=[body, opened, results, page, link]).then(
-            fn=None, inputs=[link], js="(u) => { if (u) window.openPractice(u); }"
-        )
-
-        def refresh(current, at, *f):
-            note = bank_notice()
-            busy = bank.status["state"] == "working" and bool(note)
-            if not bank.count():
-                return note, gr.Timer(active=busy), "", "", 0, gr.update(), ""
-            found, at = results_html(*f[:3], at)
-            return note, gr.Timer(active=False), ladder_html(current) if current else home_html(), found, at, gr.update(choices=["All"] + bank.tags()), roadmap_page()
-
-        def bank_act(message):
-            try:
-                if json.loads(message)["act"] == "bank_retry":
-                    bank.ensure_async()
-                    return bank_notice(), gr.Timer(active=True)
+                m = json.loads(kept)
+                f = str(m["search"])[:200], m["difficulty"] if m["difficulty"] in LEVELS else "All", m["tag"] if m["tag"] in bank.tags() else "All"
+                at, before = int(m["page"]), {**before, "filters": f, "tags": True}
+                restored = {search: f[0], difficulty: f[1], tag: gr.update(choices=["All"] + bank.tags(), value=f[2])}
             except (ValueError, KeyError, TypeError):
                 pass
-            return gr.update(), gr.update()
+            v = v if v in parts else "Roadmap"
+            note = bank_notice()
+            if v == "All problems":
+                content, at = results_html(*f, at)
+            else:
+                content = {"Roadmap": roadmap_page, "Patterns": lambda: ladder_html(current) if current else home_html(), "Design": design_html, "Lists": lambda: lists_html(list_id)}[v]()
+            if note and v not in ("Design", "Lists"):
+                content = ""
+            out = {view: v, opened: current, page: at, opened_list: list_id, notice: note, timer: gr.Timer(active=bool(note) and bank.status["state"] == "working"),
+                   **{column: box(name == v) for name, (column, _) in parts.items()}}
+            if not note and not before.get("tags"):
+                out[tag] = gr.update(choices=["All"] + bank.tags())
+            if before.get(v) != hash(content):
+                out[parts[v][1]] = content
+            return {**out, **restored, sent: {**before, v: hash(content), "tags": not note}}
 
-        go.click(bank_act, inputs=[bridge], outputs=[notice, timer])
-
-        def fresh(*f):
-            return results_html(*f, 0)
-
-        search.change(fresh, inputs=filters, outputs=[results, page])
-        difficulty.input(fresh, inputs=filters, outputs=[results, page])
-        tag.input(fresh, inputs=filters, outputs=[results, page])
-        def switch(v, current):
-            return (gr.update(visible=v == "Roadmap"), gr.update(visible=v == "Pattern ladders"), gr.update(visible=v == "All problems"),
-                    gr.update(visible=v == "LLD & HLD"), design_html() if v == "LLD & HLD" else gr.update(), gr.update(visible=v == "My lists"), lists_html(current))
-
-        def open_ladder(message):
-            """'Read the full lesson' on the roadmap (or a remembered ladder after a reload) shows the ladder pages."""
+        def act(message, v, current, at, list_id, before, *f):
+            """A button inside one of the views (bridge.js)."""
             try:
-                if json.loads(message)["act"] != "ladder":
-                    return [gr.update()] * 5
+                m = json.loads(message)
+                action, key = m["act"], str(m.get("key", ""))
             except (ValueError, KeyError, TypeError):
-                return [gr.update()] * 5
-            return ["Pattern ladders", gr.update(visible=False), gr.update(visible=True), gr.update(visible=False), gr.update(visible=False)]
+                return {sent: before}
+            try:
+                if action == "home":
+                    current = ""
+                elif action == "ladder":  # also from the roadmap ("Read the full lesson")
+                    v, current = "Patterns", key
+                elif action == "page" and key.isdigit():
+                    at = int(key)
+                elif action == "list_home":
+                    list_id = 0
+                elif action == "list_open" and key.isdigit():
+                    v, list_id = "Lists", int(key)
+                elif action == "list_create":
+                    list_id = lists.create(key)
+                elif action == "list_delete" and key.isdigit():
+                    lists.delete(int(key))
+                    gr.Info("List deleted.", duration=4)
+                    list_id = 0
+                elif action == "list_remove" and list_id:
+                    lists.put(list_id, key, False)
+                elif action == "bank_retry":
+                    bank.ensure_async()
+            except ValueError as err:
+                raise gr.Error(str(err), duration=None)
+            return refresh(v, current, at, list_id, before, *f)
 
-        go.click(open_ladder, inputs=[bridge], outputs=[view, road, ladders, browse, mine])
-        view.input(switch, inputs=[view, opened_list], outputs=[road, ladders, browse, designs, design_body, mine, mine_body])
-        tab.select(lists_html, inputs=[opened_list], outputs=[mine_body])
-        shown = [notice, timer, body, results, page, tag, road_body]
-        tab.select(refresh, inputs=[opened, page] + filters, outputs=shown)
-        timer.tick(refresh, inputs=[opened, page] + filters, outputs=shown)
+        def fresh(before, *f):
+            if before.get("filters") == f:  # put back by refresh, which has already shown them
+                return gr.skip(), gr.skip(), {**before, "filters": None}
+            content, _ = results_html(*f, 0)
+            return content, 0, {**before, "All problems": hash(content), "filters": None}
+
+        go.click(act, inputs=[bridge, *states], outputs=outputs)
+        view.input(refresh, inputs=states, outputs=outputs)
+        # the address may name the view (#problems/lists): routing.js puts it in the first input
+        tab.select(refresh, inputs=[*states, bridge], outputs=[*outputs, search, difficulty], js="(v, ...rest) => [window.problemsView(v), ...rest.slice(0, -1), window.problemsKept()]", trigger_mode="always_last").failure(fn=None, js="() => window.pageFailed()")
+        timer.tick(refresh, inputs=states, outputs=outputs)
+        for event in (search.change, difficulty.input, tag.input):
+            event(fresh, inputs=[sent, *filters], outputs=[results, page, sent])

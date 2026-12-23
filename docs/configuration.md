@@ -4,7 +4,8 @@ All settings live in one file, `.env`. It is created from [`.env.example`](../.e
 
 - [Models](#models)
 - [Accounts and sign-in](#accounts-and-sign-in)
-- [Resume and voice](#resume-and-voice)
+- [Resume](#resume)
+- [Voice interviews](#voice-interviews)
 - [Limits and timeouts](#limits-and-timeouts)
 - [What is created on first run](#what-is-created-on-first-run)
 
@@ -18,7 +19,7 @@ Pick **exactly one** "Active LLM" block in `.env` (comment out the others with `
 | OpenAI | `OPENAI_API` | `OPENAI_API_KEY` |
 | Anthropic | `ANTHROPIC_API` | `ANTHROPIC_API_KEY` |
 | Google Gemini (OpenAI-compatible endpoint) | `OPENAI_API` | `GEMINI_API_KEY` |
-| OpenRouter, Groq, DeepSeek | `OPENAI_API` | `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY` |
+| OpenRouter, Groq, DeepSeek, Grok | `OPENAI_API` | `OPENROUTER_API_KEY`, `GROQ_API_KEY`, `DEEPSEEK_API_KEY`, `XAI_API_KEY` |
 | Any other OpenAI-compatible server | `OPENAI_API` | set `LLM_URL`, `LLM_NAME` and `LLM_KEY` |
 
 ### Local models (Ollama)
@@ -95,11 +96,35 @@ Gmail needs the full address as `SMTP_USER` and a 16-character App Password (the
 
 **Your data is per account.** The first account created inherits any history already in `data/interviews.db` from an older single-user install. Passwords are bcrypt hashes. `JWT_SECRET` is generated for you and kept in the database; set it in `.env` only if you want to control it.
 
-## Resume and voice
+**The admin account.** Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (12 characters or more) in `.env` and restart. The account is created for you, needs no email confirmation, and gets an **Admin** page: every user, what each one practised and submitted, and editing or deleting of community solutions. It never shows chats, code, resumes or API keys. The password in `.env` always wins: change it, restart, and every device that used the old one is signed out. `ADMIN_EMAILS` makes accounts that signed up normally admins too.
+
+## Resume
 
 **Resume grill.** Put your resume (PDF, `.md` or `.txt`) in the `resume/` folder (the first file is used), upload it in the app, or set `RESUME_PATH`. The resume is sent once and condensed into a short list of claims that the interviewer works through. It leaves your machine only in that one request to your chosen model.
 
-**Voice (optional).** The app is text-only by default (`SILENT=1`). For voice, fill the STT and TTS block in `.env` (for example OpenAI `whisper-1` and `tts-1`), remove `SILENT=1`, and install the extra package: `pip install webrtcvad-wheels`.
+## Voice interviews
+
+Open an interview (or a practice problem) and press **Talk to the interviewer** (or **Talk to your teacher**). You pick the kind of voice, who provides it and which model, and you can paste a missing API key right there. While you talk, the chat is closed; stop the voice to type again.
+
+| | Live voice | Step-by-step voice |
+| --- | --- | --- |
+| How it works | One speech model listens and speaks at the same time, so you can interrupt it. | Your speech becomes text, your own chat model answers, and the answer is read aloud. |
+| Providers | OpenAI, Gemini, Grok, or a server with the OpenAI Realtime protocol (`LIVE_URL`) | Listening and speaking are chosen separately: OpenAI, Gemini, Grok, Groq, your own server, or your browser |
+| Chat model | Any. It checks your code when the voice asks it to. | Any, including Claude and local models |
+| Speech cost for 45 minutes | About $1 to $3.60, by provider | Free with the browser or your own server, otherwise about $0.17 to $0.25 |
+
+- **Claude** has no speech API, so it cannot be the voice itself. It works as the interviewer behind either kind of voice.
+- **Model names** are suggestions. Type any other model of that provider.
+- **"May not use this model":** keys can be limited to some models. Allow the speech model in the provider's project settings, or pick another provider.
+- **Your own server, from the page:** choose *Your own server* and give its address, for example `http://localhost:8000/v1`. Your browser talks to it directly, so the server has to allow this site (CORS).
+- **Your own server, for the whole app:** set `STT_*`, `TTS_*` or `LIVE_*` in `.env`. Used only with `SELF_HOST=true`.
+- Chrome's own speech recognition sends your audio to Google.
+- The interviewer follows your editor, test results and diagram as text. It never sees your screen or camera.
+- A microphone needs `https://` or `localhost`. API keys and the interviewer's instructions stay on the server; the browser never receives them.
+- Audio is passed through and never stored. The words are kept in the chat and graded with it, communication included.
+- Each voice request counts toward the daily model limits: one per live call, and one per thing said or read aloud in step-by-step voice.
+- Behind a proxy, live voice needs WebSocket upgrades for `/voice/live`.
+- A timed LLD simulation has no live voice, because its replies are checked before you see them.
 
 ## Limits and timeouts
 
@@ -127,7 +152,7 @@ None of this is in the repository. It is created on first start and is listed in
 | Settings | `.env` | copied from `.env.example` |
 | Accounts, history, plans, scores, workspaces | `data/*.db`, `data/users/`, `data/workspaces/` | the app, when first needed (empty databases and the login secret are generated) |
 | Problem bank (about 2,600 problems with test cases) | `data/problem_bank.db` | downloaded and built automatically, see below |
-| Interview transcripts | `sessions/` | the app, after each finished interview |
+| Interview transcripts | `sessions/` | the app, after each finished interview (only with `SELF_HOST=true`) |
 | Logs | `logs/app.log` | `start.sh` |
 | Learn pages and the Dashboard feed | inside the database | fetched in the background when first opened; later refreshes (at most every 12 hours) fetch only posts not saved yet |
 

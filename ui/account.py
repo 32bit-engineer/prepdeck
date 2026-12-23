@@ -8,6 +8,7 @@ for Gradio events, which run later on another task, hook_gradio() copies it from
 import functools
 import inspect
 import json
+import logging
 import os
 import re
 import secrets
@@ -16,14 +17,17 @@ from pathlib import Path
 from urllib.parse import quote
 
 import gradio as gr
+from gradio import processing_utils
 from starlette.middleware import Middleware
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from api import auth, db, users
+from api import auth, bank, db, langs, runner, users
 
 ASSETS = Path(__file__).parent / "assets"
+log = logging.getLogger(__name__)
 LEGACY = ("li_access", "li_refresh")  # before the names carried the port
 
 
@@ -90,10 +94,10 @@ def guest_cookie(port) -> str:
 # What someone who is not signed in may do: look around, open problems and write in the editor. Everything else (running or
 # submitting code, AI, sharing, profiles, files on the server, uploads) needs an account. A new event is refused until listed here.
 GUEST_EVENTS = {
-    "ui.coding": "<lambda> start_context start_timer open_workspace generate_problem start_attempt language_ui restore_chat autosave "
-                 "exit_practice list_button problem_extras reset_solutions reset_post show_solutions starter_of switch_language "
-                 "remember_tests result_html show_result leave_if_solved prefill load_retry open_stored add_typed_message send_and_record "
-                 "get_duration_string chat_panel",
+    "ui.coding": "<lambda> start_context run_session unfinished_html autosave "
+                 "exit_practice show_solutions starter_of change_language "
+                 "remember_tests result_html show_result leave_if_solved prefill load_retry open_stored add_typed_message reply "
+                 "get_duration_string",
     "ui.problem_tabs": "submissions_html",
     "ui.community": "listing",
     "ui.problems": "retry list_act act bank_act fresh open_ladder switch lists_html refresh",
@@ -107,18 +111,37 @@ GUEST_EVENTS = {
     "ui.saved": "refresh act",
     "ui.models": "load",
     "ui.roadmap": "html_page",
-    "api.audio": "read_last_message silent",
     "utils.ui": "f",
 }
 # the pages and files a visitor's browser needs; uploads, Gradio's file and proxy routes and the other APIs are not here
-GUEST_GET = re.compile(r"/(|config|info|theme\.css|manifest\.json|game/state|lists|queue/data|(assets|static|svelte|heartbeat|problem|roadmap/sim|community/image)/.*)")
-GUEST_POST = {"/queue/join", "/run/predict", "/reset"}  # all of them end in hook_gradio, which checks the event
+GUEST_GET = re.compile(r"/(|config|theme\.css|manifest\.json|game/state|lists|gradio_api/(info|app_id|queue/data|heartbeat/.*)|(assets|static|svelte|problem|saved|roadmap/sim|community/image)/.*)")
+GUEST_POST = {"/gradio_api/queue/join", "/gradio_api/run/predict", "/gradio_api/reset"}  # all of them end in hook_gradio, which checks the event
+# The parts of Gradio's API this app uses. The rest (its proxy, code editing, profiling, run history ...) is closed to everyone.
+# app_id is how the page finds out that a lost server is back: without it the page stays dead until it is reloaded by hand.
+GRADIO_API = re.compile(r"/gradio_api/(info|app_id|queue/(join|data)|run/predict|reset|cancel|upload|upload_progress|(heartbeat|stream)/.*|file=.*)")
+
+
+# what a refused event was for, in the words of the message that asks to sign in
+LOCKED = {
+    "submit_solution": "submit your code", "run_solution": "run your code", "run_project": "run your code", "compile_code": "compile your code", "debug": "debug your code",
+    "generate_tests": "write tests with AI", "show_solutions": "see the solutions", "practice_feedback": "get feedback", "start_context": "start an interview",
+    "write_post": "share a solution", "share": "share a solution", "add_problem": "save this problem", "open_reset": "reset your progress", "do_reset": "reset your progress",
+    "check": "use a model", "save": "save this", "act": "do that",
+}
+
+
+def _plain(fn):
+    while isinstance(fn, functools.partial):
+        fn = fn.func
+    return inspect.unwrap(fn)
+
+
+def locked(fn) -> str:
+    return LOCKED.get(getattr(_plain(fn), "__name__", ""), "use this")
 
 
 def guest_may(fn) -> bool:
-    while isinstance(fn, functools.partial):
-        fn = fn.func
-    fn = inspect.unwrap(fn)
+    fn = _plain(fn)
     name = getattr(fn, "__qualname__", "").rsplit(".", 1)[-1]
     return name in GUEST_EVENTS.get(getattr(fn, "__module__", ""), "").split()
 
@@ -154,8 +177,40 @@ def _where(request: Request) -> str:
     return request.client.host if request.client else ""
 
 
+def bring_work(token: str, user_id: int) -> str:
+    """Copy the code a visitor wrote into the account they sign in to, as practice they can pick up.
+    Returns the address of the problem they had open last, or "". shortcut: their latest 20 bank problems; quizzes and saved items stay behind."""
+    if not re.fullmatch(r"[0-9a-f]{32}", token) or not (db.DATA / "guests" / f"{token}.db").exists():
+        return ""
+    before = users.current.set(users.GUEST + token)
+    try:
+        rows = db.query("""SELECT p.bank_slug AS slug, p.topic, a.code, a.lang, a.drafts, p.starter_code AS starter FROM attempts a JOIN problems p ON p.id = a.problem_id
+                           WHERE p.bank_slug != '' AND a.code != '' ORDER BY COALESCE(a.last_active, a.started_at) DESC LIMIT 20""")
+        users.current.set(user_id)
+        seen, address = set(), f"/problem/{quote(rows[0]['slug'])}" if rows else ""
+        for r in rows:
+            untouched = r["code"].strip() in {runner.compilable_starter(r["starter"].strip()), langs.starter_from_bank(r["lang"], r["starter"].strip()).strip() if r["lang"] != "java" else ""}
+            if r["slug"] in seen or (untouched and not db.drafts_of(r)):
+                continue
+            seen.add(r["slug"])
+            attempt = db.add_attempt(bank.open_problem(r["slug"], r["topic"]), "problem-bank", "practice", lang=r["lang"])
+            db.touch(attempt, r["code"])
+            for lang, code in db.drafts_of(r).items():
+                db.touch(attempt, code, lang)
+            if r is rows[0]:
+                address = f"/?resume={attempt}#interview"
+        return address
+    except (ValueError, sqlite3.Error):  # never a reason to refuse the sign-in
+        log.exception("could not bring a visitor's work along")
+        return ""
+    finally:
+        users.current.reset(before)
+
+
 def _signed_in(request: Request, tokens: dict) -> JSONResponse:
-    response = _cookies(JSONResponse(tokens), _secure(request), _port(request), tokens)
+    visitor = _cookie(_headers(request.scope), guest_cookie(_port(request)))
+    problem = bring_work(visitor, int(auth.read_jwt(tokens["access_token"])["sub"])) if visitor else ""
+    response = _cookies(JSONResponse({**tokens, "problem": problem}), _secure(request), _port(request), tokens)
     response.delete_cookie(guest_cookie(_port(request)), path="/")  # or an expired session would carry on quietly as a visitor
     return response
 
@@ -218,7 +273,7 @@ async def me(request):
     if not user:
         return JSONResponse({"error": "Not signed in."}, status_code=401)
     token = headers.get("authorization", "")[7:] or _cookie(headers, cookie_names(_port(request))[0])
-    return JSONResponse({"email": user["email"], "username": user["username"], "exp": auth.read_jwt(token)["exp"]})
+    return JSONResponse({"email": user["email"], "username": user["username"], "admin": auth.is_admin(uid), "exp": auth.read_jwt(token)["exp"]})
 
 
 async def username(request):
@@ -229,8 +284,24 @@ async def username(request):
     return JSONResponse({"username": auth.set_username(uid, str(data.get("username") or ""))})
 
 
+NOT_FOUND = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found · Prepdeck</title>
+<style>html{background:#0f100d;color:#f3f2ea;font:15px/1.6 Inter,system-ui,sans-serif}html[data-theme=light]{background:#f4f2ea;color:#1b1c16}body{display:grid;place-content:center;min-height:100vh;margin:0;padding:1rem;text-align:center}
+h1{margin:0;font-size:1.75rem}a{display:inline-block;margin-top:.5rem;padding:.5rem 1.25rem;border-radius:99px;background:#b4c76b;color:#15170c;font-weight:600;text-decoration:none}a:hover{background:#c3d47f}
+[data-theme=light] a{background:#55691f;color:#fdfdf6}[data-theme=light] a:hover{background:#465818}a:focus-visible{outline:2px solid;outline-offset:3px}
+b{display:flex;gap:.3rem;align-items:center;justify-content:center;height:2rem;margin-bottom:1.25rem}i{width:.35rem;height:60%;border-radius:9px;background:#bccf74}i:nth-child(2){height:100%}i:nth-child(3){height:45%;background:#ef8e6f}[data-theme=light] i:not(:nth-child(3)){background:#55691f}</style><script>try{document.documentElement.dataset.theme=localStorage.getItem("theme")==="light"?"light":"dark"}catch{}</script></head>
+<body><b aria-hidden="true"><i></i><i></i><i></i></b><h1>This page does not exist</h1><p>The address may be old or have a typo.</p><p><a href="/#dashboard">Go to the dashboard</a></p></body></html>"""
+
+
+async def not_found(request, error):
+    """A person gets a page, a script the short JSON it had before."""
+    if "text/html" in request.headers.get("accept", ""):
+        return HTMLResponse(NOT_FOUND, status_code=404)
+    return JSONResponse({"detail": getattr(error, "detail", "Not Found")}, status_code=404)
+
+
 async def login_page(request):
-    if _identify(_headers(request.scope), _port(request)):
+    # with a page to go to, login.html refreshes the session and goes there itself: only it checks that `next` is on this site
+    if not request.query_params.get("next") and _identify(_headers(request.scope), _port(request)):
         return RedirectResponse("/")
     return HTMLResponse((ASSETS / "login.html").read_text(), headers={"Cache-Control": "no-store"})
 
@@ -248,8 +319,10 @@ class AuthGate:
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
         # /startup-events is how Gradio's own launch() starts its event queue: it calls it before anyone can be signed in
-        if scope["type"] != "http" or path in ("/login", "/favicon.ico", "/startup-events") or path.startswith("/auth/"):
+        if scope["type"] != "http" or path in ("/login", "/favicon.ico", "/gradio_api/startup-events") or path.startswith("/auth/"):
             return await self.app(scope, receive, send)
+        if path.startswith("/gradio_api") and not GRADIO_API.fullmatch(path):
+            return await JSONResponse({"detail": "Not found."}, status_code=404)(scope, receive, send)
         headers, port = _headers(scope), _port(scope)
         uid, fresh = _identify(headers, port), None
         refresh_token = _cookie(headers, cookie_names(port)[1]) or _cookie(headers, LEGACY[1])  # the old shared name, once, for people already signed in
@@ -274,7 +347,8 @@ class AuthGate:
                 uid = users.GUEST + token
         if uid is None:
             page = scope["method"] == "GET" and "text/html" in headers.get("accept", "")
-            response = RedirectResponse("/login?next=" + quote(path, safe="/")) if page else JSONResponse({"detail": "Not signed in."}, status_code=401)
+            asking = scope.get("query_string", b"").decode("latin-1")
+            response = RedirectResponse("/login?next=" + quote(path + (f"?{asking}" if asking else ""), safe="/") + ("&ended=1" if refresh_token else "")) if page else JSONResponse({"detail": "Not signed in."}, status_code=401)
             if page and refresh_token:  # a session that is over: forget it, so the next visit can browse as a guest
                 _cookies(response, _secure(scope), port)
             return await response(scope, receive, send)
@@ -299,7 +373,7 @@ class AuthGate:
 
 class SecurityHeaders:
     """Headers every response carries: no content sniffing, no framing by other sites, no referrer to other sites, and nothing from
-    the sign-in pages or /auth/* is stored by the browser or a proxy."""
+    the app page, the sign-in pages or /auth/* is stored by the browser or a proxy."""
     FIXED = {b"x-content-type-options": b"nosniff", b"x-frame-options": b"SAMEORIGIN", b"referrer-policy": b"same-origin", b"permissions-policy": b"camera=(), geolocation=()",
              # the page itself needs inline scripts and styles (Gradio), so only what cannot break it is restricted: no plugins, no <base> hijack, forms and framing only by this site
              b"content-security-policy": b"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"}
@@ -310,7 +384,8 @@ class SecurityHeaders:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        private = scope.get("path", "") == "/login" or scope.get("path", "").startswith("/auth/")
+        # the app page too: after Log out, Back must ask the server instead of showing the old page
+        private = scope.get("path", "") in ("/", "/login") or scope.get("path", "").startswith(("/auth/", "/problem/"))
 
         async def send_with_headers(message):
             if message["type"] == "http.response.start":
@@ -341,7 +416,7 @@ class BodyLimit:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope.get("method") in ("GET", "HEAD", "OPTIONS"):
             return await self.app(scope, receive, send)
-        limit = self.UPLOAD if scope.get("path", "").endswith("/upload") else self.SMALL
+        limit = self.UPLOAD if scope.get("path", "").endswith(("/upload", "/voice/transcribe")) else self.SMALL
         try:
             declared = int(dict(scope.get("headers", [])).get(b"content-length") or 0)
         except ValueError:
@@ -377,7 +452,7 @@ class BodyLimit:
                 await refuse()
 
 
-middleware = [Middleware(BodyLimit), Middleware(SecurityHeaders), Middleware(AuthGate)]
+middleware = [Middleware(GZipMiddleware, minimum_size=1000), Middleware(BodyLimit), Middleware(SecurityHeaders), Middleware(AuthGate)]
 
 
 def hook_gradio() -> None:
@@ -385,6 +460,15 @@ def hook_gradio() -> None:
     original = gr.Blocks.call_function
     if getattr(original, "_signed_in", False):
         return
+    # Gradio downloads any URL a client puts in a file field, before the checks below run. It refuses internal addresses itself, but nothing here
+    # needs the server to fetch what a visitor names, so it is off.
+    def no_downloads(url, cache_dir):
+        raise gr.Error("Files can only be uploaded, not linked.", duration=None)
+
+    async def no_async_downloads(url, cache_dir):
+        no_downloads(url, cache_dir)
+
+    processing_utils.save_url_to_cache, processing_utils.async_ssrf_protected_download = no_downloads, no_async_downloads
     names = list(inspect.signature(original).parameters)
 
     async def call_function(self, *args, **kwargs):
@@ -395,12 +479,12 @@ def hook_gradio() -> None:
         token = users.current.set(uid)
         try:
             if uid is None:  # no identity would mean the shared database: nothing runs like that
-                raise gr.Error("Sign in to do that.")
+                raise gr.Error("Sign in to do that.", duration=None)
             if users.is_guest(uid):
                 block = given.get("block_fn")
                 block = self.fns[block] if isinstance(block, int) else block
                 if not guest_may(block.fn):
-                    raise gr.Error("Sign in to perform this operation.")
+                    raise gr.Error(f'Sign in to {locked(block.fn)}. <a href="/login">Sign in</a>', duration=None)
             return await original(self, *args, **kwargs)
         finally:
             users.current.reset(token)

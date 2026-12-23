@@ -1,28 +1,27 @@
 import json
+import logging
 import gradio as gr
 import html
-import numpy as np
 import os
 import random
 import re
 import time
+import uuid
 import contextvars
 from concurrent.futures import ThreadPoolExecutor
-from itertools import chain
 from typing import List, Dict, Generator, Optional, Tuple, Any
 from functools import partial
 
 from resources.data import fixed_messages, topic_lists, interview_types
-from utils.ui import add_candidate_message, add_interviewer_message, fence_code
+from utils.ui import Chat, add_candidate_message, add_interviewer_message, fence_code, visible_if, box
 from api import bank, design, langs, runlang, db, lists, models, runner, saved, workspace
 from api.diagram import with_diagram
 from api import agent
-from api.llm import CODE_MARK, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, with_teaching
+from api.llm import CODE_MARK, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, load_resume_text, with_teaching
 from api.models import Router
 from utils.errors import APIError
 from api.llm import LLMManager
-from ui import community, history, problem_tabs
-from api.audio import TTSManager, STTManager
+from ui import community, problem_tabs, problems
 
 DEMO_MESSAGE: str = """<span style="color: red;"> 
 This service is running in demo mode with limited performance (e.g. slow voice recognition). For a better experience, run the service locally, see the README for details.
@@ -48,102 +47,37 @@ def send_request(
     chat_history: List[Dict[str, str]],
     chat_display: List[List[Optional[str]]],
     llm: LLMManager,
-    tts: Optional[TTSManager],
-    silent: Optional[bool] = False,
     tools: Optional[agent.Tools] = None,
-) -> Generator[Tuple[List[Dict[str, str]], List[List[Optional[str]]], str, bytes], None, None]:
-    """
-    Send a request to the LLM and process the response.
-
-    Args:
-        code (str): Current code.
-        previous_code (str): Previous code.
-        chat_history (List[Dict[str, str]]): Current chat history.
-        chat_display (List[List[Optional[str]]]): Current chat display.
-        llm (LLMManager): LLM manager instance.
-        tts (Optional[TTSManager]): TTS manager instance.
-        silent (Optional[bool]): Whether to silence audio output. Defaults to False.
-        tools (Optional[agent.Tools]): Tools for the agentic interviewer; None keeps the plain chat.
-
-    Yields:
-        Tuple[List[Dict[str, str]], List[List[Optional[str]]], str, bytes]: Updated chat history, chat display, code, and audio chunk.
-    """
-
-    # TODO: Find the way to simplify it and remove duplication in logic
-
-    if silent is None:
-        silent = os.getenv("SILENT", False)
-
+) -> Generator[Tuple[List[Dict[str, str]], List[List[Optional[str]]], str], None, None]:
+    """Ask the model and stream its reply: (chat history, chat display, code). With `tools` the interviewer is an agent; None keeps the plain chat."""
     if chat_display[-1][0] is None and code == previous_code:
-        yield chat_history, chat_display, code, b""
+        yield chat_history, chat_display, code
         return
 
     chat_history = llm.update_chat_history(code, previous_code, chat_history, chat_display)
-    original_len = len(chat_display)
     chat_display.append([None, ""])
-
-    text_chunks = []
-    reply = agent.chat(llm, chat_history, tools, code) if tools else llm.chat(chat_history, code)
-
     chat_history.append({"role": "assistant", "content": ""})
-
-    audio_generator = iter(())
-    has_text_item = True
-    has_audio_item = not silent
-    audio_created = 0
-    is_notes = False
-
-    while has_text_item or has_audio_item:
-        try:
-            text_chunk = next(reply)
-            text_chunks.append(text_chunk)
-            has_text_item = True
-        except StopIteration:
-            has_text_item = False
-            chat_history[-1]["content"] = "".join(text_chunks)
-
-        if silent:
-            audio_chunk = b""
-        else:
-            try:
-                audio_chunk = next(audio_generator)
-                has_audio_item = True
-            except StopIteration:
-                audio_chunk = b""
-                has_audio_item = False
-
-        if has_text_item and not is_notes:
-            last_message = chat_display[-1][1]
-            last_message += text_chunk
-
-            split_notes = last_message.split("#NOTES#")
-            if len(split_notes) > 1:
-                is_notes = True
-            last_message = split_notes[0]
-            split_messages = split_paragraphs(last_message)
-            chat_display[-1][1] = split_messages[0]
-            for m in split_messages[1:]:
-                chat_display.append([None, m])
-
-        if not silent:
-            if len(chat_display) - original_len > audio_created + has_text_item:
-                audio_generator = chain(audio_generator, tts.read_text(chat_display[original_len + audio_created][1]))
-                audio_created += 1
-                has_audio_item = True
-
-        yield chat_history, chat_display, code, audio_chunk
+    start, text = len(chat_display) - 1, ""
+    for chunk in agent.chat(llm, chat_history[:-1], tools, code) if tools else llm.chat(chat_history[:-1], code):
+        text += chunk
+        chat_display[start:] = [[None, m] for m in split_paragraphs(text.split(NOTES_MARK)[0])]  # the private notes are never shown
+        chat_history[-1]["content"] = text
+        yield chat_history, chat_display, code
 
     if chat_display and len(chat_display) > 1 and chat_display[-1][1] == "" and chat_display[-2][1]:
         chat_display.pop()
-        yield chat_history, chat_display, code, b""
+    yield chat_history, chat_display, code
 
 
 RANDOM_CHOICE = ("Random", db.RANDOM)
-HOME_HEADING = "## New interview\nPick a type, difficulty and topic, or leave them on Random."
+HOME_HEADING = "# New interview\nPick a type, or let us choose."
 
 
-def step_head(n: int, title: str) -> None:
-    gr.HTML(f'<div class="step-head"><em>{n}</em>{title}</div>')
+TILES = [("Surprise me", db.RANDOM), ("Coding", "coding"), ("Low-level design", "lld"), ("System design", "system_design"), ("Resume", "resume"), ("Concepts", "concepts"), ("SQL", "sql"), ("Custom", "custom")]
+
+
+def form_head(title: str, note: str = "") -> None:
+    gr.HTML(f'<h3 class="form-head">{title}{f"<small>{note}</small>" if note else ""}</h3>')
 
 
 def meta_html(kind: str, difficulty: str, model: str, *tags: str) -> str:
@@ -184,10 +118,11 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
                       resume_id=None, count="1", group: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Settle what this session is: random picks, a revision or retry of a stored problem, and the model to use.
 
-    Anything that opens a stored problem (Retry, Solve, Resume) is practice. Only a problem drawn here, new or as a
-    revision, is an interview. A timed interview can have several problems; group carries one already running."""
+    Anything that opens a stored problem (Retry, Solve, Resume) is practice, except resuming an interview that is still
+    running (the page was reloaded or closed): that goes on. Otherwise only a problem drawn here, new or as a revision, is an interview. A timed interview can have several problems; group carries one already running."""
     choice = {"type": interview_type, "difficulty": difficulty, "topic": topic}
-    practice = replay_id is not None
+    running = running_interview(resume_id)
+    practice = replay_id is not None and not running
     problem_id = replay_id
     if problem_id is None:
         if interview_type == db.RANDOM and not models.has_ai():
@@ -202,14 +137,20 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
     if problem_id is not None:
         p = db.get_problem(problem_id)
         if not p:
-            raise gr.Error(f"Problem #{problem_id} is not in your history.")
+            raise gr.Error(f"Problem #{problem_id} is not in your history.", duration=None)
         interview_type, difficulty, topic = p["type"], p["difficulty"], p["topic"]
     spec = models.assigned(interview_type)
-    minutes = int(minutes) if timed and not practice else 0
+    if running:
+        minutes = running["minutes"]
+    else:
+        minutes = int(minutes) if timed and not practice else 0
     chat_spec = models.assigned("lld_sim") if minutes and interview_type == "lld" else spec
     ctx = {"type": interview_type, "difficulty": difficulty, "topic": topic, "problem_id": problem_id, "model": spec, "chat_model": chat_spec,
-           "minutes": minutes, "mode": "practice" if practice else "interview", "resume": resume_id if practice else None}
-    if group:
+           "minutes": minutes, "mode": "practice" if practice else "interview", "resume": resume_id if practice or running else None}
+    if running:
+        # shortcut: what was picked for the later problems is not stored, so they follow this one's type and difficulty; store it if that ever matters
+        ctx.update({k: v for k, v in running.items() if k != "minutes"}, choice={"type": interview_type, "difficulty": difficulty, "topic": db.RANDOM})
+    elif group:
         ctx.update(group)
     elif minutes:
         try:
@@ -220,6 +161,34 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
     return ctx
 
 
+def running_interview(attempt_id) -> Optional[Dict[str, Any]]:
+    """The clock and place in line of an interview that is still open, or None when this attempt is practice, finished or closed."""
+    db.expire_stale()
+    a = db.get_attempt(attempt_id) if attempt_id else None
+    if not a or a["mode"] != "interview" or a["status"] != "active":
+        return None
+    group = db.query("SELECT * FROM interviews WHERE id = ?", a["interview_id"]) if a["interview_id"] else []
+    if not group:
+        return {"minutes": 0}
+    index = db.query("SELECT COUNT(*) AS n FROM attempts WHERE interview_id = ? AND id <= ?", a["interview_id"], a["id"])[0]["n"]
+    return {"minutes": group[0]["minutes"], "interview_id": a["interview_id"], "planned": group[0]["planned"], "index": index, "deadline": group[0]["deadline"]}
+
+
+def unfinished_html() -> str:
+    """On the interview page: the interview that is still running, if there is one, with a way back into it."""
+    db.expire_stale()
+    rows = db.query("""SELECT a.id, p.title, i.deadline FROM attempts a JOIN problems p ON p.id = a.problem_id LEFT JOIN interviews i ON i.id = a.interview_id
+                       WHERE a.mode = 'interview' AND a.status = 'active' ORDER BY a.id DESC LIMIT 1""")
+    if not rows:
+        return ""
+    left = ""
+    if rows[0]["deadline"]:
+        mins = -int(-(rows[0]["deadline"] - time.time()) // 60)  # rounded up
+        left = " Time is up." if mins <= 0 else f" {mins} minute{'s' if mins != 1 else ''} left on the clock."
+    return (f'<div class="unfinished"><p><b>You left an interview running</b><span>{html.escape(rows[0]["title"])}.{left} Your chat and code are saved.</span></p>'
+            f'<a class="cta" href="/?resume={rows[0]["id"]}#interview">Continue the interview</a></div>')
+
+
 def written_problem(interview_type: str, difficulty: str, topic: str) -> int:
     """A problem that needs no model to write it: from the problem bank for coding, from resources/questions.py for design."""
     if interview_type == "coding" and (slug := bank.any_slug(difficulty)):
@@ -227,19 +196,31 @@ def written_problem(interview_type: str, difficulty: str, topic: str) -> int:
     try:
         return design.open_problem(interview_type, topic, difficulty)
     except ValueError:
-        raise gr.Error(f"An AI-written question needs your own key. {models.NEED_KEY} Without one you can solve coding, LLD and HLD problems from the listed topics.", duration=15)
+        raise gr.Error(f"An AI-written question needs your own key. {models.NEED_KEY} Without one you can solve coding, LLD and HLD problems from the listed topics.", duration=None)
+
+
+def save_code(ctx, code: str, end: bool = False) -> bool:
+    """Keep the editor's contents with the attempt, under the language they are written in. False: nothing was saved (see refusal)."""
+    lang = langs.norm(ctx.get("lang")) if code_langs(ctx.get("type")) else None
+    return db.touch(ctx["attempt_id"], code, lang, (ctx.get("starters") or {}).get(lang, ""), end, ctx.get("page"), ctx.get("base", ""))
+
+
+def refusal(ctx) -> str:
+    """Why nothing is saved any more, for routing.js: the attempt's id, with "newer" when another browser went on with this practice."""
+    a = db.get_attempt(ctx["attempt_id"])
+    return f"{ctx['attempt_id']} newer" if a and a["mode"] == "practice" else str(ctx["attempt_id"])
 
 
 def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router) -> Dict[str, Any]:
     """Leave the current problem of a multi-problem interview (everything on it is saved) and settle the next one."""
     if not ctx.get("interview_id") or ctx.get("index", 1) >= ctx.get("planned", 1):
-        raise gr.Error("This was the last problem. Use End the interview to get your verdict.")
+        raise gr.Error("This was the last problem. Use End the interview to get your verdict.", duration=None)
     aid = ctx["attempt_id"]
     code = with_diagram(code, diagram)
     if code != previous_code and code.strip():
         db.add_submission(aid, code)
     db.save_messages(aid, chat_history)
-    db.touch(aid, code)
+    save_code(ctx, code)
     db.close_attempt(aid)
     group = {k: ctx[k] for k in ("interview_id", "planned", "deadline", "choice")} | {"index": ctx["index"] + 1}
     c = ctx["choice"]
@@ -259,25 +240,25 @@ def connect(ctx, router: Router) -> None:
 def generate_problem(ctx, requirements, resume_file, router: Router):
     """Yields (description, session state)."""
     known = stored_statement(ctx)
-    yield known or "Connecting to the model...", gr.update()  # a stored problem keeps its real text on screen the whole time
+    yield known, gr.update()
     try:
-        if models.has_ai() or not known:  # a written question can be solved without any model
+        if not known or (models.has_ai() and ctx.get("mode") != "practice"):  # a stored problem opens for practice without waiting for any model
             connect(ctx, router)
         for text in problem_text(ctx, requirements, resume_file, router):
             yield text, gr.update()
     except APIError as e:
         yield f"**This interview could not start.**\n\n{e}\n\nGo back to Interview to try again, or pick another model on the Models page.", ""
-        raise gr.Error(str(e), duration=15)
+        raise gr.Error(str(e), duration=None)
 
 
-PLACEHOLDERS = ("", "Connecting to the model...", "Writing your problem...")
+PLACEHOLDERS = ("", "Connecting to the model...", "Writing your problem...")  # texts earlier versions could store in place of a statement
 
 
 def stored_statement(ctx) -> str:
     """The saved text of the problem this session opens, or "" when it still has to be written."""
     pid = (ctx or {}).get("problem_id")
     text = (db.get_problem(pid) or {}).get("statement", "") if pid is not None else ""
-    return "" if text.strip() in PLACEHOLDERS else text
+    return "" if text.strip() in PLACEHOLDERS else bank.tidy(text)
 
 
 def problem_text(ctx, requirements, resume_file, router: Router):
@@ -287,7 +268,6 @@ def problem_text(ctx, requirements, resume_file, router: Router):
     if stored.strip() not in PLACEHOLDERS:
         yield stored
         return
-    yield "Writing your problem..."
     seen = db.recent_titles(ctx["type"], ctx["topic"])
     if seen:
         requirements = (requirements or "") + " Make it different from these already practised problems (new problem or a clearly new variation): " + "; ".join(seen)
@@ -324,6 +304,11 @@ def starter_text(ctx, lang: str, description: str = "", llm=None) -> str:
     return langs.fallback_starter(lang, ctx["type"]).strip()
 
 
+def starter_known(ctx, lang: str) -> bool:
+    """True when the starter can be made again without a model: any other was written by one."""
+    return code_langs(ctx["type"]) and (lang == "java" or bool(bank.slug_of(ctx)))
+
+
 LANG_NOTE = "\n\n[LANGUAGE]"
 
 
@@ -346,16 +331,24 @@ def with_mode(history: list, mode: str) -> list:
 
 
 def begin_attempt(ctx, description, router: Router):
-    llm = router.maybe(ctx["model"])
+    ready = ctx["problem_id"] is not None and ctx.get("mode") == "practice" and (langs.norm(ctx.get("lang")) == "java" or bank.slug_of(ctx) or not code_langs(ctx["type"]))
+    llm = models.Offline() if ready or ctx.get("resume") else router.maybe(ctx["model"])  # nothing to write: don't wait for the model to answer
     lang = langs.norm(ctx.get("lang")) if code_langs(ctx["type"]) else "java"  # the language picked in the editor, set by start_attempt
     if ctx.get("resume"):  # pick up an unfinished attempt where it stopped: same chat, same code, same test cases
-        a = db.resume_attempt(ctx["resume"])
+        going = ctx.get("mode") == "interview"
+        if going:
+            db.reopen(ctx["resume"])
+        a = db.get_attempt(ctx["resume"]) if going else db.resume_attempt(ctx["resume"])
         lang = langs.norm(a["lang"]) if code_langs(ctx["type"]) else "java"
         last = db.query("SELECT code FROM submissions WHERE attempt_id = ? ORDER BY id DESC LIMIT 1", a["id"])
+        if a["tests"] is not None and (lang == "java" or bank.slug_of(ctx)):  # another attempt may have changed them since
+            db.save_tests(a["problem_id"], a["tests"])
         code = a["code"] or (last[0]["code"] if last else starter_for(a["problem_id"]))
         saved_chat = db.query("SELECT role, content FROM messages WHERE attempt_id = ? ORDER BY id", a["id"])
-        bot = with_language(with_mode(llm.init_bot(description, ctx["type"]), ctx.get("mode", "practice")), lang) + saved_chat
-        return {**ctx, "problem_id": a["problem_id"], "attempt_id": a["id"], "deadline": 0, "lang": lang}, bot, code, code
+        limited = going and ctx.get("minutes") and ctx["type"] == "lld"
+        bot = with_language(with_mode(llm.init_bot(description, "lld_sim" if limited else ctx["type"]), ctx.get("mode", "practice")), lang) + saved_chat
+        return {**ctx, "page": uuid.uuid4().hex, "base": a["code"], "problem_id": a["problem_id"], "attempt_id": a["id"], "deadline": ctx.get("deadline", 0) if going else 0, "lang": lang,
+                "starters": {lang: starter_text(ctx, lang)} if starter_known(ctx, lang) else {}, "drafts": {k: {"code": v} for k, v in db.drafts_of(a).items()}}, bot, code, code
     if ctx["problem_id"] is None:
         # the problem is stored with a Java starter (what Java, the history and Reset code use); another language gets its own, made once
         java = runner.compilable_starter(llm.get_starter_code(description, ctx["type"])[0].strip()) if lang == "java" else langs.fallback_starter("java", ctx["type"]).strip()
@@ -365,11 +358,13 @@ def begin_attempt(ctx, description, router: Router):
     else:
         problem_id = ctx["problem_id"]
         code = starter_text(ctx, lang, description, llm)
+    if slug := bank.slug_of(ctx):
+        db.save_tests(problem_id, bank.with_examples(slug, db.get_problem(problem_id)["tests"]))
     ctx = {**ctx, "starters": {lang: code}}
     deadline = ctx.get("deadline") or (time.time() + 60 * ctx["minutes"] if ctx.get("minutes") else 0)  # one clock for the whole interview
     if deadline and ctx.get("interview_id") and not ctx.get("deadline"):
         db.set_deadline(ctx["interview_id"], deadline)
-    ctx = {**ctx, "problem_id": problem_id, "deadline": deadline,
+    ctx = {**ctx, "page": uuid.uuid4().hex, "base": code, "problem_id": problem_id, "deadline": deadline,
            "lang": lang, "attempt_id": db.add_attempt(problem_id, ctx["model"], ctx.get("mode", "interview"), ctx.get("interview_id"), lang)}
     db.touch(ctx["attempt_id"], code)
     if code_langs(ctx["type"]):
@@ -394,36 +389,36 @@ def greeting(ctx) -> str:
     return fixed_messages["start_practice" if (ctx or {}).get("mode") == "practice" else "start"]
 
 
+BACK = "You are back. Your interview continues."
+
+
 def restore_chat(ctx):
     """On resume: the conversation so far, as it was."""
     if not ctx.get("resume"):
         return gr.update()
     from ui.history import chat_of
-    return [[None, greeting(ctx)]] + chat_of(ctx["attempt_id"])
+    if ctx.get("mode") == "interview":
+        gr.Info(BACK + (" The clock kept running." if ctx.get("deadline") else ""), duration=5)
+    return [[None, greeting(ctx)]] + chat_of(ctx["resume"])
 
 
 def autosave(code, diagram, ctx):
     """Keep the editor's contents on the server as you type, so a closed or crashed session loses nothing."""
-    if ctx and ctx.get("attempt_id") and code and code.strip():
-        db.touch(ctx["attempt_id"], with_diagram(code, diagram))
+    if not ctx or not ctx.get("attempt_id"):
+        return gr.skip()
+    kept = save_code(ctx, with_diagram(code, diagram)) if code and code.strip() else db.is_open(ctx["attempt_id"], ctx.get("page"), ctx.get("base", ""))  # an empty editor never replaces what is stored
+    return gr.skip() if kept else refusal(ctx)
 
 
-def leave_if_solved(output, code, diagram, chat_history, ctx):
-    """A practice problem that gets Accepted is done: save it and let the page take you back where you came from."""
-    if ctx.get("mode") != "practice" or not (output or "").startswith("Accepted"):
-        return gr.update()
-    exit_practice(code, diagram, chat_history, ctx)
-    gr.Info("Accepted. Saved, taking you back.")
-    return ""
-
-
-def exit_practice(code, diagram, chat_history, ctx):
+def exit_practice(code, diagram, chat_history, ctx, state="active"):
+    """(session state, refusal): a page whose save is refused stays until its owner has been told."""
     if ctx.get("attempt_id"):
+        if not save_code(ctx, with_diagram(code, diagram)):
+            return (gr.skip(), refusal(ctx)) if state == "active" else ("", "")
         db.save_messages(ctx["attempt_id"], chat_history)
-        db.touch(ctx["attempt_id"], with_diagram(code, diagram))
         db.close_attempt(ctx["attempt_id"])
-        gr.Info("Saved. You can pick this problem up again from History.")
-    return ""
+        gr.Info("Saved. Open this problem again to go on where you stopped.", duration=4)  # only events that go through the queue can say something
+    return "", ""
 
 
 TEACH_OFF = "AI teaching is off. Switch it on at the top of this panel to ask how to solve this problem."
@@ -446,7 +441,7 @@ def chat_inputs(ctx):
 def chat_panel(ctx):
     """Practice has an AI teacher (with a switch), an interview has the interviewer: this panel is one or the other."""
     practice = (ctx or {}).get("mode") == "practice"
-    return gr.update(value=head_html("AI teaching" if practice else "Interviewer")), gr.update(visible=practice and bool((ctx or {}).get("attempt_id")) and models.has_ai(), value=teaching_on())
+    return gr.update(value=head_html("Chat" if practice else "Interviewer")), gr.update(visible=visible_if(practice and bool((ctx or {}).get("attempt_id")) and models.has_ai()), value=teaching_on())
 
 
 def set_teaching(on, ctx):
@@ -461,7 +456,7 @@ def practice_feedback(description, code, diagram, chat_history, ctx, router: Rou
     if not any(m["role"] == "user" for m in chat_history) and (not code.strip() or code.strip() == starter.strip()):
         yield "There is nothing to review yet. Write some code, or ask the coach something, then ask for feedback."
         return
-    db.touch(ctx["attempt_id"], code)
+    save_code(ctx, code)
     rated = ctx.get("type") in design.KINDS  # a design has no tests, so a good enough review is what counts it as done
     try:
         review = ""
@@ -497,36 +492,41 @@ def interviewer_tools(code: str, ctx) -> agent.Tools:
     return tools
 
 
-def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagram="", *, router: Router, tts, silent):
+def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagram="", *, router: Router):
     if ctx.get("deadline") and time.time() > ctx["deadline"]:
         chat_display.append([None, "Time is up. The interview ends now and is graded."])
-        yield chat_history, chat_display, previous_code, b""
+        yield chat_history, chat_display, previous_code
         return
     if is_closed(ctx):
         chat_display.append([None, CLOSED])
-        yield chat_history, chat_display, previous_code, b""
+        yield chat_history, chat_display, previous_code
         return
     raw_code, code = code, with_diagram(code, diagram)
+    if not save_code(ctx, code):
+        chat_display.append([None, "This interview has ended, so nothing more is saved. Its feedback is in History." if ctx.get("mode") != "practice"
+                             else "You went on with this problem in another browser, so nothing more is saved here." if refusal(ctx).endswith("newer")
+                             else "This attempt was deleted, so nothing more is saved. Open the problem again to go on."])
+        yield chat_history, chat_display, previous_code
+        return
     before = len(chat_history)
     if code != previous_code and code.strip():
         db.add_submission(ctx["attempt_id"], code)
-    db.touch(ctx["attempt_id"], code)
     try:
         llm = router.get(ctx.get("chat_model") or ctx["model"])
     except APIError as e:
         db.save_messages(ctx["attempt_id"], chat_history)
         chat_display.append([None, str(e)])
-        yield chat_history, chat_display, previous_code, b""
+        yield chat_history, chat_display, previous_code
         return
     if ctx.get("mode") == "practice":  # a lesson only in practice, never in a graded interview; read each turn, so the switch works mid-conversation
         if not teaching_on() and models.has_ai():  # the teacher is switched off: no model call, just say so
             chat_display.append([None, TEACH_OFF])
-            yield chat_history, chat_display, previous_code, b""
+            yield chat_history, chat_display, previous_code
             return
         chat_history[:] = with_teaching(chat_history, True)
     tools = interviewer_tools(raw_code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
     try:
-        yield from send_request(code, previous_code, chat_history, chat_display, llm, tts, silent, tools)
+        yield from send_request(code, previous_code, chat_history, chat_display, llm, tools)
     finally:
         if len(chat_history) != before:
             db.save_messages(ctx["attempt_id"], chat_history)
@@ -584,11 +584,20 @@ def finish_interview(description, code, previous_code, chat_history, ctx, diagra
         yield f"**This interview was closed**, so it was not graded.\n\n{CLOSED}"
         return
     code = with_diagram(code, diagram)
+    if not save_code(ctx, code, end=True):
+        yield "**This interview has already ended.** Its feedback is in History."
+        return
+    try:
+        yield from grade_interview(description, code, previous_code, chat_history, ctx, router)
+    finally:
+        db.reopen(ctx["attempt_id"])  # does nothing once it is graded: only an interview without a grade can go on
+
+
+def grade_interview(description, code, previous_code, chat_history, ctx, router: Router):
     if code != previous_code and code.strip():  # written but never sent: still a submission, and still graded
         db.add_submission(ctx["attempt_id"], code)
         chat_history.append({"role": "user", "content": "(final code, submitted on finish)" + CODE_MARK + code})
     db.save_messages(ctx["attempt_id"], chat_history)
-    db.touch(ctx["attempt_id"], code)
     graded = any(m["role"] == "user" for m in chat_history)
     grader = models.grader_for(ctx["model"])
     group = ctx.get("planned", 1) > 1
@@ -659,8 +668,8 @@ def submit_solution(code, tests, ctx, lang="java"):
     verdict = verdict_of(output)
     if not verdict:
         return output
-    db.add_submission(ctx["attempt_id"], code, verdict, lang)
-    return f"{verdict}   (saved to History)\n\n{output}"
+    saved = db.add_submission(ctx["attempt_id"], code, verdict, lang)
+    return f"{verdict}{'   (saved to History)' if saved else ''}\n\n{output}"
 
 
 def solution_judge(ctx, lang):
@@ -680,9 +689,15 @@ def solution_judge(ctx, lang):
 
 
 def remember_tests(tests, ctx):
+    if not ctx.get("attempt_id"):
+        return gr.skip()
+    tests = "\n".join(line for line in (tests or "").splitlines() if line.strip() != "=>")  # a case with nothing in it would stop the next run
+    if not db.save_attempt_tests(ctx["attempt_id"], tests, ctx.get("page"), ctx.get("base", "")):
+        return refusal(ctx)
     # a bank problem's cases are plain values that fit every language; the others are written in one, and are stored for Java only
-    if ctx.get("attempt_id") and (bank.slug_of(ctx) or ctx.get("lang", "java") == "java"):
+    if bank.slug_of(ctx) or ctx.get("lang", "java") == "java":
         db.save_tests(ctx["problem_id"], tests)
+    return gr.skip()
 
 
 def starter_of(ctx, router: Router):
@@ -707,10 +722,13 @@ def generate_tests(description, code, existing, ctx, lang, router: Router):
     return text, f"Added {len(new)} test cases. They are AI-written, so if one looks wrong, check its expected value (you can edit it)."
 
 
+RUNNING = '<p class="cases-empty" role="status">Running your code...</p>'
+
+
 def result_html(output: str) -> str:
     """Test and compiler output, with success in green, failure in red and warnings in amber."""
     if not output:
-        return '<p class="cases-empty">Run or submit your code to see the result here.</p>'
+        return '<p class="cases-empty">Run your code to see the result here.</p>'
     tones = (
         ("ok", r"(PASS\b|Accepted|Compiled successfully|Added \d+ test)"),
         ("bad", r"(FAIL\b|ERROR\b|Runtime error|Wrong answer|Compile error|Compilation failed|Your code compiles, but|Could not|.*Exception\b|.*error:)"),
@@ -726,20 +744,21 @@ def result_html(output: str) -> str:
     return '<pre class="run">' + "\n".join(lines) + "</pre>"
 
 
-def _light(kind: str, label: str, glyph: str) -> str:
-    svg = f'<svg viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="{glyph}"/></svg>'
-    return f'<button type="button" class="light {kind}" aria-label="{label}" title="{label}">{svg}</button>'
-
-
 def head_html(title: str) -> str:
-    lights = "".join((_light("close", f"Close {title}", "M2.5 2.5l5 5M7.5 2.5l-5 5"), _light("min", f"Minimize {title}", "M2 5h6"), _light("full", f"Full screen {title}", "M3 7l4-4M3.5 3H7v3.5")))
-    return f'<div class="panel-head" title="Drag to move this panel"><span class="lights">{lights}</span><span class="panel-title">{title}</span><i aria-hidden="true"></i></div>'
+    return (f'<div class="panel-head" title="Drag to move this panel"><span class="panel-title">{title}</span><i aria-hidden="true"></i>'
+            f'<button type="button" class="icon-btn expand" aria-pressed="false" title="Expand {title}" aria-label="Expand {title}"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 4h6v6M20 4l-7 7M10 20H4v-6M4 20l7-7"/></svg></button></div>')
 
 
-def panel_head(title: str):
-    """Title bar with Mac-style close, minimize and full-screen buttons (layout.js handles the clicks)."""
-    return gr.HTML(head_html(title))
+def panel_head(title: str, elem_id: str = None):
+    """Title bar of a panel: drag it to swap panels, or expand the panel over the whole workspace (layout.js handles both)."""
+    return gr.HTML(head_html(title), elem_id=elem_id)
 
+
+# The bar above the panels. layout.js fills in the name, timer.js the clock; the buttons beside it are Gradio's.
+SESSION_HEAD = """<button type="button" id="session_back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b id="session_name"></b><span id="interview_timer" role="timer" aria-label="Time left" hidden></span>"""
+# Up to 900 px one panel is shown at a time
+PANEL_TABS = '<div id="panel_tabs" role="tablist" aria-label="Panels">' + "".join(
+    f'<button type="button" role="tab" data-show="{k}" aria-selected="{str(k == "problem").lower()}">{t}</button>' for k, t in (("problem", "Problem"), ("code", "Code"), ("console", "Tests"), ("chat", "Chat"))) + "</div>"
 
 IDE_SHELL = """<div id="ide_shell">
   <aside id="ide_files" aria-label="Files"><div class="ide-files-head"><span>Files</span><button type="button" id="ide_new" title="New file" aria-label="New file">+</button></div><ul id="ide_filelist"></ul></aside>
@@ -760,12 +779,6 @@ def change_code_area(interview_type: str, lang: str = "java") -> Tuple[str, str]
     }.get(interview_type, ("Your notes. They are sent with your next chat message.", "markdown"))
 
 
-def start_attempt(ctx, description, lang, router: Router):
-    """begin_attempt, in the language chosen in the editor; also hands back the language, which a resumed attempt may have changed."""
-    *result, = begin_attempt({**ctx, "lang": lang}, description, router)
-    return (*result, result[0]["lang"])
-
-
 def lang_parts(lang: str, interview_type: str):
     """What changes with the language: editor caption, Monaco language, whether the multi-file IDE view applies (LLD, in any language), and the hints."""
     lang = langs.norm(lang) if code_langs(interview_type) else "java"
@@ -774,29 +787,27 @@ def lang_parts(lang: str, interview_type: str):
     return label, monaco, "ide" if interview_type == "lld" else "", gr.update(info=info, placeholder=hint), langs.EXAMPLES[lang]
 
 
-def language_ui(lang, ctx):
-    label, monaco, mode, debug_hint, example = lang_parts(lang, ctx["type"])
-    return label, monaco, mode, debug_hint, gr.update(placeholder=example)
-
-
 def switch_language(lang, code, tests, ctx, history, description, router: Router):
     """The language dropdown. Each language keeps its own draft, so switching back and forth loses nothing."""
     lang, old = langs.norm(lang), ctx.get("lang", "java")
     if lang == old or not ctx.get("attempt_id"):
-        return [gr.update()] * 10
+        return [gr.skip()] * 9
     drafts = {**ctx.get("drafts", {}), old: {"code": code, "tests": tests}}
     starters = dict(ctx.get("starters", {}))
-    if lang not in starters:
-        starters[lang] = starter_text({**ctx, "starters": starters}, lang, description, router.maybe(ctx["model"]))
     draft = drafts.get(lang)
+    if lang not in starters and (not draft or starter_known(ctx, lang)):  # a model is not asked for a starter nobody will see
+        starters[lang] = starter_text({**ctx, "starters": starters}, lang, description, router.maybe(ctx["model"]))
     java_tests = db.get_problem(ctx["problem_id"])["tests"]
-    new_tests = tests if bank.slug_of(ctx) else draft["tests"] if draft else java_tests if lang == "java" else ""
+    new_tests = tests if bank.slug_of(ctx) else draft["tests"] if draft and "tests" in draft else java_tests if lang == "java" else ""
+    if not save_code(ctx, code):  # the interview has ended, or there is newer code
+        return [gr.skip()] * 9
     ctx = {**ctx, "lang": lang, "drafts": drafts, "starters": starters}
-    db.set_lang(ctx["attempt_id"], lang)
+    shown = draft["code"] if draft else starters[lang]
+    db.set_lang(ctx["attempt_id"], lang, shown, ctx.get("page"))
     db.set_setting("code.lang", lang)
     label, monaco, mode, debug_hint, example = lang_parts(lang, ctx["type"])
-    return (ctx, draft["code"] if draft else starters[lang], starters[lang], gr.update(value=new_tests, placeholder=example),
-            label, monaco, mode, debug_hint, with_language(history, lang), gr.update())
+    return (ctx, shown, starters.get(lang, ""), gr.update(value=new_tests, placeholder=example),
+            label, monaco, mode, debug_hint, with_language(history, lang))
 
 
 def _icon(paths: str) -> str:
@@ -828,101 +839,80 @@ MD_BAR = ('<div id="md_bar" role="toolbar" aria-label="Formatting">' + "".join(
 
 
 def get_problem_solving_ui(
-    demo: gr.Blocks, router: Router, tts: TTSManager, stt: STTManager, default_audio_params: Dict[str, Any], audio_output: gr.Audio
+    demo: gr.Blocks, router: Router
 ) -> gr.Tab:
     """
     Create the problem-solving UI for the interview application.
 
     Args:
         router (Router): Picks the LLM for each interview type.
-        tts (TTSManager): TTS manager instance.
-        stt (STTManager): STT manager instance.
-        default_audio_params (Dict[str, Any]): Default audio parameters.
-        audio_output (gr.Audio): Gradio audio output component.
 
     Returns:
         gr.Tab: Gradio tab containing the problem-solving UI.
     """
-    send_request_partial = partial(send_and_record, router=router, tts=tts, silent=bool(os.getenv("SILENT")) or not tts.status)
+    from ui import voice  # it uses this module's session helpers
 
-    with gr.Tab("Interview", render=False, elem_id=f"tab") as problem_tab:
+    def reply(*args):
+        yield from voice.spoken(send_and_record(*args, router=router))
+
+    with gr.Tab("Interview", render=False, elem_id="tab", id="interview") as problem_tab:
         if os.getenv("IS_DEMO"):
             gr.Markdown(DEMO_MESSAGE)
         chat_history = gr.State([])
         previous_code = gr.State("")
-        start_time = gr.State(None)
         ctx = gr.State({})
-        replay_id = gr.State(None)
-        resume_id = gr.State(None)
         with gr.Column(elem_id="interview_home"):
-            gr.HTML('<div id="resume_card" hidden><div><span></span><a class="cta" href="#session"></a></div><p role="status"></p></div>')
             hi_markdown = gr.Markdown(
                 HOME_HEADING, elem_id="interview_head"
             )
+            gr.HTML('<div id="resume_card" class="unfinished" hidden><p><b></b><span></span></p><a class="cta" href="#session"></a></div>')
+            unfinished = gr.HTML(elem_id="unfinished")
 
-            # UI components for interview settings
-            with gr.Row(elem_id="iv_cols"):
-                with gr.Column(scale=3, min_width=420, elem_id="iv_main"):
-                    with gr.Column(elem_classes=["iv-card"]):
-                        step_head(1, "What kind of interview?")
-                        interview_type_select = gr.Radio(
-                            show_label=False, container=False, choices=[RANDOM_CHOICE] + interview_types, value=db.RANDOM, elem_id="interview_type_select",
-                        )
-                    with gr.Column(elem_classes=["iv-card"]):
-                        step_head(2, "How hard?")
-                        difficulty_select = gr.Radio(
-                            show_label=False, container=False, choices=[RANDOM_CHOICE, "Easy", "Medium", "Hard"], value=db.RANDOM, elem_id="difficulty_select",
-                        )
-                    with gr.Column(elem_classes=["iv-card"]):
-                        step_head(3, "Which topics? Pick one or several, or type your own")
-                        topic_select = gr.Dropdown(
-                            show_label=False, container=False, choices=topic_choices(db.RANDOM), value=[db.RANDOM], multiselect=True, allow_custom_value=True, elem_id="topic_select",
-                        )
-                with gr.Column(scale=2, min_width=300, elem_classes=["iv-card"], elem_id="iv_side"):
-                    step_head(4, "Anything specific? (optional)")
-                    requirements = gr.Textbox(
-                        label="Requirements",
-                        show_label=False,
-                        placeholder="Extra requirements, a target company, or paste a job description.",
-                        container=False,
-                        lines=5,
-                        elem_id=f"requirements",
-                    )
+            with gr.Column(elem_id="iv_form"):
+                form_head("What do you want to practice?")
+                interview_type_select = gr.Radio(show_label=False, container=False, choices=TILES, value=db.RANDOM, elem_id="interview_type_select")
+                form_head("Difficulty")
+                difficulty_select = gr.Radio(show_label=False, container=False, choices=[RANDOM_CHOICE, "Easy", "Medium", "Hard"], value=db.RANDOM,
+                                             elem_id="difficulty_select", elem_classes=["segmented"])
+                form_head("Topics", "Pick one or several, or type your own")
+                topic_select = gr.Dropdown(show_label=False, container=False, choices=topic_choices(db.RANDOM), value=[db.RANDOM], multiselect=True, allow_custom_value=True, elem_id="topic_select")
+                with gr.Accordion("Your resume", open=False, elem_id="iv_resume"):
+                    resume_file = gr.File(label="PDF, MD or TXT", file_types=[".pdf", ".md", ".txt"], type="filepath", height=110)
+                with gr.Accordion("More options: notes, timed simulation", open=False, elem_id="iv_more"):
+                    requirements = gr.Textbox(label="Notes for the interviewer", placeholder="Extra requirements, a target company, or paste a job description.", lines=4, elem_id="requirements")
+                    timed = gr.Checkbox(label="Timed simulation", value=False, elem_id="timed", container=False, info="One clock for every problem. Time up means it is graded.")
                     with gr.Row(equal_height=True, elem_id="timer_row"):
-                        timed = gr.Checkbox(label="Timed simulation", value=False, elem_id="timed", scale=1)
-                        minutes = gr.Slider(5, 180, value=45, step=5, label="Minutes", visible=False, elem_id="minutes", scale=2)
-                    count_select = gr.Dropdown(
-                        label="Problems in this interview", choices=[("Random (1 to 3)", "random"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")],
-                        value="1", visible=False, elem_id="count_select",
-                    )
-                    timed_note = gr.Markdown(
-                        "One clock covers every problem. The interview ends and is graded as a whole when the clock hits zero, or when you finish it yourself. In an LLD simulation the interviewer is replaced by a limited assistant: it explains the problem and shows small language examples, nothing more.",
-                        visible=False, elem_id="timed_note",
-                    )
-                    with gr.Accordion("Attach a resume (for Resume grill)", open=False, elem_id="iv_resume"):
-                        resume_file = gr.File(
-                            label="PDF, MD or TXT. You can also drop it in the resume/ folder.",
-                            file_types=[".pdf", ".md", ".txt"],
-                            type="filepath",
-                            height=110,
+                        minutes = gr.Slider(5, 180, value=45, step=5, label="Minutes", visible="hidden", elem_id="minutes", min_width=240)
+                        count_select = gr.Dropdown(
+                            label="Problems in this interview", choices=[("Random (1 to 3)", "random"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")],
+                            value="1", visible="hidden", elem_id="count_select", min_width=200, filterable=False,
                         )
-                    start_btn = gr.Button("Generate a problem", variant="primary", elem_id=f"start_btn")
+                    timed_note = gr.Markdown(
+                        "In a low-level design simulation the interviewer is replaced by a limited assistant: it explains the problem and shows small language examples, nothing more.",
+                        visible="hidden", elem_id="timed_note",
+                    )
+                with gr.Row(elem_id="iv_bar"):
+                    gr.HTML('<b id="iv_summary"></b>', elem_id="iv_summary_host")  # layout.js writes what is chosen
+                    start_btn = gr.Button("Generate a problem", variant="primary", elem_id="start_btn", scale=0, min_width=0)
+                form_head("Ways to talk", "You choose once the interview is open")
+                gr.HTML('<div id="voice_pick"></div>')  # drawn by voice.js, which knows what this browser and this account can do
 
         with gr.Column(elem_id="interview_session"):
-            gr.HTML('<div id="preparing" role="status"><i class="spin" aria-hidden="true"></i><b>Preparing your problem</b><span>Writing it and setting up your workspace.</span></div>')
             # Workspace: four panels in a grid. ui/assets/layout.js makes them resizable and movable.
-            with gr.Column(visible=False) as feedback_acc:
+            with gr.Column(elem_classes=["off"]) as feedback_acc:
                 with gr.Accordion("Feedback", open=True):
                     interview_time = gr.Markdown()
                     feedback = gr.Markdown(elem_id=f"feedback", line_breaks=True)
+                    feedback_next = gr.HTML(elem_id="feedback_next")
 
             with gr.Row(elem_id="session_bar"):
-                next_btn = gr.Button("Next problem", size="sm", interactive=False, visible=False, elem_id="next_btn", min_width=80, scale=0)
-                review_btn = gr.Button("Get feedback", size="sm", visible=False, elem_id="review_btn", min_width=80, scale=0)
-                exit_btn = gr.Button("Save and exit", size="sm", visible=False, elem_id="exit_btn", min_width=80, scale=0)
+                gr.HTML(SESSION_HEAD, elem_id="session_head")
+                next_btn = gr.Button("Next problem", size="sm", interactive=False, visible="hidden", elem_id="next_btn", min_width=80, scale=0)
+                review_btn = gr.Button("Get feedback", size="sm", visible="hidden", elem_id="review_btn", min_width=80, scale=0)
+                exit_btn = gr.Button("Save and exit", size="sm", visible="hidden", elem_id="exit_btn", min_width=80, scale=0)
                 end_btn = gr.Button("End the interview", size="sm", interactive=False, variant="stop", elem_id="end_btn", min_width=80, scale=0)
 
-            with gr.Column(visible=False, elem_id="post_editor") as post_editor:
+            with gr.Column(elem_classes=["off"], elem_id="post_editor") as post_editor:
                 share_title = gr.Textbox(placeholder="Title of your solution", show_label=False, container=False, max_lines=1,
                                          max_length=community.MAX_TITLE, elem_id="post_title")
                 gr.HTML(MD_BAR)
@@ -936,7 +926,8 @@ def get_problem_solving_ui(
                     close_btn = gr.Button("Close", size="sm", scale=0, min_width=90, elem_id="post_close")
                     share_btn = gr.Button("Share", size="sm", variant="primary", scale=0, min_width=130)
 
-            with gr.Column(visible=False, elem_id="ide") as solution_acc:
+            gr.HTML(PANEL_TABS, elem_id="panel_tabs_host")
+            with gr.Column(elem_classes=["off"], elem_id="ide") as solution_acc:
                 with gr.Column(elem_id="panel_problem", min_width=0):
                     panel_head("Problem")
                     with gr.Tabs(elem_id="problem_tabs") as problem_tabset:
@@ -949,29 +940,27 @@ def get_problem_solving_ui(
                                 list_btn = gr.HTML(elem_id="problem_list_btn")
                         with gr.Tab("Solutions", id="solutions") as solutions_tab:
                             solutions_view = gr.HTML(elem_id="solutions_view")
-                            solutions_btn = gr.Button("Show solutions", size="sm", visible=False, scale=0, min_width=150)
-                        with gr.Tab("Community", id="community") as community_tab:
+                            solutions_btn = gr.Button("Show solutions", size="sm", visible="hidden", scale=0, min_width=150)
+                        with gr.Tab("Community", id="community", elem_id="community_tab") as community_tab:
                             community_none = gr.Markdown("Community solutions are shared on problem-bank problems in practice mode.")
-                            with gr.Column(visible=False) as community_acc:
-                                community_view = gr.HTML(elem_id="community_view")
-                                community_btn = gr.Button("Show community solutions", size="sm", scale=0, min_width=220)
+                            with gr.Column(elem_classes=["off"]) as community_acc:
                                 with gr.Row():
                                     write_btn = gr.Button("Write a solution", size="sm", variant="primary", scale=0, min_width=150)
-                                    edit_btn = gr.Button("Edit my post", size="sm", visible=False, scale=0, min_width=130)
-                                    delete_btn = gr.Button("Delete my post", size="sm", visible=False, scale=0, min_width=130, elem_id="delete_post")
-                                share_status = gr.Markdown()
+                                    edit_btn = gr.Button("Edit my post", size="sm", elem_classes=["off"], scale=0, min_width=130)
+                                    delete_btn = gr.Button("Delete my post", size="sm", elem_classes=["off"], scale=0, min_width=130, elem_id="delete_post")
+                                community_view = gr.HTML(elem_id="community_view")
                                 post_key = gr.State("")
                         with gr.Tab("Submissions", id="submissions"):
                             submissions_view = gr.HTML(elem_id="submissions_view")
 
                 with gr.Column(elem_id="panel_code", min_width=0):
-                    panel_head("Code")
-                    with gr.Column(visible=False) as canvas_acc:
+                    code_head = panel_head("Code")
+                    with gr.Column(elem_classes=["off"]) as canvas_acc:
                         gr.HTML('<div id="drawio"></div>')
                     diagram_xml = gr.Textbox(show_label=False, container=False, elem_id="diagram_xml", elem_classes=["offscreen"])
                     with gr.Row(elem_id="code_bar"):
                         code_label = gr.Markdown(change_code_area("coding")[0], elem_id="code_label")
-                        lang_select = gr.Dropdown(langs.CHOICES, value="java", show_label=False, container=False, interactive=False, visible=False,
+                        lang_select = gr.Dropdown(langs.CHOICES, value="java", show_label=False, container=False, interactive=False, visible="hidden",
                                                   elem_id="lang_select", scale=0, min_width=130, filterable=False)
                         format_btn = gr.Button("Format code", size="sm", elem_id="format_btn", scale=0, min_width=0)
                         reset_btn = gr.Button("Reset code", size="sm", elem_id="reset_btn", scale=0, min_width=0)
@@ -981,21 +970,26 @@ def get_problem_solving_ui(
                     session_state = gr.Textbox("", show_label=False, container=False, elem_id="session_state", elem_classes=["offscreen"])
                     session_mode = gr.Textbox("", show_label=False, container=False, elem_id="session_mode", elem_classes=["offscreen"])  # "practice" or "interview": only an interview needs protecting
                     attempt_ref = gr.Textbox("", show_label=False, container=False, elem_id="attempt_ref", elem_classes=["offscreen"])  # the open attempt, so a reload can reopen it
+                    refused = gr.Textbox("", show_label=False, container=False, elem_id="refused", elem_classes=["offscreen"])  # the last refused save, as refusal() says it
+                    opened = gr.Textbox("", show_label=False, container=False, elem_id="opened", elem_classes=["offscreen"])  # which request the problem on screen answers
                     code_lang = gr.Textbox("java", show_label=False, container=False, elem_id="code_lang", elem_classes=["offscreen"])
                     code_mode = gr.Textbox("", show_label=False, container=False, elem_id="code_mode", elem_classes=["offscreen"])
 
-                with gr.Column(visible=False, elem_id="panel_console", min_width=0) as run_acc:
+                with gr.Column(elem_classes=["off"], elem_id="panel_console", min_width=0) as run_acc:
                     panel_head("Tests")
                     with gr.Row(elem_id="run_bar"):
                         play_btn = gr.Button("Run", size="sm", variant="primary", min_width=80, elem_id="play_btn")
                         run_btn = gr.Button("Run tests", size="sm", min_width=80, elem_id="run_tests_btn")
                         submit_btn = gr.Button("Submit", size="sm", variant="primary", min_width=80, elem_id="submit_btn")
-                        compile_btn = gr.Button("Compile", size="sm", min_width=80)
-                        tests_btn = gr.Button("Generate test cases", size="sm", min_width=80, elem_id="gen_tests_btn")
+                        compile_btn = gr.Button("Compile", size="sm", min_width=80, elem_id="compile_btn")
+                        tests_btn = gr.Button("Generate tests", size="sm", min_width=80, elem_id="gen_tests_btn")
                     with gr.Tabs(elem_id="console_tabs") as console_tabs:
                         with gr.Tab("Testcase", id="cases"):
                             gr.HTML('<div id="cases_root" class="cases"></div>')  # drawn by cases.js from the box below
-                            with gr.Accordion("Edit as text", open=False):
+                            with gr.Row(elem_id="cases_foot"):
+                                gr.HTML('<button type="button" id="tests_text_btn" class="quiet" aria-expanded="false" aria-controls="tests_text">Edit as text</button>')
+                                restore_btn = gr.Button("Restore examples", size="sm", visible="hidden", elem_id="restore_tests", elem_classes=["quiet"], scale=0, min_width=0)
+                            with gr.Column(elem_id="tests_text"):  # not an accordion: cases.js needs the box in the page while it is closed
                                 tests_box = gr.Textbox(
                                     show_label=False,
                                     info="One per line:  call => expected",
@@ -1005,7 +999,7 @@ def get_problem_solving_ui(
                                     elem_id="tests_box",
                                 )
                         with gr.Tab("Result", id="result"):
-                            run_output = gr.Textbox(show_label=False, placeholder="Run or submit your code to see the result here.", interactive=False, elem_id="run_output", elem_classes=["offscreen"])
+                            run_output = gr.Textbox(show_label=False, placeholder="Run your code to see the result here.", interactive=False, elem_id="run_output", elem_classes=["offscreen"])
                             run_view = gr.HTML(result_html(""), elem_id="run_view")
                         with gr.Tab("Debug", id="debug"):
                             debug_box = gr.Textbox(
@@ -1017,7 +1011,7 @@ def get_problem_solving_ui(
                                 elem_id="debug_box",
                             )
                             debug_btn = gr.Button("Run", size="sm")
-                        with gr.Tab("IDE", id="ide_tab", visible=False):  # hidden for now: opening an IDE needs a better way than the Mac-only buttons / the zip round trip
+                        with gr.Tab("IDE", id="ide_tab", visible="hidden"):  # hidden for now: opening an IDE needs a better way than the Mac-only buttons / the zip round trip
                             template = gr.Radio(workspace.TEMPLATES, value="Java", show_label=False)
                             with gr.Row():
                                 if workspace.local():  # the app is on this Mac: it opens the IDE here
@@ -1028,16 +1022,17 @@ def get_problem_solving_ui(
                                 else:  # the app is on a server: the project goes to the browser as a zip, and comes back as one
                                     download_btn = gr.Button("Download project", size="sm", min_width=80)
                                     upload_btn = gr.UploadButton("Upload it back", file_types=[".zip"], size="sm", min_width=80)
-                                    download_url = gr.Textbox(visible=False)
+                                    download_url = gr.Textbox(visible="hidden")
                                     ide_buttons = [download_btn, upload_btn]
                             if not workspace.local():
                                 gr.HTML('<p class="ide-note">Download the project, open the folder in VS Code or IntelliJ on your computer, then zip the folder and upload it back to bring your code into the editor.</p>')
 
                 with gr.Column(elem_id="panel_chat", min_width=0):
                     chat_head = panel_head("Interviewer")
-                    teach = gr.Checkbox(label="AI teaching", value=True, visible=False, elem_id="teach_toggle", container=False,
+                    teach = gr.Checkbox(label="AI teaching", value=True, visible="hidden", elem_id="teach_toggle", container=False,
                                         info="Explains how to solve it, why, and what goes wrong otherwise.")
-                    chat = gr.Chatbot(label="Chat", show_label=False, show_share_button=False, elem_id=f"chat")
+                    gr.HTML('<div id="voice_host"></div>', elem_id="voice_host_block")
+                    chat = Chat(label="Chat", show_label=False, buttons=[], elem_id="chat")
                     msg = gr.Textbox(
                         show_label=False,
                         placeholder=ASK,
@@ -1046,297 +1041,314 @@ def get_problem_solving_ui(
                         elem_id="msg",
                     )
                     with gr.Row(elem_id="chat_bar"):
-                        send_btn = gr.Button("Send", size="sm", elem_id="send_btn", min_width=80)
-                    audio_input = gr.Audio(interactive=False, **default_audio_params, elem_id=f"audio_input", visible=stt.status)
-                    audio_buffer = gr.State(np.array([], dtype=np.int16))
-                    audio_to_transcribe = gr.State(np.array([], dtype=np.int16))
+                        send_btn = gr.Button("Send", size="sm", variant="primary", elem_id="send_btn", min_width=80)
+                    # voice.js: what the interviewer is saying (read aloud), and the hidden pair a running call uses
+                    speech = gr.Textbox("", show_label=False, container=False, elem_id="speech", elem_classes=["offscreen"])
+                    voice_in = gr.Textbox("", show_label=False, container=False, elem_id="voice_in", elem_classes=["offscreen"])
+                    voice_out = gr.Textbox("", show_label=False, container=False, elem_id="voice_out", elem_classes=["offscreen"])
+                    voice_go = gr.Button(elem_id="voice_go", elem_classes=["offscreen"])
 
         # Event handlers
-        def start_timer():
-            return time.time()
-
-        def get_duration_string(start_time):
-            if start_time is None:
-                duration_str = ""
-            else:
-                duration = int(time.time() - start_time)
-                minutes, seconds = divmod(duration, 60)
-                duration_str = f"Interview duration: {minutes} minutes, {seconds} seconds"
-            return duration_str
+        def get_duration_string(c):
+            began = db.query("SELECT MIN(started_at) AS t FROM attempts WHERE id = ? OR interview_id = ?", c.get("attempt_id"), c.get("interview_id") or -1)[0]["t"]
+            return f"Interview duration: {max(1, round((time.time() - began) / 60))} min" if began else ""
 
         needs_attempt = [send_btn, msg, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn, *ide_buttons]
-
-        def open_workspace(c):
-            """Show the workspace before the model starts writing, so the question streams into it."""
-            kind = dict((v, k) for k, v in interview_types)[c["type"]]
-            chosen = langs.norm(db.get_setting("code.lang", "java")) if code_langs(c["type"]) else "java"
-            label, lang = change_code_area(c["type"], chosen)
-            known = stored_statement(c)
-            wait = "Loading your code..." if known else "Your starter code will appear here as soon as the question is ready."
-            placeholder = f"{langs.LANGS[chosen]['comment']} {wait}" if code_langs(c["type"]) else ""
-            saved_chat = [[None, greeting(c)]]
-            if c.get("resume"):  # an unfinished attempt reopens with its conversation, not the greeting that is swapped out a moment later
-                from ui.history import chat_of
-                saved_chat += chat_of(c["resume"])
-            info, hint = langs.DEBUG_HINT[chosen]
-            practice = c.get("mode") == "practice"
-            more = c.get("planned", 1) > c.get("index", 1)
-            tags = ["Practice"] if practice else [f"Problem {c['index']} of {c['planned']}"] if c.get("planned", 1) > 1 else []
-            return (
-                gr.update(value="Generate a problem"),
-                None,
-                gr.update(value=db.RANDOM, interactive=True),
-                gr.update(value=db.RANDOM, interactive=True),
-                gr.update(choices=topic_choices(db.RANDOM), value=[db.RANDOM], interactive=True),
-                HOME_HEADING,
-                saved_chat,
-                gr.update(visible=False),
-                "", "", "", "", "", "", str(c.get("deadline") or ""),  # the clock of a multi-problem interview keeps running
-                gr.update(interactive=False, visible=not practice),
-                "starting",
-                gr.update(visible=True),
-                meta_html(kind, c["difficulty"], models.label(c["model"]), *tags),
-                known or "Connecting to the model...",
-                label,
-                lang,
-                "ide" if c["type"] == "lld" and chosen == "java" else "",
-                placeholder,
-                gr.update(visible=c["type"] in ("coding", "lld")),
-                gr.update(visible=c["type"] == "system_design"),
-                gr.Tabs(selected="result" if c["type"] == "lld" else "cases"),
-                gr.update(visible=practice),
-                gr.update(visible=more and not practice, interactive=False),
-                gr.update(value=chosen, visible=code_langs(c["type"]), interactive=False),
-                gr.update(info=info, placeholder=hint),
-                gr.update(placeholder=langs.EXAMPLES[chosen]),
-                *[gr.update(interactive=False) for _ in needs_attempt],
-            )
-
-        def start_context(type_, difficulty, topic, replay, is_timed, mins, resume, count):
-            return prepare_interview(type_, difficulty, topic, replay, is_timed, mins, router, resume_id=resume, count=count)
-
-        def launch(event):
-            """Open the workspace for the problem in ctx, write the problem, and begin the attempt."""
-            opened = event.success(
-                fn=open_workspace,
-                inputs=[ctx],
-                outputs=[start_btn, replay_id, interview_type_select, difficulty_select, topic_select, hi_markdown,
-                         chat, feedback_acc, feedback, interview_time, tests_box, run_output, debug_box, diagram_xml, deadline, end_btn, session_state,
-                         solution_acc, problem_meta, description, code_label, code_lang, code_mode, code, run_acc, canvas_acc, console_tabs,
-                         exit_btn, next_btn, lang_select, debug_box, tests_box] + needs_attempt,
-                queue=False,
-            )
-            # a side branch: gradio 4.44 does not run anything chained after a js-only step
-            opened.success(fn=None, js="() => { location.hash = '#session'; }")
-            generating = opened.success(
-                fn=partial(generate_problem, router=router),
-                inputs=[ctx, requirements, resume_file],
-                outputs=[description, session_state],
-                show_progress="hidden",
-            )
-            beginning = generating.success(
-                fn=partial(start_attempt, router=router), inputs=[ctx, description, lang_select], outputs=[ctx, chat_history, code, previous_code, lang_select]
-            )
-            beginning.then(
-                fn=lambda c, state: "" if state == "starting" and not c.get("attempt_id") else gr.update(),
-                inputs=[ctx, session_state], outputs=[session_state],
-            )
-            beginning.success(
-                fn=lambda c: (db.get_problem(c["problem_id"])["tests"] if bank.slug_of(c) or c.get("lang", "java") == "java" else "",
-                              gr.update(interactive=True), gr.update(interactive=True), gr.update(interactive=True), gr.update(interactive=code_langs(c["type"])),
-                              *chat_inputs(c), *[gr.update(interactive=True) for _ in needs_attempt[2:]]),
-                inputs=[ctx],
-                outputs=[tests_box, end_btn, audio_input, next_btn, lang_select] + needs_attempt,
-            ).success(
-                fn=language_ui, inputs=[lang_select, ctx], outputs=[code_label, code_lang, code_mode, debug_box, tests_box],
-            ).success(
-                fn=lambda c: (str(c["deadline"] or ""), "active", str(c["attempt_id"])), inputs=[ctx], outputs=[deadline, session_state, attempt_ref]
-            ).success(fn=restore_chat, inputs=[ctx], outputs=[chat]).success(fn=tts.read_last_message, inputs=[chat], outputs=[audio_output])
-
-        launch(start_btn.click(
-            fn=start_context,
-            inputs=[interview_type_select, difficulty_select, topic_select, replay_id, timed, minutes, resume_id, count_select],
-            outputs=[ctx],
-            queue=False,
-        ).success(fn=start_timer, outputs=[start_time], queue=False))
-        launch(next_btn.click(
-            fn=partial(prepare_next, router=router),
-            inputs=[ctx, chat_history, code, previous_code, diagram_xml],
-            outputs=[ctx],
-            queue=False,
-        ))
-        code.change(fn=autosave, inputs=[code, diagram_xml, ctx], queue=False, show_progress="hidden", trigger_mode="always_last")
-        diagram_xml.change(fn=autosave, inputs=[code, diagram_xml, ctx], queue=False, show_progress="hidden", trigger_mode="always_last")
-        exit_btn.click(fn=exit_practice, inputs=[code, diagram_xml, chat_history, ctx], outputs=[session_state], queue=False).then(
-            fn=None, js="() => window.goBack()"
-        )
-
-        ctx.change(fn=lambda c: gr.update(visible=(c or {}).get("mode") == "practice" and bool((c or {}).get("attempt_id"))), inputs=[ctx], outputs=[review_btn], show_progress="hidden", queue=False)
-        ctx.change(fn=chat_panel, inputs=[ctx], outputs=[chat_head, teach], show_progress="hidden", queue=False)
-        # Solutions, Community and saving a problem are for studying: an interview does not show them
-        ctx.change(fn=lambda c: (gr.update(visible=(c or {}).get("mode") == "practice"),) * 3 + (gr.Tabs(selected="description") if (c or {}).get("mode") != "practice" else gr.update(),),
-                   inputs=[ctx], outputs=[solutions_tab, community_tab, problem_actions, problem_tabset], show_progress="hidden", queue=False)
-        teach.input(fn=set_teaching, inputs=[teach, ctx], outputs=[send_btn, msg], show_progress="hidden", queue=False)
-        review_btn.click(fn=lambda: gr.update(visible=True), outputs=[feedback_acc], queue=False).then(
-            fn=partial(practice_feedback, router=router), inputs=[description, code, diagram_xml, chat_history, ctx], outputs=[feedback]
-        ).then(fn=None, js="() => document.getElementById('feedback')?.scrollIntoView({ behavior: 'smooth', block: 'start' })")
-        ctx.change(fn=lambda c: (c or {}).get("mode", ""), inputs=[ctx], outputs=[session_mode], show_progress="hidden", queue=False)
-        ctx.change(fn=list_button, inputs=[ctx], outputs=[list_btn], show_progress="hidden", queue=False)
-        ctx.change(fn=problem_extras, inputs=[ctx], outputs=[problem_extra], show_progress="hidden", queue=False)
-        def show_solutions(c, lang):
-            yield from problem_tabs.solutions(c, lang, router, starter_text(c, lang) if c.get("problem_id") else "", solution_judge(c, lang))
-
-        def reset_solutions(c):
-            panel, can_ask = problem_tabs.solutions_reset(c)
-            return panel, gr.update(visible=can_ask)
+        for part in (*needs_attempt, lang_select, end_btn, next_btn):
+            part.elem_classes.append("attempt-only")  # closed by editor.js once the interview is over
 
         note = "Everyone using this app can see what you share. One code block must pass all tests."
 
         def own_post(c, lang):
             """(write button, edit button, delete button, share button) for whether you already have a post here."""
             has = bool(community.mine(c, lang))
-            return gr.update(visible=not has), gr.update(visible=has), gr.update(visible=has), gr.update(value="Save changes" if has else "Share")
+            return box(not has), box(has), box(has), gr.update(value="Save changes" if has else "Share")
 
         def reset_post(c, lang, key):
             """Clear the community part, only when the question or language changed: a half-written post survives everything else."""
             slug = community.shared_slug(c)
             new = f"{slug}|{lang}" if slug else ""
             if new == key:
-                return [gr.update()] * 13
-            return [new, gr.update(visible=bool(slug)), "", "", gr.update(visible=False), "", "", note, *own_post(c, lang), gr.update(visible=not slug)]
+                return [gr.skip()] * len(post_outputs)
+            return [new, box(bool(slug)), "", box(), "", "", note, *own_post(c, lang), box(not slug)]
+
+        post_outputs = [post_key, community_acc, community_view, post_editor, share_title, share_body, editor_status, write_btn, edit_btn, delete_btn, share_btn, community_none]
+
+        def opening(c):
+            """The workspace as it looks before the model starts writing, so the question streams into it."""
+            kind = dict((v, k) for k, v in interview_types)[c["type"]]
+            chosen = langs.norm(db.get_setting("code.lang", "java")) if code_langs(c["type"]) else "java"
+            label, lang = change_code_area(c["type"], chosen)
+            known = stored_statement(c)
+            saved_chat = restore_chat(c) if c.get("resume") else [[None, greeting(c)]]
+            info, hint = langs.DEBUG_HINT[chosen]
+            practice = c.get("mode") == "practice"
+            more = c.get("planned", 1) > c.get("index", 1)
+            tags = ["Practice"] if practice else [f"Problem {c['index']} of {c['planned']}"] if c.get("planned", 1) > 1 else []
+            busy = {b: gr.update(interactive=False) for b in needs_attempt}
+            return {
+                **busy, msg: gr.update(value="", interactive=False),
+                unfinished: "",
+                chat: saved_chat, feedback_acc: box(), feedback: "", feedback_next: "", interview_time: "", run_output: "", diagram_xml: "", attempt_ref: "",
+                deadline: str(c.get("deadline") or ""),  # the clock of a multi-problem interview keeps running
+                session_state: "starting", session_mode: c.get("mode", ""),
+                solution_acc: box(True), run_acc: box(c["type"] in ("coding", "lld")), canvas_acc: box(c["type"] == "system_design"),
+                problem_meta: meta_html(kind, c["difficulty"], models.label(c["model"]), *tags),
+                description: known,
+                code_label: label, code_lang: lang, code_mode: "ide" if c["type"] == "lld" and chosen == "java" else "", code: "",
+                console_tabs: gr.Tabs(selected="result" if c["type"] == "lld" else "cases"),
+                exit_btn: gr.update(visible=visible_if(practice)), review_btn: gr.update(visible="hidden"),
+                end_btn: gr.update(interactive=False, visible=visible_if(not practice)),
+                next_btn: gr.update(visible=visible_if(more and not practice), interactive=False),
+                lang_select: gr.update(value=chosen, visible=visible_if(code_langs(c["type"])), interactive=False),
+                debug_box: gr.update(value="", info=info, placeholder=hint, interactive=False),
+                tests_box: gr.update(value="", placeholder=langs.EXAMPLES[chosen]),
+                **dict(zip((solutions_tab, community_tab, problem_actions), [gr.update(visible=visible_if(practice))] * 3)),  # for studying: an interview does not show them
+                problem_tabset: gr.Tabs(selected="description"),
+            }
+
+        def ready(c, history, text, previous, key):
+            """The workspace once the attempt has begun: everything that depends on which problem this is, in one go."""
+            lang = c["lang"]
+            label, monaco, mode, debug_hint, example = lang_parts(lang, c["type"])
+            tests = db.get_problem(c["problem_id"])["tests"] if bank.slug_of(c) or lang == "java" else db.get_attempt(c["attempt_id"])["tests"] or ""
+            send, ask = chat_inputs(c)
+            head, switch = chat_panel(c)
+            panel, can_ask = problem_tabs.solutions_reset(c)
+            return {
+                **{b: gr.update(interactive=True) for b in needs_attempt}, send_btn: send, msg: ask,
+                ctx: c, chat_history: history, code: text, previous_code: previous,
+                interview_type_select: db.RANDOM, difficulty_select: db.RANDOM, topic_select: gr.update(choices=topic_choices(db.RANDOM), value=[db.RANDOM]),
+                tests_box: gr.update(value=tests, placeholder=example), debug_box: {**debug_hint, "value": "", "interactive": True},
+                end_btn: gr.update(interactive=True), next_btn: gr.update(interactive=True), review_btn: gr.update(visible=visible_if(c.get("mode") == "practice")),
+                lang_select: gr.update(value=lang, interactive=code_langs(c["type"])), code_label: label, code_lang: monaco, code_mode: mode,
+                chat_head: head, teach: switch, list_btn: list_button(c), problem_extra: problem_extras(c),
+                solutions_view: panel, solutions_btn: gr.update(visible=visible_if(can_ask)), submissions_view: problem_tabs.submissions_html(c),
+                **dict(zip(post_outputs, reset_post(c, lang, key))),
+                deadline: str(c["deadline"] or ""), session_state: "active", attempt_ref: str(c["attempt_id"]),
+                tests_btn: gr.update(visible=visible_if(not bank.slug_of(c)), interactive=True), restore_btn: gr.update(visible=visible_if(bool(bank.slug_of(c)))),
+                code_head: head_html({"sql": "SQL", "coding": "Code", "lld": "Code"}.get(c["type"], "Notes")), run_view: result_html(""),
+            }
+
+        def merged(first, then):
+            """Both sets of changes as one: a component in both keeps what the first says and the second does not."""
+            both = dict(first)
+            for part, new in then.items():
+                old = both.get(part)
+                both[part] = {**old, **new} if isinstance(old, dict) and isinstance(new, dict) and "__type__" in new else new
+            return both
+
+        def run_session(c, requirements, resume_file, key):
+            """Open the workspace for the problem in ctx, write the problem if it is new, and begin the attempt.
+            One event with as few page updates as possible: each one makes the browser redraw, and they used to add up to seconds."""
+            first, text = opening(c), stored_statement(c)
+            lang = db.get_setting("code.lang", "java")
+            if text and c.get("mode") == "practice":  # nothing to write and nobody to wait for: one update
+                yield merged(first, ready(*begin_attempt({**c, "lang": lang}, text, router), key))
+                return
+            yield first
+            for text, state in generate_problem(c, requirements, resume_file, router):
+                yield {description: text, session_state: state} if isinstance(state, str) else {description: text}
+            try:
+                started = begin_attempt({**c, "lang": lang}, text, router)
+            except Exception:
+                yield {session_state: ""}
+                raise
+            yield ready(*started, key)
+
+        def start_context(type_, difficulty, topic, is_timed, mins, count, resume_path):
+            if type_ == "resume" and not load_resume_text(resume_path):
+                raise gr.Error("Attach your resume first: a PDF, MD or TXT file under \"Your resume\".", duration=None)
+            return prepare_interview(type_, difficulty, topic, None, is_timed, mins, router, count=count)
+
+        def open_stored(message, requirements, key):
+            """A stored problem or a saved attempt, from the click to the finished workspace in one event.
+            It opens as practice; only an interview that is still running goes on as one.
+            A problem you have practised goes on with that attempt, unless a new start is asked for ("Solve again")."""
+            try:
+                asked = json.loads(message)
+                resume, problem, fresh = str(asked.get("resume") or ""), str(asked.get("problem") or ""), bool(asked.get("fresh"))
+            except (ValueError, TypeError, AttributeError):
+                raise gr.Error("That link could not be opened.", duration=None)
+            db.expire_stale()
+            attempt = db.get_attempt(int(resume)) if resume.isdigit() else None
+            try:
+                p = db.get_problem(attempt["problem_id"] if attempt else problems.problem_id(problem))
+            except ValueError:
+                p = None
+            if not p:
+                raise gr.Error("That problem is not here. It may have been deleted, or the link is wrong.", duration=None)
+            if attempt and db.ended_interview(attempt):
+                raise gr.Error("This interview has ended, so it cannot be continued. You can practice the problem from History.", duration=None)
+            if not attempt and not fresh:
+                attempt = db.last_practice(p["id"])
+            if attempt and attempt["mode"] == "interview" and attempt["status"] == "expired":
+                gr.Warning("This interview had already closed: it sat idle too long, or its time ran out. It is not graded. Your chat and code are saved, and you can carry on with it here as practice.", duration=8)
+            c = prepare_interview(p["type"], p["difficulty"], p["topic"], p["id"], False, 0, router, resume_id=attempt["id"] if attempt else None)
+            for update in run_session(c, requirements, None, key):
+                yield {**update, opened: str(asked.get("t") or "")}
+
+        FAILED = "() => window.openFailed()"
+        session_parts = [*needs_attempt, interview_type_select, difficulty_select, topic_select, unfinished, chat, feedback_acc,
+                         feedback, feedback_next, interview_time, run_output, diagram_xml, attempt_ref, opened, deadline, session_state, session_mode, solution_acc, run_acc, canvas_acc, problem_meta,
+                         description, code_label, code_lang, code_mode, code, console_tabs, exit_btn, review_btn, end_btn, next_btn, lang_select, tests_box, debug_box,
+                         solutions_tab, community_tab, problem_actions, problem_tabset, ctx, chat_history, previous_code, chat_head, teach, list_btn, problem_extra,
+                         solutions_view, solutions_btn, submissions_view, restore_btn, code_head, run_view, *post_outputs]
+
+        def launch(event):
+            """The page already shows the workspace under the loader (routing.js): it goes back if either step fails.
+            Queued: Gradio shows the error of an event outside the queue to nobody."""
+            event.failure(fn=None, js=FAILED)
+            event.success(fn=run_session, inputs=[ctx, requirements, resume_file, post_key], show_progress="hidden", outputs=session_parts).failure(fn=None, js=FAILED)
+
+        launch(start_btn.click(
+            fn=start_context,
+            inputs=[interview_type_select, difficulty_select, topic_select, timed, minutes, count_select, resume_file],
+            outputs=[ctx],
+        ))
+        launch(next_btn.click(
+            fn=partial(prepare_next, router=router),
+            inputs=[ctx, chat_history, code, previous_code, diagram_xml],
+            outputs=[ctx],
+        ))
+        code.change(fn=autosave, inputs=[code, diagram_xml, ctx], outputs=[refused], queue=False, show_progress="hidden", trigger_mode="always_last")
+        diagram_xml.change(fn=autosave, inputs=[code, diagram_xml, ctx], outputs=[refused], queue=False, show_progress="hidden", trigger_mode="always_last")
+        exit_btn.click(fn=exit_practice, inputs=[code, diagram_xml, chat_history, ctx, session_state], outputs=[session_state, refused]).then(
+            fn=None, inputs=[refused], js="(told) => { if (!told) window.goBack(); }"
+        )
+
+        teach.input(fn=set_teaching, inputs=[teach, ctx], outputs=[send_btn, msg], show_progress="hidden", queue=False)
+        review_btn.click(fn=lambda: box(True), outputs=[feedback_acc], queue=False).then(
+            fn=partial(practice_feedback, router=router), inputs=[description, code, diagram_xml, chat_history, ctx], outputs=[feedback]
+        ).then(fn=None, js="() => document.getElementById('feedback')?.scrollIntoView({ behavior: 'smooth', block: 'start' })")
+        def show_solutions(c, lang):
+            yield from problem_tabs.solutions(c, lang, router, starter_text(c, lang) if c.get("problem_id") else "", solution_judge(c, lang))
 
         def write_post(c, lang, title, body, editor_code):
             if not community.shared_slug(c):
                 return [gr.update()] * 3
             fresh = not (title or "").strip() and not (body or "").strip()  # otherwise carry on with the draft
-            return gr.update(visible=True), community.template(lang, editor_code) if fresh else gr.update(), note
+            return box(True), community.template(lang, editor_code) if fresh else gr.update(), note
 
         def edit_post(c, lang):
             post = community.mine(c, lang)
             if not post:
                 return [gr.update()] * 4
-            return gr.update(visible=True), post["title"], post["body"], note
+            return box(True), post["title"], post["body"], note
 
         def share(c, lang, title, body):
             status = community.publish(c, lang, title, body, solution_judge(c, lang))
             done = status.startswith(("Shared", "Saved"))  # a refusal keeps the editor open, with the reason beside the button
-            return [gr.update(visible=not done), note if done else status, status if done else "", community.listing(c, lang), *own_post(c, lang)]
+            if done:
+                gr.Info(status, duration=4)
+            return [box(not done), note if done else f'<span class="bad">{status}</span>', community.listing(c, lang), *own_post(c, lang)]
 
         def delete_post(c, lang):
             status = community.delete(c, lang)
-            return [status, community.listing(c, lang), "", "", *own_post(c, lang)]
+            if status:
+                gr.Info(status, duration=4)
+            return [community.listing(c, lang), "", "", *own_post(c, lang)]
 
-        post_outputs = [post_key, community_acc, community_view, share_status, post_editor, share_title, share_body, editor_status, write_btn, edit_btn, delete_btn, share_btn, community_none]
-        for event in (ctx.change, lang_select.input):
-            event(fn=reset_solutions, inputs=[ctx], outputs=[solutions_view, solutions_btn], show_progress="hidden", queue=False)
-            event(fn=reset_post, inputs=[ctx, lang_select, post_key], outputs=post_outputs, show_progress="hidden", queue=False)
-        ctx.change(fn=problem_tabs.submissions_html, inputs=[ctx], outputs=[submissions_view], show_progress="hidden", queue=False)
-        solutions_btn.click(fn=show_solutions, inputs=[ctx, lang_select], outputs=[solutions_view], show_progress="minimal")
-        community_btn.click(fn=community.listing, inputs=[ctx, lang_select], outputs=[community_view])
+        solutions_btn.click(fn=show_solutions, inputs=[ctx, lang_select], outputs=[solutions_view], show_progress="hidden")
+        community_tab.select(fn=community.listing, inputs=[ctx, lang_select], outputs=[community_view], show_progress="hidden")
         preview_go.click(fn=community.render, inputs=[share_body], outputs=[share_preview], show_progress="hidden", queue=False)
-        write_btn.click(fn=write_post, inputs=[ctx, lang_select, share_title, share_body, code], outputs=[post_editor, share_body, editor_status])
+        write_btn.click(fn=write_post, inputs=[ctx, code_lang, share_title, share_body, code], outputs=[post_editor, share_body, editor_status])
         edit_btn.click(fn=edit_post, inputs=[ctx, lang_select], outputs=[post_editor, share_title, share_body, editor_status])
-        close_btn.click(fn=lambda: gr.update(visible=False), outputs=[post_editor], queue=False)
+        close_btn.click(fn=lambda: box(), outputs=[post_editor], queue=False)
         share_btn.click(fn=share, inputs=[ctx, lang_select, share_title, share_body],
-                        outputs=[post_editor, editor_status, share_status, community_view, write_btn, edit_btn, delete_btn, share_btn])
+                        outputs=[post_editor, editor_status, community_view, write_btn, edit_btn, delete_btn, share_btn])
         delete_btn.click(fn=delete_post, inputs=[ctx, lang_select],
-                         outputs=[share_status, community_view, share_title, share_body, write_btn, edit_btn, delete_btn, share_btn])
-        save_problem_btn.click(fn=lambda c: gr.Info(saved.add_problem(c.get("problem_id"))), inputs=[ctx])
+                         outputs=[community_view, share_title, share_body, write_btn, edit_btn, delete_btn, share_btn])
+        save_problem_btn.click(fn=lambda c: gr.Info(saved.add_problem(c.get("problem_id")), duration=4), inputs=[ctx])
+        def change_language(lang, code, tests, c, history, text, key):
+            """The new draft, and the parts beside the problem that are per language: the written solutions and the community posts."""
+            changed = switch_language(lang, code, tests, c, history, text, router)
+            return autosave(code, "", c), *changed, problem_tabs.solutions_reset(c)[0], *reset_post(c, langs.norm(lang), key)
+
         reset_btn.click(fn=partial(starter_of, router=router), inputs=[ctx], outputs=[code])
+        # the menu follows the code: a change that failed, was refused or was dropped leaves both as they were (editor.js presses this:
+        # Gradio runs no .failure when the line broke). What runs the code asks code_lang, never the menu
+        menu_back = gr.Button(elem_id="menu_back", elem_classes=["offscreen"])
+        menu_back.click(fn=None, js=f"(lang, menu) => {list(langs.LANGS)}.includes(lang) ? lang : menu", inputs=[code_lang, lang_select], outputs=[lang_select])
         lang_select.input(
-            fn=partial(switch_language, router=router),
-            inputs=[lang_select, code, tests_box, ctx, chat_history, description],
-            outputs=[ctx, code, previous_code, tests_box, code_label, code_lang, code_mode, debug_box, chat_history, lang_select],
-        )
+            fn=change_language, inputs=[lang_select, code, tests_box, ctx, chat_history, description, post_key], show_progress="hidden",
+            outputs=[refused, ctx, code, previous_code, tests_box, code_label, code_lang, code_mode, debug_box, chat_history, solutions_view, *post_outputs],
+        ).then(fn=community.listing, inputs=[ctx, lang_select], outputs=[community_view], show_progress="hidden")
         format_btn.click(fn=None, js="() => window.formatCode && window.formatCode()")
         def show_result():
-            return gr.Tabs(selected="result")
+            """The Result tab, without the last result: it would look like the answer to this run."""
+            return gr.Tabs(selected="result"), RUNNING
 
-        submit_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=submit_solution, inputs=[code, tests_box, ctx, lang_select], outputs=[run_output]).then(
-            fn=problem_tabs.submissions_html, inputs=[ctx], outputs=[submissions_view], show_progress="hidden").then(
-            fn=leave_if_solved, inputs=[run_output, code, diagram_xml, chat_history, ctx], outputs=[session_state]
-        ).then(fn=None, inputs=[session_state], js="(s) => { if (s === '') setTimeout(() => window.goBack(), 1800); }")
-        tests_box.change(fn=remember_tests, inputs=[tests_box, ctx])
-        run_output.change(fn=result_html, inputs=[run_output], outputs=[run_view])
+        def restore_tests(c):
+            slug = bank.slug_of(c)
+            return bank.visible_tests(bank.get(slug)) if slug else gr.skip()
+
+        draw = {"fn": result_html, "inputs": [run_output], "outputs": [run_view], "show_progress": "hidden"}
+        check = {"fn": autosave, "inputs": [code, diagram_xml, ctx], "outputs": [refused], "queue": False, "show_progress": "hidden"}  # says so when nothing is saved any more
+        restore_btn.click(fn=restore_tests, inputs=[ctx], outputs=[tests_box], show_progress="hidden")
+
+        submit_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=submit_solution, inputs=[code, tests_box, ctx, code_lang], outputs=[run_output]).then(**draw).then(
+            fn=problem_tabs.submissions_html, inputs=[ctx], outputs=[submissions_view], show_progress="hidden").then(**check)
+        tests_box.change(fn=remember_tests, inputs=[tests_box, ctx], outputs=[refused], show_progress="hidden")
         if workspace.local():
             for button, app_name in ((vscode_btn, "VS Code"), (idea_btn, "IntelliJ")):
-                button.click(fn=show_result, outputs=[console_tabs]).then(fn=partial(workspace.open_in, app_name), inputs=[template, description, code, ctx], outputs=[run_output])
-            pull_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=workspace.pull, inputs=[template, code, ctx], outputs=[code, run_output])
+                button.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=partial(workspace.open_in, app_name), inputs=[template, description, code, ctx], outputs=[run_output]).then(**draw)
+            pull_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=workspace.pull, inputs=[template, code, ctx], outputs=[code, run_output]).then(**draw)
         else:
-            download_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=workspace.download, inputs=[template, description, code, ctx], outputs=[run_output, download_url]).then(
+            download_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=workspace.download, inputs=[template, description, code, ctx], outputs=[run_output, download_url]).then(**draw).then(
                 fn=None, inputs=[download_url], js="(u) => { if (u) { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); } }")
-            upload_btn.upload(fn=show_result, outputs=[console_tabs]).then(fn=workspace.pull_zip, inputs=[upload_btn, template, code, ctx], outputs=[code, run_output])
+            upload_btn.upload(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=workspace.pull_zip, inputs=[upload_btn, template, code, ctx], outputs=[code, run_output]).then(**draw)
 
-        compile_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=runlang.compile_code, inputs=[code, lang_select], outputs=[run_output])
-        play_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=runlang.run_project, inputs=[code, lang_select], outputs=[run_output])
-        run_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=run_solution, inputs=[code, tests_box, ctx, lang_select], outputs=[run_output])
-        debug_btn.click(fn=show_result, outputs=[console_tabs]).then(fn=runlang.debug, inputs=[code, debug_box, lang_select], outputs=[run_output])
-        writing_tests = tests_btn.click(fn=partial(generate_tests, router=router), inputs=[description, code, tests_box, ctx, lang_select], outputs=[tests_box, run_output])
+        compile_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=runlang.compile_code, inputs=[code, code_lang], outputs=[run_output]).then(**draw)
+        play_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=runlang.run_project, inputs=[code, code_lang], outputs=[run_output]).then(**draw)
+        run_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=run_solution, inputs=[code, tests_box, ctx, code_lang], outputs=[run_output]).then(**draw).then(**check)
+        debug_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=runlang.debug, inputs=[code, debug_box, code_lang], outputs=[run_output]).then(**draw)
+        writing_tests = tests_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=partial(generate_tests, router=router), inputs=[description, code, tests_box, ctx, code_lang], outputs=[tests_box, run_output])
+        writing_tests.then(**draw)
 
-        graded = end_btn.click(fn=lambda: "grading", outputs=[session_state], queue=False).then(
-            fn=lambda x: add_candidate_message("Let's stop here.", x), inputs=[chat], outputs=[chat]
-        ).success(
-            fn=add_interviewer_message(fixed_messages["end"]),
-            inputs=[chat],
-            outputs=[chat],
-        ).success(fn=tts.read_last_message, inputs=[chat], outputs=[audio_output]).success(
-            fn=lambda: (gr.update(interactive=False), gr.update(interactive=False), ""),
-            outputs=[end_btn, audio_input, deadline],
-        ).success(
-            fn=lambda: (gr.update(visible=True)),
-            outputs=[feedback_acc],
-        ).success(
-            fn=partial(finish_interview, router=router), inputs=[description, code, previous_code, chat_history, ctx, diagram_xml], outputs=[feedback]
-        )
-        graded.success(fn=get_duration_string, inputs=[start_time], outputs=[interview_time])
-        graded.then(fn=lambda: "finished", outputs=[session_state])
+        def grade(description, code, previous_code, chat_history, shown, c, diagram):
+            """The end of an interview: everything is closed in one update, then the review is written, then the score and what to do next."""
+            wrote = c.get("planned", 1) > 1 or with_diagram(code, diagram) != previous_code or any(m["role"] == "user" for m in chat_history)
+            shown = add_interviewer_message(fixed_messages["end"] if wrote else "Interview over.")(add_candidate_message("Let's stop here.", shown))
+            closed = {chat: shown, deadline: "", feedback_acc: box(True), next_btn: gr.update(interactive=False), end_btn: gr.update(interactive=False),
+                      **{b: gr.update(interactive=False) for b in (*needs_attempt, lang_select)}}
+            text = "Reading your chat and code..."
+            yield {**closed, session_state: "grading", feedback: text}
+            try:
+                for text in finish_interview(description, code, previous_code, chat_history, c, diagram, router=router):
+                    yield {feedback: text}
+            except Exception:  # the state has to become "finished" whatever happens, or the page waits for ever
+                logging.getLogger(__name__).exception("grading failed")
+                text = "**Grading failed**, so this attempt has no score. Your chat and code are saved in History."
+            if c.get("deadline") and time.time() >= c["deadline"] - 1:  # the clock pressed the button, maybe with another page on screen
+                gr.Info('Time is up. Your interview has ended. <a href="#session">See the result</a>', duration=None)
+            score, pid = db.get_attempt(c["attempt_id"])["score"], c["problem_id"]
+            # all of it once more: on a busy computer the pieces arrive together, and Gradio then drops some of the earlier ones
+            yield {**closed, session_state: "finished", feedback: text, interview_time: (f"### {score:g} out of 5\n\n" if score else "") + get_duration_string(c), msg: gr.update(interactive=False, placeholder="This interview is over."),
+                   feedback_next: f'<div class="page page-acts"><a class="primary" href="#interview">New interview</a><a class="secondary" href="/problem/{pid}">Practice this problem</a><a class="quiet" href="#history/{pid}">See it in History</a></div>'}
+
+        end_btn.click(fn=grade, inputs=[description, code, previous_code, chat_history, chat, ctx, diagram_xml], show_progress="hidden",
+                      outputs=[session_state, chat, deadline, feedback_acc, feedback, feedback_next, interview_time, next_btn, end_btn, lang_select, *needs_attempt])
 
         def add_typed_message(text, chat):
+            """Send stays shut until the answer is there: a second message in between used to vanish. What is typed meanwhile stays in the box."""
             if not text or not text.strip():
-                return "", chat
-            return "", chat + [[fence_code(text.strip()), None]]
+                return "", chat, gr.skip()
+            return "", chat + [[fence_code(text.strip()), None]], gr.update(interactive=False)
 
         replies = []
         for trigger in (msg.submit, send_btn.click):
-            replies.append(trigger(fn=add_typed_message, inputs=[msg, chat], outputs=[msg, chat]).then(
-                fn=send_request_partial,
+            answer = trigger(fn=add_typed_message, inputs=[msg, chat], outputs=[msg, chat, send_btn]).then(
+                fn=reply,
                 inputs=[code, previous_code, chat_history, chat, ctx, diagram_xml],
-                outputs=[chat_history, chat, previous_code, audio_output],
-            ))
-        start_btn.click(fn=None, cancels=[*replies, writing_tests])  # not generating: it would race the run this click starts
-
-        hidden_text = gr.State("")
-        is_transcribing = gr.State(False)
-
-        audio_input.stream(
-            stt.process_audio_chunk,
-            inputs=[audio_input, audio_buffer],
-            outputs=[audio_buffer, audio_to_transcribe],
-        ).success(fn=lambda: True, outputs=[is_transcribing]).success(
-            fn=stt.transcribe_audio, inputs=[audio_to_transcribe, hidden_text], outputs=[hidden_text]
-        ).success(
-            fn=stt.add_to_chat, inputs=[hidden_text, chat], outputs=[chat]
-        ).success(
-            fn=lambda: False, outputs=[is_transcribing]
-        )
-
-        # We need to wait until the last chunk of audio is transcribed before sending the request
-        # I didn't find a native way of gradio to handle this, and used a workaround
-        WAIT_TIME = 3
-        TIME_STEP = 0.3
-        STEPS = int(WAIT_TIME / TIME_STEP)
-
-        stop_audio_recording = audio_input.stop_recording(fn=lambda: gr.update(visible=False), outputs=[audio_input])
-        for _ in range(STEPS):
-            stop_audio_recording = stop_audio_recording.success(fn=lambda x: time.sleep(TIME_STEP) if x else None, inputs=[is_transcribing])
-
-        stop_audio_recording.success(
-            fn=send_request_partial,
-            inputs=[code, previous_code, chat_history, chat, ctx, diagram_xml],
-            outputs=[chat_history, chat, previous_code, audio_output],
-            show_progress="full",
-        ).then(fn=lambda: (np.array([], dtype=np.int16), "", False), outputs=[audio_buffer, hidden_text, is_transcribing]).then(
-            fn=lambda: gr.update(visible=True), outputs=[audio_input]
+                outputs=[chat_history, chat, previous_code, speech],
+            )
+            replies.append(answer)
+            answer.failure(fn=None, js="() => ({ __type__: 'update', interactive: true })", outputs=[send_btn])  # .then does not run when the server broke down
+            answer.then(fn=lambda c, s, code, xml: (chat_inputs(c)[0] if s == "active" else gr.skip(), autosave(code, xml, c)), inputs=[ctx, session_state, code, diagram_xml], outputs=[send_btn, refused], show_progress="hidden", queue=False)
+        voice_go.click(
+            fn=partial(voice.on_call, router=router), inputs=[voice_in, code, previous_code, chat_history, chat, ctx, diagram_xml],
+            outputs=[voice_out, chat_history, chat, previous_code], show_progress="hidden",
         )
 
         # "Start" on a Plan task lands here: fill in the form, leave the Generate click to the user
@@ -1347,63 +1359,28 @@ def get_problem_solving_ui(
             try:
                 type_, difficulty, topic = json.loads(json.loads(message)["key"])
             except (ValueError, KeyError, TypeError):
-                return [gr.update()] * 6
-            return (None, gr.update(value=type_, interactive=True), gr.update(value=difficulty, interactive=True),
-                    gr.update(choices=topic_choices(type_), value=[topic], interactive=True), gr.update(value="Generate a problem"), HOME_HEADING)
+                return [gr.update()] * 3
+            return type_, difficulty, gr.update(choices=topic_choices(type_), value=[topic])
 
-        pick_go.click(fn=prefill, inputs=[pick], outputs=[replay_id, interview_type_select, difficulty_select, topic_select, start_btn, hi_markdown])
+        pick_go.click(fn=prefill, inputs=[pick], outputs=[interview_type_select, difficulty_select, topic_select])
 
         interview_type_select.input(
             fn=lambda x: gr.update(choices=topic_choices(x), value=[db.RANDOM]), inputs=[interview_type_select], outputs=[topic_select]
         )
 
-        stored_outputs = [replay_id, resume_id, interview_type_select, difficulty_select, topic_select, start_btn, hi_markdown]
-
-        def stored(retry_id: str, resume: str):
-            """A stored problem (retry) or an unfinished attempt (resume) opens as practice, never as an interview."""
-            db.expire_stale()
-            attempt = db.get_attempt(int(resume)) if resume.isdigit() else None
-            p = db.get_problem(attempt["problem_id"] if attempt else int(retry_id)) if attempt or retry_id.isdigit() else None
-            if not p:
-                return None, None, gr.update(), gr.update(), gr.update(), gr.update(), gr.update()
-            return (
-                p["id"],
-                attempt["id"] if attempt else None,
-                gr.update(value=p["type"], interactive=False),
-                gr.update(value=p["difficulty"], interactive=False),
-                gr.update(choices=[p["topic"]], value=[p["topic"]], interactive=False),
-                gr.update(value="Resume as practice" if attempt else "Practice this problem"),
-                gr.update(value=f"### {'Resuming' if attempt else 'Practising'} #{p['id']}: {p['title']}"),
-            )
-
-        def load_retry(request: gr.Request):
-            return stored(request.query_params.get("retry", ""), request.query_params.get("resume", ""))
-
-        # Practice means start now: press the button for the user, and drop the query so a refresh doesn't start another attempt.
-        # A tab opened from another page (?back=problems) remembers where Save and exit should lead.
-        demo.load(fn=load_retry, outputs=stored_outputs).then(
-            fn=None,
-            js="""() => {
-                const q = new URLSearchParams(location.search);
-                if (!q.has("retry") && !q.has("resume")) return;
-                if (q.get("back")) sessionStorage.setItem("practiceReturn", JSON.stringify({ hash: "#" + q.get("back") }));
-                history.replaceState(null, "", location.pathname + "#interview");
-                window.pressStart();
-            }""",
-        )
-
-        # the same thing from inside the page (Solve, Practice, Resume): no reload, so the page you left stays exactly as it was
+        # an own choice replaces Random, and Random replaces everything else. Done with the tags' own x: a value set from here empties the field.
+        topic_select.change(fn=None, inputs=[topic_select], js="""(v) => {
+            if (v.length < 2 || !v.includes(%(r)s)) return;
+            const last = v[v.length - 1] === %(r)s, tag = [...document.querySelectorAll('#topic_select .token')].find((t) => (t.textContent.trim() === 'Random') !== last);
+            tag?.querySelector('.token-remove')?.click();
+        }""" % {"r": json.dumps(db.RANDOM)})
+        demo.load(fn=unfinished_html, outputs=[unfinished], show_progress="hidden")
+        # Solve, Practice, Resume, a link to a problem, a reload: routing.js asks for the problem here
         practice_box = gr.Textbox(show_label=False, container=False, elem_id="practice_bridge", elem_classes=["offscreen"])
         practice_go = gr.Button(elem_id="practice_bridge_go", elem_classes=["offscreen"])
+        practice_go.click(open_stored, inputs=[practice_box, requirements, post_key], outputs=session_parts, show_progress="hidden", trigger_mode="always_last").failure(fn=None, js=FAILED)
+        for way in (start_btn, next_btn, practice_go):  # an answer still being written belongs to the problem that is being left
+            way.click(fn=None, cancels=[*replies, writing_tests])
 
-        def open_stored(message):
-            try:
-                m = json.loads(message)
-                return stored(str(m.get("retry") or ""), str(m.get("resume") or ""))
-            except (ValueError, TypeError, AttributeError):
-                return [gr.update()] * 7
-
-        practice_go.click(open_stored, inputs=[practice_box], outputs=stored_outputs).then(fn=None, js="() => window.pressStart()")
-
-        timed.change(fn=lambda x: (gr.update(visible=x), gr.update(visible=x), gr.update(visible=x)), inputs=[timed], outputs=[minutes, timed_note, count_select])
+        timed.change(fn=lambda x: (gr.update(visible=visible_if(x)), gr.update(visible=visible_if(x)), gr.update(visible=visible_if(x))), inputs=[timed], outputs=[minutes, timed_note, count_select])
     return problem_tab

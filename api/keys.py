@@ -28,7 +28,7 @@ def _box() -> MultiFernet:
     try:
         return MultiFernet([Fernet(k) for k in keys])
     except ValueError:  # none set, or one is not a Fernet key
-        raise APIError("This site cannot store API keys yet: its owner has to set KEY_ENCRYPTION_KEYS (python -m api.keys new).")
+        raise APIError("This site cannot store API keys yet. Ask its owner to switch it on.")
 
 
 def _open(row: dict) -> str:
@@ -44,15 +44,20 @@ def _seal(uid: int, provider: str, key: str) -> str:
     return _box().encrypt(f"{uid}:{provider}\n{key}".encode()).decode()
 
 
-def save(uid: int, provider: str, key: str) -> None:
+def save(uid: int, provider: str, key: str) -> float:
+    """Returns when it was added: with that, remove() finds this key again."""
     key = (key or "").strip()
     if not 8 <= len(key) <= 400 or not key.isascii() or any(c.isspace() for c in key):
         raise APIError("That does not look like an API key.")
-    db.execute("INSERT OR REPLACE INTO llm_keys VALUES (?, ?, ?, ?, ?)", uid, provider, _seal(uid, provider, key), key[-4:], time.time(), shared=True)
+    added = time.time()
+    db.execute("INSERT OR REPLACE INTO llm_keys VALUES (?, ?, ?, ?, ?)", uid, provider, _seal(uid, provider, key), key[-4:], added, shared=True)
+    return added
 
 
-def remove(uid: int, provider: str) -> None:
-    db.execute("DELETE FROM llm_keys WHERE user_id = ? AND provider = ?", uid, provider, shared=True)
+def remove(uid: int, provider: str, added: float) -> bool:
+    """Remove this key, not one saved in its place since. False: it was already gone."""
+    with db.connect(shared=True) as con:
+        return bool(con.execute("DELETE FROM llm_keys WHERE user_id = ? AND provider = ? AND added = ?", (uid, provider, added)).rowcount)
 
 
 def get(uid: int, provider: str) -> str:
@@ -61,9 +66,9 @@ def get(uid: int, provider: str) -> str:
 
 
 def saved(uid: int) -> list:
-    """[{provider, tail, ok}] for the settings page. Never the key itself."""
+    """[{provider, tail, ok, added}] for the settings page. Never the key itself."""
     rows = db.query("SELECT * FROM llm_keys WHERE user_id = ? ORDER BY added", uid, shared=True)
-    return [{"provider": r["provider"], "tail": r["tail"], "ok": bool(_open(r))} for r in rows]
+    return [{"provider": r["provider"], "tail": r["tail"], "ok": bool(_open(r)), "added": r["added"]} for r in rows]
 
 
 def rekey() -> tuple:

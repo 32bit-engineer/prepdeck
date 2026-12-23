@@ -1,5 +1,7 @@
 import base64
+import subprocess
 import sys
+import tempfile
 import threading
 from http.server import ThreadingHTTPServer
 from pathlib import Path
@@ -7,7 +9,7 @@ from pathlib import Path
 import httpx
 import pytest
 
-from api import runner
+from api import runlang, runner
 from sandbox import server
 
 PY = sys.executable
@@ -106,7 +108,7 @@ def test_the_app_ignores_file_names_in_a_reply_that_point_outside_its_folder(mon
     good = {"data": base64.b64encode(b"fine").decode(), "exec": False}
     evil = {"data": base64.b64encode(b"owned").decode(), "exec": False}
     reply = httpx.Response(200, json={"status": 0, "output": "", "files": {"ok.txt": good, "../outside.txt": evil, "/tmp/abs-outside.txt": evil}})
-    monkeypatch.setattr(runner.httpx, "post", lambda *a, **k: reply)
+    monkeypatch.setattr(runner.httpx.Client, "post", lambda *a, **k: reply)
     d = tmp_path / "job"
     d.mkdir()
     runner._exec(["true"], str(d), 5)
@@ -205,3 +207,60 @@ def test_a_failed_run_still_frees_the_users_slot(monkeypatch, tmp_path):
     assert "not reachable" in runner._exec(["true"], str(tmp_path), 5)[1]
     assert "not reachable" in runner._exec(["true"], str(tmp_path), 5)[1]  # not "still running"
     users.current.reset(tok)
+
+
+def test_the_sandbox_can_be_reached_through_a_socket_file_instead_of_a_network(tmp_path, monkeypatch):
+    monkeypatch.setattr(server, "TOKEN", "t0ken")
+    monkeypatch.setattr(server, "WORK", str(tmp_path))
+    monkeypatch.setenv("SANDBOX_TOKEN", "t0ken")
+    with tempfile.TemporaryDirectory(dir="/tmp") as short:  # a socket's path may only be about 100 characters
+        path = f"{short}/s.sock"
+        Path(path).touch()  # what the previous start left behind
+        httpd = server.UnixServer(path, server.Handler)
+        threading.Thread(target=httpd.serve_forever, daemon=True).start()
+        monkeypatch.setenv("SANDBOX_URL", f"unix:{path}")
+        job = tmp_path / "job"
+        job.mkdir()
+        assert runner._exec([PY, "-c", "print('no network needed')"], str(job), 10) == (0, "no network needed\n")
+        monkeypatch.setenv("SANDBOX_TOKEN", "wrong")
+        assert runner._exec([PY, "-c", "print(1)"], str(job), 10)[0] == -1
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_the_sandbox_container_has_no_network_and_none_of_the_apps_folders():
+    text = (Path(__file__).parent.parent / "docker-compose.yml").read_text()
+    box = text[text.index("\n  sandbox:\n"):text.index("\n  caddy:\n")]
+    assert "network_mode: none" in box and "read_only: true" in box and "cap_drop: [ALL]" in box
+    assert "env_file" not in box and "./data" not in box and ".env:" not in box
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="sandbox-exec is macOS only")
+def test_a_compiled_program_cannot_read_the_apps_files_or_signal_other_processes(monkeypatch):
+    monkeypatch.delenv("SANDBOX_URL", raising=False)
+    victim = subprocess.Popen([PY, "-c", "import time; time.sleep(30)"])
+    repo = Path(__file__).resolve().parent.parent
+    try:
+        out = runlang.run_project("""// File: main.c
+#include <stdio.h>
+#include <signal.h>
+int main(void) {
+    const char *p[] = {"%s/.env.example", "%s/app.py", "/private/etc/hosts", "/Library/Keychains/System.keychain"};
+    for (int i = 0; i < 4; i++) printf("file %%d %%s\\n", i, fopen(p[i], "r") ? "LEAK" : "denied");
+    printf("signal %%s\\n", kill(%d, 0) == 0 ? "LEAK" : "denied");
+    return 0;
+}
+""" % (repo, repo, victim.pid), "c")
+    finally:
+        victim.kill()
+    assert out.count("denied") == 5 and "LEAK" not in out, out
+
+
+def test_no_code_runs_unprotected_unless_the_owner_says_so(monkeypatch):
+    monkeypatch.delenv("SANDBOX_URL", raising=False)
+    monkeypatch.delenv("ALLOW_CODE_RUN", raising=False)
+    monkeypatch.setenv("GRADIO_SERVER_NAME", "127.0.0.1")
+    monkeypatch.setattr(runner.shutil, "which", lambda name: None)  # as on Linux
+    assert "no sandbox" in runner.unavailable_exposed()
+    monkeypatch.setenv("ALLOW_CODE_RUN", "1")
+    assert runner.unavailable_exposed() == ""

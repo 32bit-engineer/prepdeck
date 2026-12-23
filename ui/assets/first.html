@@ -1,0 +1,16 @@
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+html { --bg0: #0f100d; --bar1: #bccf74; --bar2: #e88f73; --word: #a5a699; background: var(--bg0); }
+html[data-theme=light] { --bg0: #f4f2ea; --bar1: #55691f; --bar2: #c2553a; --word: #62645a; }
+.load { position: fixed; z-index: 15; inset: 0 0 0 var(--sidebar, 0); display: none; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; background: var(--bg0); color: var(--word); font: 400 0.8125rem Inter, system-ui, sans-serif; }
+.load:is([data-on], [data-blank]) { display: flex; } .load[data-blank]:not([data-on]) > * { visibility: hidden; }
+.gradio-container > .main > [data-testid=status-tracker]:has(> .loading) { visibility: hidden !important; }  /* Gradio's own start screen; its error text stays */
+.load b { display: flex; align-items: flex-end; gap: 4px; height: 28px; }
+.load i { width: 5px; height: 100%; border-radius: 3px; background: var(--bar1); transform-origin: bottom; animation: bars .9s ease-in-out infinite alternate; }
+.load i:nth-child(2) { animation-delay: .15s; } .load i:nth-child(3) { animation-delay: .3s; background: var(--bar2); }
+.load span { opacity: 0; animation: word 0s 2s forwards; } .load[data-say] span { opacity: 1; animation: none; }
+@keyframes bars { from { transform: scaleY(.4); } } @keyframes word { to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .load i { animation: none; } .load span { opacity: 1; animation: none; } }
+</style>
+<script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch { document.documentElement.dataset.theme = "dark"; }</script>

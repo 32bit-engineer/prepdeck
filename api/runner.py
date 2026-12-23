@@ -1,7 +1,7 @@
 """Compile, test and debug the candidate's Java code locally.
 
 Test cases are one per line: `twoSum(new int[]{2,7}, 9) => new int[]{0,1}`. Both sides are Java; the left is called on a new Solution().
-On macOS everything runs under sandbox-exec: no network, no reading /Users (so no .env), writes only to a temp dir."""
+On macOS everything runs under sandbox-exec: nothing is allowed except the toolchain and the run's own temp dir (see MAC_PROFILE)."""
 
 import base64
 import json
@@ -33,10 +33,12 @@ def sandbox_url() -> str:
 
 
 def unavailable_exposed() -> str:
-    """Code from the editor runs on this machine, so it is off when the app can be reached from elsewhere (any language),
-    unless SANDBOX_URL points at the sandbox service, which runs it somewhere that holds nothing of ours."""
+    """Code from the editor runs on this machine, so it is off when the app can be reached from elsewhere (any language) or when this system has
+    no sandbox to run it in, unless SANDBOX_URL points at the sandbox service, which runs it somewhere that holds nothing of ours."""
     if sandbox_url():
         return ""
+    if not shutil.which("sandbox-exec") and os.getenv("ALLOW_CODE_RUN") != "1":
+        return "Running code is off because this system has no sandbox for it, so it could read your keys and files. Use ./start.sh --docker, or set ALLOW_CODE_RUN=1 in .env to run it unprotected."
     if os.getenv("GRADIO_SERVER_NAME", "127.0.0.1") not in ("127.0.0.1", "localhost") and os.getenv("ALLOW_CODE_RUN") != "1":
         return "Running code is off because the app is exposed beyond localhost. Set ALLOW_CODE_RUN=1 in .env if you trust everyone who can open it."
     return ""
@@ -92,11 +94,12 @@ def _send(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
             if total > MAX_SEND:
                 return -1, "Your code is too large to run here."
             files[str(path.relative_to(base))] = {"data": base64.b64encode(data).decode(), "exec": os.access(path, os.X_OK)}
+    url, transport = sandbox_url(), None
+    if url.startswith("unix:"):  # a socket file shared with the sandbox container, which then needs no network at all
+        url, transport = "http://sandbox", httpx.HTTPTransport(uds=url[5:])
     try:
-        reply = httpx.post(
-            sandbox_url() + "/run", json={"cmd": cmd, "timeout": timeout, "files": files},
-            headers={"X-Sandbox-Token": os.getenv("SANDBOX_TOKEN", "")}, timeout=httpx.Timeout(timeout + 25, connect=5),
-        )
+        with httpx.Client(transport=transport, timeout=httpx.Timeout(timeout + 25, connect=5)) as client:
+            reply = client.post(url + "/run", json={"cmd": cmd, "timeout": timeout, "files": files}, headers={"X-Sandbox-Token": os.getenv("SANDBOX_TOKEN", "")})
     except httpx.HTTPError:
         return -1, "The code runner is not reachable right now. Try again in a moment."
     if reply.status_code == 503:
@@ -114,18 +117,40 @@ def _send(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
     return int(result["status"]), str(result["output"])
 
 
+# What a toolchain needs from macOS itself. Everything else is refused: other people's and other programs' files, the network, the clipboard,
+# the keychain, scripting or signalling other apps.
+# shortcut: macOS has no rule against reading the environment another process of yours was started with (KERN_PROCARGS2). The keys in .env are not
+# in there (they are loaded after the start), but ones exported in a shell are; the Docker sandbox has no such gap.
+MAC_PROFILE = """(version 1)(deny default)
+(allow process-fork)(allow process-exec)
+(allow signal (target same-sandbox))(allow process-info* (target same-sandbox))
+(allow sysctl-read)
+(allow file-read-metadata)
+(allow file-read* (literal "/") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/System") (subpath "/Library/Developer") (subpath "/Library/Java")
+  (subpath "/Library/Apple") (subpath "/Applications/Xcode.app") (subpath "/opt/homebrew/Cellar") (subpath "/opt/homebrew/opt") (subpath "/opt/homebrew/lib")
+  (subpath "/private/var/db/timezone") (subpath "/private/var/db/dyld") (literal "/private/var/select/sh") (literal "/private/var/db/xcode_select_link")
+  (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom"))
+(deny file-read* (subpath "/System/Volumes/Data"))
+(allow file-write* (literal "/dev/null"))
+"""
+
+
+def _mac_profile(program: str, cwd: str) -> str:
+    """sandbox-exec rules for one run: MAC_PROFILE, plus the run's own folder and the toolchain when it is installed somewhere else."""
+    q = lambda p: json.dumps(os.path.realpath(p))
+    extra = ""
+    if os.path.isabs(program) or "/" not in program:  # not ./run: a compiled program has no toolchain, and its folder is allowed below
+        home = Path(os.path.realpath(shutil.which(program) or program)).parent.parent
+        if len(home.parts) > 3:  # a JDK or an interpreter's own folder, never / or a home folder
+            extra = f"(allow file-read* (subpath {q(str(home))}))"
+    return MAC_PROFILE + extra + f"(allow file-read* file-write* (subpath {q(cwd)}))"
+
+
 def _exec(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
     if sandbox_url():
         return _exec_remote(cmd, cwd, timeout)
     if shutil.which("sandbox-exec"):
-        q = lambda p: json.dumps(os.path.realpath(p))
-        program = cmd[0] if os.path.isabs(cmd[0]) else shutil.which(cmd[0]) or cmd[0]
-        jdk = Path(os.path.realpath(program)).parent.parent  # the toolchain being run (a JDK, an interpreter, a compiler): it must stay readable
-        profile = (
-            "(version 1)(allow default)(deny network*)"
-            f'(deny file-write*)(allow file-write* (subpath {q(cwd)}) (literal "/dev/null"))'
-            f'(deny file-read* (subpath "/Users"))(allow file-read* (subpath {q(cwd)}) (subpath {q(str(jdk))}))'
-        )
+        profile = _mac_profile(cmd[0], cwd)
         cmd = ["sandbox-exec", "-p", profile] + cmd
     env = {"PATH": os.environ.get("PATH", ""), "HOME": cwd, "TMPDIR": cwd}  # no API keys in the child's environment; compilers write temp files to TMPDIR
     # shortcut: output is spooled to disk and only truncated afterwards; cap while reading if print floods become a problem
@@ -302,6 +327,8 @@ def _build_and_run(code: str, main_class: str = "", main_source: str = "", args:
         files.append(f"{main_class}.java")
         status, out = _exec(["javac", "-J-XX:-UsePerfData", "-g", "-encoding", "utf-8"] + files, d, COMPILE_TIMEOUT)
         if status != 0:
+            if re.search(r"cannot access Solution|symbol: +class Solution\b", out):  # nothing of ours in the message: the file it names is not the user's
+                return "Compilation failed\n\nThere is no class named Solution. Reset code brings the starter back."
             what = {"RunTests": "one of your test cases", "RunBank": "the test runner (keep the class name Solution and the method name)"}.get(main_class, "your debug statements")
             return f"Your code compiles, but {what} doesn't\n\n" + out
         _, out = _exec(["java", "-XX:-UsePerfData", "-Xmx256m", "-cp", ".", main_class, *args], d, RUN_TIMEOUT)
@@ -316,8 +343,8 @@ def parse_tests(text: str) -> List[Tuple[str, str]]:
     tests = []
     for line in text.splitlines():
         line = line.strip().strip("`").strip()
-        if line.endswith(SEP.rstrip()) and not line.endswith("=>=>"):
-            line += " "  # "call =>" with the expected value still empty: keep it so Run tests can say so
+        if line.endswith(SEP.strip()) and not line.endswith("=>=>"):
+            line = line[:-2].rstrip() + SEP  # "call =>" with the expected value still empty: keep it so Run tests can say so
         if SEP in line and not line.startswith(("//", "#")):
             call, expected = line.split(SEP, 1)
             call = re.sub(r"^(?:\d+[.)]\s*|[-*]\s+)", "", call).strip().strip("`")
@@ -328,7 +355,7 @@ def parse_tests(text: str) -> List[Tuple[str, str]]:
 def run_tests(code: str, tests_text: str) -> str:
     tests = parse_tests(tests_text)
     if not tests:
-        return "No test cases. Click 'Generate test cases', or write one per line like:\ntwoSum(new int[]{2,7}, 9) => new int[]{0,1}"
+        return "No test cases. Click 'Generate tests', or write one per line like:\ntwoSum(new int[]{2,7}, 9) => new int[]{0,1}"
     checks = "\n".join(
         f"        check({i}, {json.dumps(call)}, () -> new Solution().{call}, () -> {expected});" for i, (call, expected) in enumerate(tests, 1)
     )

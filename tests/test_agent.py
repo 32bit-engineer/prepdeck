@@ -155,7 +155,7 @@ def run_turn(ctx, provider, monkeypatch):
     calls = []
     monkeypatch.setattr(coding.agent, "chat", lambda llm, history, tools, code=None: calls.append(set(tools)) or iter(["Fine. Complexity?"]))
     history = [{"role": "system", "content": "You are an interviewer."}]
-    for history, display, _, _ in coding.send_and_record("code", "", history, [["my idea", None]], ctx, router=Router(provider), tts=None, silent=True):
+    for history, display, _ in coding.send_and_record("code", "", history, [["my idea", None]], ctx, router=Router(provider)):
         pass
     return calls, history
 

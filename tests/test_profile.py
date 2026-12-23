@@ -4,7 +4,7 @@ import pytest
 from PIL import Image
 
 from api import auth, db, users
-from ui import community, profile
+from ui import achievements, admin, community, profile
 
 
 @pytest.fixture(autouse=True)
@@ -55,11 +55,43 @@ def test_others_see_what_you_solved_but_never_your_code_email_or_private_problem
 
 
 def test_saving_your_profile():
-    assert profile.save("alice1", "I like <b>graphs</b>").startswith("Saved")
+    assert profile.save("alice1", "I like <b>graphs</b>", github="https://github.com/alice?tab=x", linkedin="www.linkedin.com/in/al-ice/") == {}
     out = profile.page("alice1")
     assert "I like &lt;b&gt;graphs" in out
-    assert "taken" in profile.save("bob2", "changed") and "changed" not in profile.page("alice1")
-    assert "300" in profile.save("alice1", "x" * 301)
+    assert 'href="https://github.com/alice"' in out and "/in/al-ice" in out  # a pasted address is fine
+    assert "taken" in profile.save("bob2", "changed")["username"] and "changed" not in profile.page("alice1")
+    wrong = profile.save("alice1", "x" * 301, name="W" * 80, github="javascript:alert(1)", skills="ok, " + "y" * 40)
+    assert set(wrong) == {"about", "name", "github", "skills"} and "300" in wrong["about"]
+
+
+def grade(user, type_, title, *scores):
+    token = users.current.set(user)
+    try:
+        pid = db.add_problem(type_, "T", "Medium", f"## {title}", "", "m")
+        for s in scores:
+            db.finish_attempt(db.add_attempt(pid, "m"), "feedback", s)
+    finally:
+        users.current.reset(token)
+
+
+def test_your_rounds_are_yours_alone():
+    grade(1, "lld", "Parking lot", 2, 5), grade(1, "coding", "Merge", 4)
+    grade(2, "lld", "Secret grade", 1)
+    mine = profile.page("alice1")
+    assert "Rounds" in mine and "Last scores: 2, 5" in mine and "<u>3.5</u>" in mine and "Getting there" in mine and "Parking lot" in mine and "Not tried" in mine
+    theirs = profile.page("bob2")
+    assert "Rounds" not in theirs and "Secret grade" not in theirs and "/5" not in theirs and "Latest" not in theirs
+
+
+def test_people_are_found_by_username_and_ranked():
+    submit(2, "Two Sum", "two-sum", "Accepted 3/3")
+    profile._ranks.clear()
+    everyone = achievements.people_html()
+    assert everyone.index("bob2") < everyone.index("alice1") and "@x.co" not in everyone and ">You<" in everyone
+    assert "bob2" in achievements.people_html("OB") and "bob2" not in achievements.people_html("b%2") and "2 letters" in achievements.people_html("b")
+    assert "Unfollow" not in everyone and profile.follow("bob2") and "Unfollow" in achievements.people_html()
+    users.current.set(users.GUEST + "a" * 32)
+    assert "bob2" not in achievements.people_html() and "Sign in" in achievements.people_html()
 
 
 def test_a_name_you_give_up_stays_yours(monkeypatch):
@@ -77,76 +109,56 @@ def test_a_name_you_give_up_stays_yours(monkeypatch):
         auth.claim_username(2, "carol")  # and the one in between is held too
 
 
-def test_only_admins_can_list_and_delete_posts(monkeypatch):
+@pytest.fixture
+def posts(monkeypatch):
+    for name in ("ADMIN_EMAIL", "ADMIN_EMAILS", "ADMIN_PASSWORD", "ADMIN_USERNAME"):
+        monkeypatch.delenv(name, raising=False)
     for uid, title in ((1, "Spam <script>"), (2, "Good one")):
-        db.execute("INSERT INTO community_solutions (slug, lang, user_id, created, title, notes, code) VALUES ('two-sum','java',?,0,?,'n','c')",
-                   uid, title, shared=True)
-    monkeypatch.delenv("ADMIN_EMAILS", raising=False)
-    assert not community.is_admin() and community.admin_list("") == "" and "Only an admin" in community.admin_delete("1")
+        db.execute("INSERT INTO community_solutions (slug, lang, user_id, created, title, notes, code) VALUES ('two-sum','java',?,0,?,'n','c')", uid, title, shared=True)
+
+
+def test_everyone_else_is_refused_every_admin_action(posts, monkeypatch):
+    monkeypatch.setenv("ADMIN_EMAIL", "U1@x.co")
+    submit(2, "Two Sum", "two-sum", "Accepted")
+    for who in (2, None):
+        users.current.set(who)
+        assert not auth.is_admin()
+        assert admin.people() == [] and admin.activity(1) == "" and community.admin_posts("") == [] and community.admin_post(1) is None
+        assert "Only an admin" in community.admin_edit(1, "x", "y") and "Only an admin" in community.admin_delete(1)
+        assert "for the admin account" in admin.refresh("", "")[0]
+    assert db.query("SELECT COUNT(*) AS n FROM community_solutions WHERE title = 'Spam <script>'", shared=True)[0]["n"] == 1
+
+
+def test_an_admin_sees_activity_and_moderates_posts(posts, monkeypatch):
+    submit(2, "Two Sum <b>", "two-sum", "Accepted")
     monkeypatch.setenv("ADMIN_EMAILS", "someone@else.co, U1@x.co")
-    assert community.is_admin()
-    everything = community.admin_list("")
-    assert "#1" in everything and "#2" in everything and "<script" not in everything and "u2@x.co" not in everything
-    for filtered in ("2", "#2", "bob2", "good"):
-        assert "#2" in community.admin_list(filtered) and "#1" not in community.admin_list(filtered), filtered
-    users.current.set(2)
-    assert not community.is_admin() and "Only an admin" in community.admin_delete("1")
-    users.current.set(1)
-    assert "Enter" in community.admin_delete("two; DROP TABLE users")
-    assert community.admin_delete("2, #1, 99") == "Deleted 2 post(s). Not found: #99."
-    assert "No posts" in community.admin_list("")
+    assert auth.is_admin()
+    bob = next(r for r in admin.people("bob") if r["id"] == 2)
+    assert (bob["solved"], bob["submissions"], bob["practice"], bob["posts"]) == (1, 1, 1, 1) and users.current.get() == 1
+    page = admin.activity(2)
+    assert "Two Sum &lt;b&gt;" in page and "SECRET_CODE" not in page
+    for search in ("2", "#2", "bob2", "good"):
+        assert [r["id"] for r in community.admin_posts(search)] == [2], search
+    assert "saved" in community.admin_edit(2, "Better", "words") and community.admin_post(2) == ("Better", "words")
+    assert "needs 1 to" in community.admin_edit(2, "", "words")
+    assert "no longer exists" in community.admin_delete("two; DROP TABLE users") and "deleted" in community.admin_delete(1)
+    assert [r["id"] for r in community.admin_posts("")] == [2]
 
 
-def test_the_numbers_on_a_profile_languages_rank_and_recent():
-    profile._ranks.clear()
-    submit(2, "Two Sum", "two-sum", "Accepted 3/3")
-    submit(2, "Two Sum", "two-sum", "Accepted 3/3")  # solved once however often it is submitted
-    submit(2, "Valid Anagram", "valid-anagram", "Wrong answer 1/3")
-    got = profile.records(2)
-    assert list(got["solved"]) == ["two-sum"] and got["attempting"] == 1 and got["languages"] == {"java": 1}
-    assert sum(d.get("submissions", 0) for d in got["days"].values()) == 3 and any(b["name"] == "First solve" for b in got["badges"])
-    out = profile.page("bob2")
-    assert "Rank <b>1</b>" in out and "<b>3</b> submissions" in out and "Recent solved" in out and "First solve" in out
-    assert "All submissions" not in out and "My solutions" not in out and "Recent activity" not in out  # only on your own page
-    assert "Rank <b>2</b>" in profile.page("alice1") and "All submissions" in profile.page("alice1")
-
-
-def test_following_and_views():
-    assert profile.follow("bob2") is True and "<b>1</b> Followers" in profile.page("bob2") and "<b>1</b> Following" in profile.page("alice1")
-    assert profile.follow("bob2") is False and "<b>0</b> Followers" in profile.page("bob2")
-    assert profile.follow("alice1") is False and profile.follow("nobody9") is False  # not yourself, not a ghost
-    for _ in range(3):
-        profile.viewed("bob2")
-    profile.viewed("alice1")  # your own visit is not a view
-    assert "Views <b>1</b>" in profile.page("bob2") and "Views <b>0</b>" in profile.page("alice1")
-
-
-def test_profile_details_are_escaped_and_links_cannot_go_anywhere_else():
-    assert profile.save("alice1", "", "<i>Al</i>", "Acme <script>", "India", "Uni", "octo-cat", "al_1", "java, <b>x</b>").startswith("Saved")
-    out = profile.page("alice1")
-    assert "&lt;i&gt;Al" in out and "<script" not in out and "<b>x</b>" not in out
-    assert 'href="https://github.com/octo-cat"' in out and 'href="https://www.linkedin.com/in/al_1"' in out
-    for bad in ("javascript:alert(1)", "a/../b", 'x" onclick="y'):
-        assert "letters" in profile.save("alice1", "", github=bad)
-    assert "10 skills" in profile.save("alice1", "", skills=",".join("abcdefghijk"))
-
-
-def test_a_profile_picture_is_stored_replaced_and_survives_cleanup(tmp_path, monkeypatch):
-    def picture(color):
-        path = tmp_path / f"{color}.png"
-        Image.new("RGB", (600, 600), color).save(path)
-        return str(path)
-
-    def stored():
-        return [r["id"] for r in db.query("SELECT id FROM community_images", shared=True)]
-
-    assert profile.set_picture(picture("red")) == "Picture saved."
-    first = stored()
-    now = time.time()
-    monkeypatch.setattr(time, "time", lambda: now + 2 * 86400)
-    community._drop_unused(1)
-    assert stored() == first and f"/community/image/{first[0]}" in profile.page("alice1")
-    profile.set_picture(picture("blue"))
-    assert len(stored()) == 1 and stored() != first  # the old one goes
-    (tmp_path / "x.png").write_text("not a picture")
-    assert "PNG" in profile.set_picture(str(tmp_path / "x.png"))
+def test_the_admin_account_comes_from_the_settings(posts, monkeypatch):
+    auth.ensure_admin()  # nothing set: nothing happens
+    monkeypatch.setenv("ADMIN_EMAIL", "Boss@x.co")
+    monkeypatch.setenv("ADMIN_PASSWORD", "too short")
+    with pytest.raises(auth.AuthError, match="12"):
+        auth.ensure_admin()
+    monkeypatch.setenv("ADMIN_PASSWORD", "Quite-a-long-one-1")
+    auth.ensure_admin(), auth.ensure_admin()
+    row, = db.query("SELECT * FROM users WHERE email = 'boss@x.co'", shared=True)
+    assert row["verified"] and row["username"] == "admin" and "Quite" not in row["pw_hash"] and auth.is_admin(row["id"])
+    old = auth.login("boss@x.co", "Quite-a-long-one-1")
+    monkeypatch.setenv("ADMIN_PASSWORD", "Another-long-one-2")
+    auth.ensure_admin()
+    with pytest.raises(auth.AuthError):
+        auth.login("boss@x.co", "Quite-a-long-one-1")
+    with pytest.raises(auth.AuthError):
+        auth.refresh(old["refresh_token"])  # every device that used the old password is signed out

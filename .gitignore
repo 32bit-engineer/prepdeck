@@ -186,3 +186,4 @@ resume/
 
 # personal files, never published
 myresume/
+*.pyi

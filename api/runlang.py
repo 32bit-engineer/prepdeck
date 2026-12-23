@@ -604,7 +604,7 @@ def run_tests(code: str, tests_text: str, lang: str = "java") -> str:
         return runner.run_tests(code, tests_text)
     pairs = runner.parse_tests(tests_text)
     if not pairs:
-        return f"No test cases. Click 'Generate test cases', or write one per line like:\n{langs.EXAMPLES[lang]}"
+        return f"No test cases. Click 'Generate tests', or write one per line like:\n{langs.EXAMPLES[lang]}"
     if reason := unavailable(lang):
         return reason
     if not code.strip():

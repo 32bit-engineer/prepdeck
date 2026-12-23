@@ -1,4 +1,5 @@
 """Practice vs interview, closing stale interviews, resuming as practice, multi-problem interviews, and the History attempts list."""
+from pathlib import Path
 
 import time
 
@@ -43,14 +44,14 @@ def test_idle_interview_closes_and_keeps_its_work():
     ctx = coding.prepare_interview("coding", "Easy", ["Arrays"], None, False, 0, r)
     ctx, history_, code, previous = coding.begin_attempt(ctx, "## Two Sum\nbody", r)
     coding.autosave("my code", "", ctx)
-    for history_, *_ in coding.send_and_record("my code", previous, history_, [["my idea", None]], ctx, router=r, tts=None, silent=True):
+    for history_, *_ in coding.send_and_record("my code", previous, history_, [["my idea", None]], ctx, router=r):
         pass
     assert db.expire_stale(time.time() + 60) == 0
     assert db.expire_stale(time.time() + 3 * 3600) == 1
     a = db.get_attempt(ctx["attempt_id"])
     assert a["status"] == "expired" and a["code"] == "my code"
     assert len(db.query("SELECT 1 FROM messages WHERE attempt_id = ?", a["id"])) == 2
-    out = list(coding.send_and_record("x", "my code", history_, [["more", None]], ctx, router=r, tts=None, silent=True))
+    out = list(coding.send_and_record("x", "my code", history_, [["more", None]], ctx, router=r))
     assert out[-1][1][-1][1] == coding.CLOSED
     assert "closed" in list(coding.finish_interview("## P", "x", "x", history_, ctx, router=r))[0]
 
@@ -61,7 +62,7 @@ def test_resume_reopens_it_as_practice_with_chat_code_and_tests():
     ctx = coding.prepare_interview("coding", "Easy", ["Arrays"], None, False, 0, r)
     ctx = {**ctx, "problem_id": pid}
     ctx, history_, code, previous = coding.begin_attempt(ctx, "## Two Sum\nbody", r)
-    for history_, *_ in coding.send_and_record("typed", previous, history_, [["idea", None]], ctx, router=r, tts=None, silent=True):
+    for history_, *_ in coding.send_and_record("typed", previous, history_, [["idea", None]], ctx, router=r):
         pass
     db.save_tests(pid, "twoSum(1) => 2")
     db.expire_stale(time.time() + 3 * 3600)
@@ -95,7 +96,7 @@ def test_multi_problem_interview_is_graded_as_one_with_every_problem_in_front_of
     ctx = coding.prepare_interview("coding", "Easy", ["Arrays"], None, True, 40, r, count="2")
     assert ctx["planned"] == 2 and ctx["index"] == 1
     ctx, history_, code, previous = coding.begin_attempt(ctx, "## Two Sum\nbody", r)
-    for history_, *_ in coding.send_and_record("v1", previous, history_, [["first idea", None]], ctx, router=r, tts=None, silent=True):
+    for history_, *_ in coding.send_and_record("v1", previous, history_, [["first idea", None]], ctx, router=r):
         pass
     db.add_submission(ctx["attempt_id"], "v1", "Accepted 5/5")
 
@@ -171,12 +172,7 @@ def test_parse_tests_keeps_a_case_whose_expected_value_is_still_empty():
     assert runner.parse_tests("a(1) => 2\nb(2) =>\n// c(3) => 4") == [("a(1)", "2"), ("b(2)", "")]
 
 
-def test_accepted_practice_leaves_and_everything_else_stays():
-    r = FakeRouter()
-    ctx, history_, *_ = coding.begin_attempt(coding.prepare_interview("coding", "Easy", "Arrays", problem(), False, 0, r), "## Two Sum", r)
-    assert coding.leave_if_solved("Wrong answer 3/5", "c", "", history_, ctx) is not None
-    assert db.get_attempt(ctx["attempt_id"])["status"] == "active"
-    assert coding.leave_if_solved("Accepted 5/5   (saved to History)", "c", "", history_, ctx) == ""
-    assert db.get_attempt(ctx["attempt_id"])["status"] == "finished"
-    iv = {**ctx, "mode": "interview"}  # an interview is never closed by one Accepted
-    assert coding.leave_if_solved("Accepted 5/5", "c", "", history_, iv) != ""
+def test_an_accepted_answer_stays_on_screen():
+    """The page used to leave 1.8 s after Accepted, before the result could be read (PRA-003)."""
+    assert not hasattr(coding, "leave_if_solved")
+    assert "setTimeout(() => window.goBack()" not in Path(coding.__file__).read_text()

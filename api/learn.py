@@ -3,6 +3,7 @@
 SOLID is written for this app (resources/learn/). Patterns come from iluwatar/java-design-patterns (MIT) and the system designs
 from donnemartin/system-design-primer (CC BY 4.0), downloaded the first time a topic is opened and cached in the database."""
 
+import html
 import re
 from pathlib import Path
 from typing import Optional
@@ -15,7 +16,7 @@ DESIGNS = "https://raw.githubusercontent.com/donnemartin/system-design-primer/ma
 
 
 def _patterns(*slugs):
-    return [(s, s.replace("-", " ").capitalize()) for s in slugs]
+    return [(s, s.replace("-", " ").capitalize().replace(" api ", " API ")) for s in slugs]
 
 
 CATALOG = [
@@ -57,7 +58,13 @@ def title_of(key: str) -> Optional[str]:
 
 
 def page(key: str) -> str:
-    """The topic as a self-contained HTML document. Raises archive.ArchiveError."""
+    """The topic as a self-contained HTML document that starts with its name. Raises archive.ArchiveError."""
+    out = _page(key)
+    first = re.search(r"<article>\s*(<h1\b)?", out)
+    return out if not first or first[1] else out.replace("<article>", f"<article><h1>{html.escape(title_of(key))}</h1>", 1)
+
+
+def _page(key: str) -> str:
     found = _find(key)
     if not found:
         raise archive.ArchiveError("That topic does not exist.")

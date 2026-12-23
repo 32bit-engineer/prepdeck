@@ -37,11 +37,11 @@ def node_html(name: str, at: dict, have: dict, up: str, placed: bool = True) -> 
     pct = 100 * p["done"] // max(1, p["total"])
     pos = f'style="left:{at["x"]}px;top:{at["y"]}px;width:{at["w"]}px;height:{at["h"]}px"' if placed else ""
     flag = " next" if name == up else ""
-    pill = '<u class="rm-pill">Start here</u>' if name == up and not p["done"] else '<u class="rm-pill">Up next</u>' if name == up else ""
+    say = "" if name != up else "Up next, " if p["done"] else "Start here, "
     return (f'<button type="button" class="rm-node {p["state"]}{flag}" data-node="{e(name)}" aria-pressed="false" aria-label="{e(name)}, {p["done"]} of {p["total"]} done" '
             f'{pos}>'
-            f'<span class="rm-top"><i class="rm-dot l{at["level"]}" title="{LEVELS[at["level"]]}"></i><b>{e(name.split(" (")[0])}</b></span>{pill}'
-            f'<span class="rm-prog"><i style="width:{pct}%"></i></span><small>{p["done"]} of {p["total"]}</small></button>')
+            f'<span class="rm-top"><i class="rm-dot l{at["level"]}" title="{LEVELS[at["level"]]}"></i><b>{e(name.split(" (")[0])}</b></span>'
+            f'<small>{say}{p["done"]} of {p["total"]}</small><span class="rm-prog"><i style="width:{pct}%"></i></span></button>')
 
 
 def practice_html(l: dict) -> str:
@@ -103,7 +103,7 @@ def html_page() -> str:
              '<button type="button" data-zoom="in" aria-label="Zoom in">+</button></div>')
     return (f'<div class="page rm" id="rm_root"><div class="rm-summary"><span><b>{started}</b> of {len(have)} patterns started</span><span><b>{done}</b> complete</span>'
             f'<span class="rm-legend"><i class="rm-dot l1"></i>Easy<i class="rm-dot l2"></i>Medium<i class="rm-dot l3"></i>Hard</span>'
-            f'<span class="rm-hint">Pick a pattern to try it and practise it. Drag sideways to move, Ctrl or Cmd + scroll to zoom.</span>'
+            f'<span class="rm-hint">Pick a pattern to try it and practice it. Drag sideways to move, Ctrl or Cmd + scroll to zoom.</span>'
             f'<span class="rm-hint-list">Tap a pattern to open it. Stages run in learning order, top to bottom.</span></div>'
             f'<div class="rm-wrap"><div class="rm-list">{stages}</div><div class="rm-view" tabindex="0" aria-label="Roadmap of patterns">{tools}'
             f'<div class="rm-stage" style="width:{g["width"]}px;height:{g["height"]}px" data-w="{g["width"]}" data-h="{g["height"]}">{boxes}'

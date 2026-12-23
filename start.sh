@@ -5,7 +5,10 @@
 #   --docker   run in Docker: the app, plus a sandbox that runs the code you write in the editor
 set -e
 cd "$(dirname "$0")"
+umask 077  # what is created here (keys, accounts, interviews) is for this user only
 [ -f .env ] || cp .env.example .env
+mkdir -p data sessions resume logs
+chmod 600 .env; chmod 700 data sessions resume logs
 setting() { grep -E "^$1=" .env | tail -1 | cut -d= -f2 | awk '{print $1}'; }
 
 if [ "$1" = "--docker" ]; then

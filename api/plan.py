@@ -17,7 +17,7 @@ WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
 MAX_DAYS = 3 * 365
 MINUTES = {"coding": {"Easy": 30, "Medium": 45, "Hard": 60}, "lld": {"Easy": 45, "Medium": 60, "Hard": 75}, "system_design": {"Easy": 45, "Medium": 60, "Hard": 75}}
 VERBS = {"coding": "Solve", "lld": "LLD", "system_design": "HLD"}
-QUIZZES = {"dsa": "DSA", "lld": "Low-level design", "hld": "High-level design", "patterns": "Design patterns", "googliness": "Googleyness and behavioral"}
+QUIZZES = {"dsa": "DSA", "lld": "Low-level design", "hld": "System design", "patterns": "Design patterns", "googliness": "Googleyness and behavioral"}
 EASIER = {"Hard": "Medium", "Medium": "Easy", "Easy": "Easy"}
 
 
@@ -61,8 +61,8 @@ def tasks() -> List[Dict[str, Any]]:
     return [{**r, "data": json.loads(r["data"])} for r in db.query("SELECT * FROM plan_tasks ORDER BY pos, id")]
 
 
-LEVELS = {"new": "new to it", "some": "has practised some", "comfortable": "comfortable", "skip": "does not want this area in the plan"}
-AREAS = {"dsa": "DSA", "lld": "Low-level design", "hld": "High-level design (system design)", "behavioral": "Behavioral"}
+LEVELS = {"new": "new to it", "some": "has practiced some", "comfortable": "comfortable", "skip": "does not want this area in the plan"}
+AREAS = {"dsa": "DSA", "lld": "Low-level design", "hld": "System design", "behavioral": "Behavioral"}
 MAX_TASKS = 2500
 
 
@@ -326,12 +326,18 @@ def due_for_revision(now: Optional[float] = None, limit: int = 5) -> List[Dict[s
     return sorted(out, key=lambda x: -x["overdue"])[:limit]
 
 
-def delete() -> None:
+class Replaced(ValueError):
+    """The page that asked shows a plan that is not there any more."""
+
+
+def delete(plan_id) -> None:
+    """Delete this plan, and no other: the page that asks may be older than the plan there is now."""
     with db.connect() as con:
+        if not con.execute("DELETE FROM plans WHERE id = ?", (plan_id,)).rowcount:
+            raise Replaced("This plan was replaced or deleted in another tab, so nothing was deleted.")
         con.execute("DELETE FROM settings WHERE key = 'plan.moved'")
         con.execute("DELETE FROM plan_tasks")
         con.execute("DELETE FROM sprint_reviews")
-        con.execute("DELETE FROM plans")
 
 
 def _relay(plan, start: dt.date, rows: List[Dict[str, Any]], used: int = 0) -> None:
@@ -366,19 +372,41 @@ def _add_revision(plan, t: Dict[str, Any], today: dt.date) -> None:
     with db.connect() as con:
         con.executemany(
             "INSERT INTO plan_tasks (pos, day, created, kind, title, minutes, data) VALUES (?,?,?,?,?,?,?)",
-            [(pos, "9999-12-31", time.time(), x["kind"], "Revise - " + x["title"], x["minutes"], json.dumps(x["data"])) for pos, x in placed],
+            [(pos, "9999-12-31", time.time(), x["kind"], "Revise - " + x["title"], x["minutes"], json.dumps({**x["data"], "for": t["id"]})) for pos, x in placed],
         )
     _relay(plan, today + dt.timedelta(1), [x for x in tasks() if x["status"] == "todo" and x["day"] > today.isoformat()])
 
 
+def task(task_id: int) -> Dict[str, Any]:
+    """The task a button is for."""
+    t = next((x for x in tasks() if x["id"] == task_id), None)
+    if not t:
+        raise Replaced("Your plan was changed in another tab and this task is no longer in it, so nothing was changed.")
+    return t
+
+
 def finish(task_id: int, status: str, today: dt.date, ref: str = "manual") -> None:
     plan = current()
-    t = next((x for x in tasks() if x["id"] == task_id and x["status"] == "todo"), None)
-    if not plan or not t or status not in ("done", "struggled"):
+    t = task(task_id)
+    if not plan or t["status"] != "todo" or status not in ("done", "struggled"):
         return
     db.execute("UPDATE plan_tasks SET status = ?, done_day = ?, ref = ? WHERE id = ?", status, today.isoformat(), ref, task_id)
     if status == "struggled":
         _add_revision(plan, t, today)
+
+
+def undo(task_id: int, today: dt.date) -> bool:
+    """Take back a tick given by hand, and the revision that "I'm stuck" added for it. One the app gave for work it saw stays: the next sync would only tick it again."""
+    t = task(task_id)
+    if t["status"] == "todo" or t["ref"] != "manual":
+        return False
+    db.execute("UPDATE plan_tasks SET status = 'todo', done_day = '', ref = '' WHERE id = ?", task_id)
+    if t["status"] == "struggled":
+        for x in tasks():
+            if x["data"].get("for") == task_id and x["status"] == "todo":
+                db.execute("DELETE FROM plan_tasks WHERE id = ?", x["id"])
+        _relay(current(), today + dt.timedelta(1), [x for x in tasks() if x["status"] == "todo" and x["day"] > today.isoformat()])
+    return True
 
 
 def _evidence(t: Dict[str, Any], taken: set):

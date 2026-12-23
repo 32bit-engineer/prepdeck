@@ -1,5 +1,6 @@
 """History tab: every generated problem, with each attempt's chat, submissions and feedback."""
 
+import datetime
 import html
 import re
 import time
@@ -11,9 +12,10 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
 from pygments.util import ClassNotFound
 
-from api import db, lists, models, runner, saved
+from api import db, lists, models, runner, saved, users
 from api.llm import CODE_MARK, NOTES_MARK
 from resources.data import interview_types
+from utils.ui import empty
 
 TYPE_LABELS = {v: k for k, v in interview_types}
 
@@ -67,7 +69,7 @@ def chat_of(attempt_id) -> list:
 
 def is_empty(a, starter: str) -> bool:
     """An attempt opened and left alone: nothing sent, submitted, graded or typed."""
-    if a["feedback"] or a["code"].strip() not in ("", starter.strip()):
+    if a["feedback"] or db.drafts_of(a) or a["code"].strip() not in ("", starter.strip()):
         return False
     return not db.query("SELECT 1 FROM messages WHERE attempt_id = ? UNION SELECT 1 FROM submissions WHERE attempt_id = ? LIMIT 1", a["id"], a["id"])
 
@@ -76,8 +78,12 @@ def attempt_status(a) -> str:
     if a["score"] is not None:
         return badge(f"Graded {a['score']:g}/5", "green" if a["score"] >= 4 else "amber" if a["score"] >= 3 else "red")
     if a["mode"] == "practice":
-        return badge("Finished" if a["status"] == "finished" else "Open", "")
+        return badge("Saved", "")
     return {"expired": badge("Closed, unfinished", "amber"), "active": badge("In progress", "amber")}.get(a["status"], badge("Not graded", ""))
+
+
+def continue_label(a) -> str:
+    return "Continue" if a["mode"] == "practice" else "Continue the interview" if a["status"] == "active" else "Resume as practice"
 
 
 def attempt_html(a, p, opened: bool) -> str:
@@ -97,7 +103,7 @@ def attempt_html(a, p, opened: bool) -> str:
     bubbles = "".join(
         f'<div class="bubble {"you" if you else "them"}"><b>{"You" if you else "Interviewer"}</b>{md(you or them)}</div>' for you, them in chat_of(a["id"]))
     chat = bubbles or '<p class="muted">No messages were sent to the interviewer in this attempt.</p>'
-    resume = f'<a class="cta" href="/?resume={a["id"]}#interview">Resume as practice</a>' if a["status"] != "finished" else ""
+    resume = "" if db.ended_interview(a) else f'<a class="secondary" href="/?resume={a["id"]}#interview">{continue_label(a)}</a>'
     kind = badge("Practice" if a["mode"] == "practice" else "Interview", "")
     return (f'<details class="attempt"{" open" if opened else ""}><summary><span>{when(a["started_at"])}</span>{kind}{attempt_status(a)}'
             f'<span class="muted">{html.escape(models.label(a["model"]))}</span></summary><div class="attempt-body">{resume}'
@@ -115,18 +121,22 @@ def attempts_view(problem_id, page=0):
     page = max(0, min(int(page or 0), pages - 1))
     shown = rows[page * ATTEMPTS_PER_PAGE:(page + 1) * ATTEMPTS_PER_PAGE]
     body = "".join(attempt_html(a, p, opened=(i == 0 and page == 0)) for i, a in enumerate(shown))
-    info = f"Page {page + 1} of {pages} · {len(rows)} attempt{'s' if len(rows) != 1 else ''}" if rows else "No attempts yet."
-    return (f'<div class="attempts">{body}</div>' if rows else '<p class="muted">Nothing was done on this problem yet.</p>'), info, page, gr.update(interactive=page > 0), gr.update(interactive=page + 1 < pages)
+    info = f"Page {page + 1} of {pages}, {len(rows)} attempt{'s' if len(rows) != 1 else ''}" if rows else ""
+    return (f'<div class="attempts">{body}</div>' if rows else empty("Nothing done yet", "Your attempts at this problem appear here.")), info, page, gr.update(interactive=page > 0), gr.update(interactive=page + 1 < pages)
 
 
-def show_problem(problem_id):
-    p = db.get_problem(problem_id) if problem_id else None
-    if not p:
-        return ""
-    return f"**{TYPE_LABELS.get(p['type'], p['type'])}** · {p['topic']} · {p['difficulty']}\n\n" + p["statement"]
+def problem_head(p) -> str:
+    kind, tone = TYPE_BADGES.get(p["type"], (TYPE_LABELS.get(p["type"], p["type"]), ""))
+    last = db.query("""SELECT * FROM attempts WHERE problem_id = ? AND NOT (mode = 'interview' AND status = 'finished')
+                       ORDER BY COALESCE(last_active, started_at) DESC, id DESC LIMIT 1""", p["id"])
+    acts = f'<a class="primary" href="/problem/{p["id"]}">Practice this problem</a>'
+    if last:
+        acts = f'<a class="secondary" href="/problem/{p["id"]}?fresh=1">Start again</a><a class="primary" href="/?resume={last[0]["id"]}#interview">{continue_label(last[0])}</a>'
+    return (f'<div class="page" data-problem="{p["id"]}"><a class="quiet back" href="#history">Back to history</a><div class="page-head"><h1>{html.escape(p["title"])}</h1>'
+            f'<p>{badge(kind, tone)} {badge(p["difficulty"], p["difficulty"].lower())} {html.escape(p["topic"])}</p>'
+            f'<div class="page-acts">{lists.button_html("problem:" + str(p["id"]), p["title"])}{acts}</div></div></div>')
 
 
-COLUMNS = ["#", "Problem", "Interview", "Topic", "Difficulty", "Attempts", "Best", "Created", "Last attempt"]
 PAGE_SIZE = 10
 
 
@@ -146,72 +156,89 @@ def score_badge(best) -> str:
 def load_table(page, sort, status, type_, search):
     db.expire_stale()  # interviews left open too long become "closed, unfinished" before you look at them
     rows, total, page = db.problems_page(page, sort, status, type_, search, PAGE_SIZE)
-    day = lambda ts: time.strftime("%d %b %Y", time.localtime(ts)) if ts else "-"
-    table = [
-        [p["id"], p["title"], badge(*TYPE_BADGES.get(p["type"], (TYPE_LABELS.get(p["type"], p["type"]), ""))), p["topic"],
-         badge(p["difficulty"], p["difficulty"].lower()), p["attempts"], score_badge(p["best"]), day(p["created_at"]), day(p["last"])]
-        for p in rows
-    ]
+    items, heading = "", None
+    for p in rows:
+        at = (p["last"] or p["created_at"]) if sort == "Last attempted" else p["created_at"]
+        day = day_name(at) if sort in ("Last attempted", "Newest first") else None  # headings only mean something in that order
+        if day != heading:
+            items += f'{"</ul>" if items else ""}<h2 class="day">{day}</h2><ul class="rows">'
+            heading = day
+        elif not items:
+            items = '<ul class="rows">'
+        kind = TYPE_BADGES.get(p["type"], (TYPE_LABELS.get(p["type"], p["type"]), ""))[0]
+        tries = f'{p["attempts"]} attempt{"s" if p["attempts"] != 1 else ""}'
+        stamp = time.strftime("%H:%M" if day else "%d %b %Y", time.localtime(at))
+        items += (f'<li class="log"><div><a href="#history/{p["id"]}">{html.escape(p["title"])}</a><small>{html.escape(kind)}, {html.escape(p["difficulty"])}, {html.escape(p["topic"])}, {tries}</small></div>'
+                  f'{score_badge(p["best"])}<time>{stamp}</time></li>')
+    if rows:
+        table = f'<div class="page">{items}</ul></div>'
+    elif (status, type_, search or "") != ("All", "All", ""):
+        table = empty("Nothing matches", "Try fewer filters.")
+    else:
+        table = empty("Nothing here yet", "Problems you open appear here with your chat, code and grade.", '<a class="cta" href="/login">Sign in</a>' if users.is_guest() else "")
     pages = max(1, -(-total // PAGE_SIZE))
-    info = f"Page {page + 1} of {pages} · {total} problem{'s' if total != 1 else ''}" if total else "No problems match."
+    info = f"Page {page + 1} of {pages}, {total} problem{'s' if total != 1 else ''}" if total else ""
     return table, info, page, gr.update(interactive=page > 0), gr.update(interactive=page + 1 < pages)
+
+
+def day_name(ts: float) -> str:
+    day, now = time.localtime(ts), time.localtime()
+    ago = (datetime.date(*now[:3]) - datetime.date(*day[:3])).days
+    return {0: "Today", 1: "Yesterday"}.get(ago) or time.strftime("%d %B" if day.tm_year == now.tm_year else "%d %B %Y", day).lstrip("0")
 
 
 def get_history_ui() -> None:
     with gr.Tab("History") as tab:
-        gr.HTML('<div class="page"><div class="page-head"><h1>History</h1><p>Every problem you have generated. Click a row for its attempts, code, chat and feedback.</p></div></div>')
         page = gr.State(0)
-        with gr.Row(equal_height=True, elem_id="history_filters"):
-            search = gr.Textbox(label="Search", placeholder="Problem or topic", max_lines=1, scale=1)
-            type_ = gr.Dropdown(label="Interview", choices=[("All", "All")] + interview_types, value="All", scale=1)
-            status = gr.Dropdown(label="Status", choices=list(db.PROBLEM_STATUSES), value="All", scale=1)
-            sort = gr.Dropdown(label="Sort by", choices=list(db.PROBLEM_SORTS), value="Newest first", scale=1)
-        table = gr.Dataframe(headers=COLUMNS, interactive=False, wrap=True, elem_id="history_table",
-                             datatype=["number", "str", "html", "str", "html", "number", "html", "str", "str"])
-        with gr.Row(equal_height=True, elem_id="history_pager"):
-            prev_btn = gr.Button("Previous", size="sm", scale=0, min_width=120)
-            info = gr.Markdown(elem_id="history_page")
-            next_btn = gr.Button("Next", size="sm", scale=0, min_width=120)
-
-        problem = gr.Number(value=0, precision=0, show_label=False, container=False, elem_id="history_problem", elem_classes=["offscreen"])
         attempt_page = gr.State(0)
-        with gr.Column(visible=False) as detail:
-            with gr.Row():
-                with gr.Column(scale=1):
-                    statement = gr.Markdown(line_breaks=True)
-                    with gr.Row():
-                        practice = gr.HTML(elem_id="history_practice")
-                        save_problem = gr.Button("Save problem", size="sm")
-                    list_btn = gr.HTML()
-                with gr.Column(scale=2):
-                    gr.HTML('<div class="card-label">Attempts and retries</div>')
-                    attempts = gr.HTML(elem_id="attempts_view")
-                    with gr.Row(equal_height=True, elem_id="attempts_pager"):
-                        attempts_prev = gr.Button("Previous", size="sm", scale=0, min_width=120)
-                        attempts_info = gr.Markdown(elem_id="attempts_page")
-                        attempts_next = gr.Button("Next", size="sm", scale=0, min_width=120)
+        # the list, or one problem: the address says which (#history/12), and routing.js shows it
+        with gr.Column(elem_id="history_list"):
+            gr.HTML('<div class="page"><div class="page-head"><h1>History</h1><p>Every problem you have opened, with its attempts, code, chat and feedback.</p></div></div>')
+            with gr.Row(equal_height=True, elem_id="history_filters"):
+                search = gr.Textbox(label="Search", placeholder="Problem or topic", max_lines=1, scale=1)
+                type_ = gr.Dropdown(label="Interview", choices=[("All", "All")] + interview_types, value="All", scale=1, filterable=False)
+                status = gr.Dropdown(label="Status", choices=list(db.PROBLEM_STATUSES), value="All", scale=1, filterable=False)
+                sort = gr.Dropdown(label="Sort by", choices=list(db.PROBLEM_SORTS), value="Last attempted", scale=1, filterable=False)
+            table = gr.HTML(elem_id="history_table")
+            with gr.Row(equal_height=True, elem_id="history_pager", elem_classes=["pager"]):
+                prev_btn = gr.Button("Previous", size="sm", scale=0, min_width=120)
+                info = gr.Markdown(elem_id="history_page")
+                next_btn = gr.Button("Next", size="sm", scale=0, min_width=120)
+        with gr.Column(elem_id="history_detail"):
+            head = gr.HTML()
+            attempts = gr.HTML(elem_id="attempts_view")
+            with gr.Row(equal_height=True, elem_id="attempts_pager", elem_classes=["pager"]):
+                attempts_prev = gr.Button("Previous", size="sm", scale=0, min_width=120)
+                attempts_info = gr.Markdown(elem_id="attempts_page")
+                attempts_next = gr.Button("Next", size="sm", scale=0, min_width=120)
+            with gr.Accordion("The problem", open=False):
+                statement = gr.Markdown(line_breaks=True)
+                save_problem = gr.Button("Save problem", size="sm", scale=0, min_width=130)
+            problem = gr.Number(value=0, precision=0, show_label=False, container=False, elem_id="history_problem", elem_classes=["offscreen"])
+            go = gr.Button(elem_id="history_go", elem_classes=["offscreen"])
 
         filters = [sort, status, type_, search]
-        outputs = [table, info, page, prev_btn, next_btn]
-        tab.select(load_table, inputs=[page] + filters, outputs=outputs)
-        for control in (sort, status, type_):
-            control.input(lambda *f: load_table(0, *f), inputs=filters, outputs=outputs)
-        search.change(lambda *f: load_table(0, *f), inputs=filters, outputs=outputs)
-        prev_btn.click(lambda p, *f: load_table(p - 1, *f), inputs=[page] + filters, outputs=outputs)
-        next_btn.click(lambda p, *f: load_table(p + 1, *f), inputs=[page] + filters, outputs=outputs)
+        shown = gr.State(0)  # what the page has: coming back to an unchanged list sends and redraws nothing
+        outputs = [table, info, page, prev_btn, next_btn, shown]
 
-        def picked(evt: gr.SelectData):
-            return int(evt.row_value[0])
+        def show(before, *args):
+            html_, *rest = load_table(*args)
+            return gr.skip() if hash(html_) == before else html_, *rest, hash(html_)
+
+        tab.select(lambda *a: show(*a), inputs=[shown, page] + filters, outputs=outputs, trigger_mode="always_last").failure(fn=None, js="() => window.pageFailed()")
+        for event in (sort.input, status.input, type_.input, search.change):
+            event(lambda before, *f: show(before, 0, *f), inputs=[shown] + filters, outputs=outputs, trigger_mode="always_last")
+        prev_btn.click(lambda before, p, *f: show(before, p - 1, *f), inputs=[shown, page] + filters, outputs=outputs)
+        next_btn.click(lambda before, p, *f: show(before, p + 1, *f), inputs=[shown, page] + filters, outputs=outputs)
 
         def open_problem(problem_id):
-            text = show_problem(problem_id)
-            p = db.get_problem(problem_id) if text else None
-            add = lists.button_html(f"problem:{problem_id}", p["title"]) if p else ""
-            go = f'<a class="cta" href="/problem/{problem_id}">Practice this problem</a>' if p else ""
-            return (gr.update(visible=bool(text)), text, go, add, *attempts_view(problem_id, 0))
+            p = db.get_problem(problem_id) if problem_id else None
+            if not p:
+                raise gr.Error("That problem is not in your history.", duration=None)
+            return problem_head(p), p["statement"], *attempts_view(problem_id, 0)
 
         view = [attempts, attempts_info, attempt_page, attempts_prev, attempts_next]
-        table.select(picked, outputs=[problem]).then(open_problem, inputs=[problem], outputs=[detail, statement, practice, list_btn] + view)
+        go.click(open_problem, inputs=[problem], outputs=[head, statement, *view], trigger_mode="always_last", show_progress="hidden").failure(fn=None, js="() => { location.hash = 'history'; }")
         attempts_prev.click(lambda i, n: attempts_view(i, n - 1), inputs=[problem, attempt_page], outputs=view)
         attempts_next.click(lambda i, n: attempts_view(i, n + 1), inputs=[problem, attempt_page], outputs=view)
-        save_problem.click(lambda i: gr.Info(saved.add_problem(i)), inputs=[problem])
+        save_problem.click(lambda i: gr.Info(saved.add_problem(i), duration=4), inputs=[problem])

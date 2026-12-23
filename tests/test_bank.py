@@ -2,6 +2,7 @@ import datetime as dt
 import io
 import json
 import shutil
+import sqlite3
 import urllib.error
 
 import pytest
@@ -228,3 +229,88 @@ def test_an_existing_bank_is_left_alone(filled, monkeypatch):
     monkeypatch.setattr(bank, "status", {"state": "idle", "message": ""})
     monkeypatch.setattr(bank.urllib.request, "urlopen", lambda *a, **k: pytest.fail("must not download"))
     assert bank.ensure_async() == "ready"
+
+
+def test_cases_that_break_the_promise_of_one_answer_are_dropped(tmp_path, monkeypatch):
+    """Two Sum promises one right pair; [1..10] with 17 has two (7+10, 8+9), so a right solution would fail it."""
+    monkeypatch.setenv("BANK_DB", str(tmp_path / "bank.db"))
+    fine = [(f"nums = [{i},{i + 1},50], target = {2 * i + 1}", "[0, 1]") for i in range(12)]
+    several = [("nums = [1,2,3,4,5,6,7,8,9,10], target = 17", "[7, 8]"), ("nums = [5,5,5], target = 10", "[0, 1]")]
+    pair = record("two-sum", py("twoSum(self, nums: List[int], target: int) -> List[int]"), several + fine, "You can return the answer in any order.")
+    either = record("rearrange-string-k-distance-apart", py("rearrangeString(self, s: str, k: int) -> str"), [('s = "aabb", k = 2', '"abab"')] * 12)
+    for part, rows in (("train", [pair, either]), ("test", [])):
+        (tmp_path / f"LeetCodeDataset-{part}.jsonl").write_text("\n".join(map(json.dumps, rows)))
+    bank.build(str(tmp_path))
+    assert bank.get("rearrange-string-k-distance-apart") is None
+    assert bank.get("two-sum")["ntests"] == 12
+    loop = "class Solution:\n    def twoSum(self, n, t):\n        for i in range(len(n)):\n            for j in range(i):\n                if n[i] + n[j] == t: return [i, j]\n"
+    assert "12/12 tests passed" in bank.submit(loop, "two-sum", "python")
+
+
+def test_an_older_bank_is_checked_once_at_start(filled, monkeypatch):
+    with sqlite3.connect(bank.path()) as con:
+        con.execute("PRAGMA user_version = 0")
+        con.execute("UPDATE bank SET slug = '4sum', ordering = 0 WHERE slug = 'reverse-linked-list'")
+    assert bank.ensure_async() == "ready"
+    assert bank.get("4sum")["ordering"] == 2
+
+
+@pytest.mark.parametrize("slug, args, clear", [
+    ("3sum-closest", [[-1, 2, 1, -4], 1], True), ("3sum-closest", [[0, 0, 1, 3], 2], False),
+    ("gas-station", [[1, 2, 3, 4, 5], [3, 4, 5, 1, 2]], True), ("gas-station", [[2, 2], [2, 2]], False),
+    ("top-k-frequent-elements", [[1, 1, 1, 2, 2, 3], 2], True), ("top-k-frequent-elements", [[1, 2, 3], 2], False),
+    ("closest-binary-search-tree-value-ii", [[4, 2, 5, 1, 3], 3.7, 2], True), ("closest-binary-search-tree-value-ii", [[2, 1, 3], 2.0, 2], False),
+])
+def test_one_answer_checks(slug, args, clear):
+    assert bank.ONE_ANSWER[slug](args, None) == clear
+
+
+def test_smallest_window_check():
+    fine = bank.ONE_ANSWER["minimum-window-substring"]
+    assert fine(["ADOBECODEBANC", "ABC"], "BANC") and not fine(["abba", "ab"], "ab") and fine(["a", "b"], "")
+
+
+@pytest.mark.parametrize("lang, code", [
+    ("java", "class Solution { public int[][] f(int[] a) { return new int[][]{{2, 1}, {3}}; } }"),
+    ("python", "class Solution:\n    def f(self, a): return [[2, 1], [3]]\n"),
+    ("javascript", "var f = function(a) { return [[2, 1], [3]]; };"),
+    ("cpp", "class Solution { public: vector<vector<int>> f(vector<int>& a) { return {{2, 1}, {3}}; } };"),
+])
+def test_only_the_inner_lists_may_be_in_any_order(lang, code):
+    p = {"method": "f", "ordering": 3, "starter": "public class Solution {\n    public int[][] f(int[] a) {\n        \n    }\n}"}
+    assert "1/2 tests passed" in bank._run(code, p, [[[[1]], [[1, 2], [3]]], [[[1]], [[3], [1, 2]]]], quiet=True, lang=lang)
+
+
+def test_deleted_examples_return_in_a_new_attempt(filled):
+    examples = bank.visible_tests(bank.get("reverse-linked-list"))
+    assert bank.with_examples("reverse-linked-list", "") == examples
+    mine = "reverse([9,8]) => [8,9]"
+    assert bank.with_examples("reverse-linked-list", examples.splitlines()[0] + "\n" + mine) == examples + "\n" + mine
+
+
+def test_cases_outside_the_stated_limits_are_dropped(tmp_path, monkeypatch):
+    """A right solution may size an array by the largest value the statement allows."""
+    monkeypatch.setenv("BANK_DB", str(tmp_path / "bank.db"))
+    limits = "Count.\n\nConstraints:\n\n1 <= n <= 104\n2 <= nums.length <= 5\n0 <= nums[i] <= {top}"
+    inside = [(f"n = {i + 1}, nums = [1,{i}]", str(i)) for i in range(12)]
+    outside = [("n = 10001, nums = [1,2]", "0"), ("n = 1, nums = [1]", "0"), ("n = 1, nums = [1,-1]", "0")]
+    code = py("count(self, n: int, nums: List[int]) -> int")
+    rows = [record("small", code, outside + inside, limits.format(top=50)),
+            record("few", code, outside + inside[:9], limits.format(top=50)),  # too few would be left: kept as it was
+            record("damaged", code, [("n = 1, nums = [1,1000]", "0")] + inside, limits.format(top=210))]  # 210 was 2^10
+    for part, some in (("train", rows), ("test", [])):
+        (tmp_path / f"LeetCodeDataset-{part}.jsonl").write_text("\n".join(map(json.dumps, some)))
+    bank.build(str(tmp_path))
+    assert {s: bank.get(s)["ntests"] for s in ("small", "few", "damaged")} == {"small": 12, "few": 12, "damaged": 13}
+    sized = "class Solution:\n    def count(self, n, nums):\n        seen = [0] * 10001\n        seen[n] = 1\n        return [0, *range(50)].index(nums[1], 1) - 1\n"
+    assert "12/12 tests passed" in bank.submit(sized, "small", "python")
+
+
+def test_numbers_no_java_type_can_hold_are_dropped(tmp_path, monkeypatch):
+    monkeypatch.setenv("BANK_DB", str(tmp_path / "bank.db"))
+    code, fine = py("count(self, n: int) -> int"), [(f"n = {i}", str(i)) for i in range(12)]
+    rows = [record("mixed", code, [(f"n = {2 ** 70}", "1")] + fine, "Count."), record("hopeless", code, [(f"n = {2 ** 70 + i}", "1") for i in range(12)], "Count.")]
+    for part, some in (("train", rows), ("test", [])):
+        (tmp_path / f"LeetCodeDataset-{part}.jsonl").write_text("\n".join(map(json.dumps, some)))
+    bank.build(str(tmp_path))
+    assert bank.get("mixed")["ntests"] == 12 and not bank.get("hopeless")

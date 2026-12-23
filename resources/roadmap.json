@@ -133,7 +133,7 @@
   ],
   [
    {
-    "title": "Dynamic programming",
+    "title": "DP in one dimension",
     "nodes": [
      {
       "name": "1D Dynamic Programming",
@@ -161,7 +161,7 @@
   ],
   [
    {
-    "title": "Dynamic programming",
+    "title": "DP in two dimensions",
     "nodes": [
      {
       "name": "2D DP / Knapsack",
@@ -172,7 +172,7 @@
   ],
   [
    {
-    "title": "Dynamic programming",
+    "title": "DP on strings",
     "nodes": [
      {
       "name": "DP on Strings",

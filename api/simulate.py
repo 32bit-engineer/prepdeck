@@ -25,7 +25,7 @@ def ints(text: str, name: str, lo: int = 1, hi: int = 10, low: int = -99, high: 
     except ValueError:
         raise ValueError(f"{name}: use whole numbers separated by spaces, for example 4 8 15.")
     if not lo <= len(out) <= hi:
-        raise ValueError(f"{name}: give between {lo} and {hi} numbers.")
+        raise ValueError(f"{name}: enter one number." if hi == 1 else f"{name}: enter {hi} numbers." if lo == hi else f"{name}: enter {lo} to {hi} numbers.")
     if any(not low <= x <= high for x in out):
         raise ValueError(f"{name}: keep each number between {low} and {high}.")
     return out
@@ -50,7 +50,7 @@ def pairs(text: str, name: str, sep: str, hi: int = 9, weighted: bool = False) -
             raise ValueError(f"{name}: write each link like A{sep}B" + (":3" if weighted else "") + ", separated by spaces.")
         out.append((m.group(1), m.group(2), int(m.group(3) or 1)))
     if not 1 <= len(out) <= hi:
-        raise ValueError(f"{name}: give between 1 and {hi} links.")
+        raise ValueError(f"{name}: enter 1 to {hi} links.")
     return out
 
 
@@ -238,7 +238,7 @@ def sim_intervals(v):
             raise ValueError("Intervals: write them like 1-3 2-6 8-10, start first, separated by spaces.")
         items.append([int(m.group(1)), int(m.group(2))])
     if not 2 <= len(items) <= 8:
-        raise ValueError("Intervals: give between 2 and 8.")
+        raise ValueError("Intervals: enter 2 to 8.")
     items.sort(); top = max(b for _, b in items) + 1
     out = [step("Sort by start. Then each interval either overlaps the last merged one or starts a new one.", {"type": "intervals", "items": items, "max": top})]
     merged = [items[0][:]]

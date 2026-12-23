@@ -35,7 +35,7 @@ def test_submissions_list_every_attempt_and_escape_the_code():
     db.add_submission(second, "x = 1", "Accepted 1/1", "python")
     db.add_submission(second, "chat snapshot")  # not judged, so not a submission
     out = problem_tabs.submissions_html({"problem_id": pid})
-    assert "2 submission(s)" in out and out.index("Accepted") < out.index("Wrong answer")
+    assert "2 submissions" in out and out.index("Accepted") < out.index("Wrong answer")
     assert "<script>" not in out and "&lt;" in out and "chat snapshot" not in out and 'class="hl"' in out
 
 

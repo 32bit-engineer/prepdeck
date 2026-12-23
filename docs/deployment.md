@@ -24,7 +24,7 @@ Compose starts two containers from one image:
 | Container | What it does |
 | --- | --- |
 | `prepdeck` | The app. It holds your keys and your data. |
-| `prepdeck-sandbox` | Runs the code people write in the editor (Run, Submit, Compile, Debug, in every language). It has no keys, no databases, no internet, a read-only filesystem, no extra privileges, and limits on memory, processes and CPU. Every run gets its own folder and its own user id. The app talks to it only over a private network, with the shared `SANDBOX_TOKEN`. |
+| `prepdeck-sandbox` | Runs the code people write in the editor (Run, Submit, Compile, Debug, in every language). It has no keys, no databases, no network, a read-only filesystem, no extra privileges, and limits on memory, processes and CPU. Every run gets its own folder and its own user id. The app talks to it only through a socket file on a shared volume, with the shared `SANDBOX_TOKEN`. |
 
 `./data`, `./sessions` and `./resume` are mounted into the app, so accounts, history and the problem bank survive rebuilds and upgrades. The problem bank is downloaded on first start.
 
@@ -68,7 +68,7 @@ Then run `docker compose up -d --build` (or deploy with GitHub Actions, below). 
 
 **Choose the limits from your budget.** A call is one request to the model (a chat message, a generated problem, a grading). The most a day can cost is about `DAILY_MODEL_CALLS_TOTAL` times the cost of one call on your model. Sign-up is open, so a stranger can create accounts, but each one is held to the per-user limit, all of them together to the site limit, and each address may start only 10 sign-ups an hour (`REGISTER_PER_IP_HOUR`).
 
-**What a visitor can and cannot do.** Anyone can sign up and use the app within those limits, and run their own code in the sandbox: one run at a time each, at most 40 steps a minute (`CODE_RUNS_PER_MINUTE`; a compile and a run are two), up to 25 seconds each, within the sandbox's memory and process limits. The sandbox can reach the app's own address on the private network, which is the same page the public can already open. There is no invite system: if you want a closed site, keep the domain private or put your own access control in front.
+**What a visitor can and cannot do.** Anyone can sign up and use the app within those limits, and run their own code in the sandbox: one run at a time each, at most 40 steps a minute (`CODE_RUNS_PER_MINUTE`; a compile and a run are two), up to 25 seconds each, within the sandbox's memory and process limits. The sandbox has no network at all, so code run in it cannot reach the app, the server or the internet. There is no invite system: if you want a closed site, keep the domain private or put your own access control in front.
 
 ## Automated deploys with GitHub Actions
 
@@ -101,18 +101,18 @@ Prepdeck is a standard container image, so it runs anywhere containers do. This 
 | --- | --- |
 | **The image** | Build it with `docker build -t prepdeck .` and push it to your registry. The same image runs the app (`python app.py`, the default) and the sandbox (`python -m sandbox.server`). |
 | **Two workloads** | The app (port 7860, health check `GET /login`) and the sandbox (port 9000, health check `GET /health`). |
-| **One shared secret** | Give both the same `SANDBOX_TOKEN`. Set `SANDBOX_URL` on the app to the sandbox's address, for example `http://sandbox:9000`. |
+| **One shared secret** | Give both the same `SANDBOX_TOKEN`. Set `SANDBOX_URL` on the app to the sandbox's address, for example `http://sandbox:9000`. When both share a host, a socket file on a shared volume is safer, because the sandbox then needs no network: `SANDBOX_SOCKET=/run/sandbox/sandbox.sock` on the sandbox and `SANDBOX_URL=unix:/run/sandbox/sandbox.sock` on the app. |
 | **An isolated sandbox** | The sandbox runs untrusted code, so deny it all egress except traffic from the app, give it a read-only root filesystem, writable in-memory volumes at `/work` (with `exec`) and `/tmp`, and CPU, memory and process limits. It needs root and the capabilities `CHOWN, DAC_OVERRIDE, KILL, SETUID, SETGID` to give each run its own user id; drop everything else and set `no-new-privileges`. Mirror the `sandbox` service in `docker-compose.yml`. It must not mount the app's volumes or secrets. |
 | **Persistent storage** | Mount a volume at `/app/data` (accounts, history, problem bank), and optionally `/app/sessions` and `/app/resume`. The container user must be able to write to it (`APP_USER`, user 1000 by default). |
 | **Settings** | Pass them as environment variables or mount a `.env` at `/app/.env`. The app reads `.env` itself and lets it win over the container's environment. |
-| **HTTPS** | Terminate TLS at your ingress or load balancer and forward to port 7860 with streaming responses unbuffered (the interviewer's replies stream). Set `COOKIE_SECURE=1` and `TRUSTED_PROXY=1`, and make sure your proxy appends the real client address to `X-Forwarded-For`. |
+| **HTTPS** | Terminate TLS at your ingress or load balancer and forward to port 7860 with streaming responses unbuffered (the interviewer's replies stream). Allow WebSocket upgrades on `/voice/live`, or live voice cannot connect. Set `COOKIE_SECURE=1` and `TRUSTED_PROXY=1`, and make sure your proxy appends the real client address to `X-Forwarded-For`. |
 | **One replica** | Data is stored in SQLite files, so run exactly one app replica per data volume. Do not scale the app horizontally. |
 
 ## Security
 
 - **Keep secrets out of git.** `.env` and `data/` are in `.gitignore`. On a server, `.env` should be readable only by the deploy user.
 - **Reach.** By default the app listens on `127.0.0.1` only. Setting `GRADIO_SERVER_NAME=0.0.0.0` (or `BIND_ADDR=0.0.0.0` with Docker) exposes it to your network, where sign-up is open to anyone who can reach it. Put it behind HTTPS and decide who should have access.
-- **Code execution.** With Docker, code from the editor runs in the separate sandbox container described above. Without Docker it runs on your machine, inside the system sandbox on macOS, and like any program you run yourself elsewhere; there it is switched off automatically when the app is exposed beyond localhost (override with `ALLOW_CODE_RUN=1` only if you trust everyone who can reach it).
+- **Code execution.** With Docker, code from the editor runs in the separate sandbox container described above. Without Docker it runs on your machine: inside the system sandbox on macOS, and not at all on Linux, which has none. It is also switched off when the app is exposed beyond localhost. `ALLOW_CODE_RUN=1` overrides both: on Linux that code can then read your `.env`, so use it only if you trust everyone who can reach the app.
 - **Accounts.** Passwords are bcrypt hashes; login tokens last 10 minutes and renew themselves; the refresh token expires 1 day after sign-in. Every response carries `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and `Permissions-Policy`.
 - **What leaves your server:** your users' messages and code to the model you chose, the one-time problem bank download, public blog and interview-experience feeds on the Dashboard, and Learn pages when someone opens them.
 - **Spend.** Always set the daily model-call limits on a public site, and a spend limit in your model provider's console.
