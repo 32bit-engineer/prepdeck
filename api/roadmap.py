@@ -34,7 +34,7 @@ def next_up(have: Dict[str, Dict[str, Any]]) -> str:
 
 
 # The roadmap is drawn on a fixed canvas (like a locked flow): every box and arrow has a set position, computed here once.
-NODE_W, NODE_H = 148, 70
+NODE_W, NODE_H = 152, 78
 GAP_X, PAD_X, TITLE_H, PAD_B = 20, 14, 24, 14
 GROUP_GAP, ROW_GAP, MARGIN = 44, 88, 28
 

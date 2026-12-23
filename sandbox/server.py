@@ -15,6 +15,7 @@ import json
 import os
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import tempfile
@@ -203,10 +204,22 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(500, {"error": f"could not run: {type(e).__name__}"})
 
 
+class UnixServer(ThreadingHTTPServer):
+    """Listens on a socket file instead of a port, so the container can have no network. Any user may connect; the token decides."""
+    address_family = socket.AF_UNIX
+
+    def server_bind(self):
+        Path(self.server_address).unlink(missing_ok=True)  # left by the previous start
+        self.socket.bind(self.server_address)
+        os.chmod(self.server_address, 0o666)
+        self.server_name, self.server_port = "sandbox", 0
+
+
 def serve(port: int = 9000) -> None:
     if not TOKEN:
         raise SystemExit("SANDBOX_TOKEN is not set: refusing to run code for anyone who asks.")
-    ThreadingHTTPServer(("0.0.0.0", port), Handler).serve_forever()
+    path = os.environ.get("SANDBOX_SOCKET")
+    (UnixServer(path, Handler) if path else ThreadingHTTPServer(("0.0.0.0", port), Handler)).serve_forever()
 
 
 if __name__ == "__main__":

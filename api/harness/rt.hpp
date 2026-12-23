@@ -164,7 +164,8 @@ inline bool same(const J& a, const J& b) {
 }
 inline J unordered(J j, int depth) {
     if (depth == 0 || j.t != J::ARR) return j;
-    for (J& x : j.a) x = unordered(x, depth - 1);
+    for (J& x : j.a) x = unordered(x, depth == 3 ? 1 : depth - 1);
+    if (depth == 3) return j;  // only the lists inside are free
     sort(j.a.begin(), j.a.end(), [](const J& x, const J& y) { return text(x) < text(y); });
     return j;
 }

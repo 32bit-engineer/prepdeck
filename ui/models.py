@@ -7,7 +7,14 @@ import gradio as gr
 from api import db, keys, models, users
 from api.models import Router
 from resources.data import interview_types
+from ui.progress import NAMES
 from utils.errors import APIError
+from utils.ui import FAILED, box
+
+
+def here(err: APIError) -> str:
+    """The message, without sending someone to the page they are on."""
+    return str(err).replace(models.NEED_KEY, "Save your own API key under Connections first.")
 
 
 def test_model(router: Router, spec: str) -> tuple[bool, str]:
@@ -17,24 +24,18 @@ def test_model(router: Router, spec: str) -> tuple[bool, str]:
     if models.to_spec(spec) == models.SAME:
         return True, "Grading will use each interview's own model."
     try:
-        router.get(spec)
-        return True, f"{models.label(models.to_spec(spec))} is reachable."
+        router.get(spec, retest=True)
+        return True, f"{models.label(models.to_spec(spec))} works."
     except APIError as e:
-        return False, f"Not reachable: {e}"
+        return False, here(e)
     except Exception as e:  # a slow or odd answer from the model server is still an answer
-        return False, f"Not reachable: {type(e).__name__}: {str(e)[:200]}"
+        return False, f"It did not answer: {type(e).__name__}: {str(e)[:200]}"
 
 
-def say(text: str, kind: str = "") -> str:
-    return f'<p class="{kind}">{html.escape(text)}</p>' if text else ""
-
-
-def keys_html(uid) -> str:
-    saved = keys.saved(uid) if uid else []
-    if not saved:
-        return '<p class="muted">No key saved. Everything except the AI features works without one.</p>'
-    return "".join(f'<p><b>{models.CLOUD[k["provider"]][0]}</b> ····{html.escape(k["tail"])} '
-                   f'{"saved" if k["ok"] else "can no longer be read: add it again"}</p>' for k in saved if k["provider"] in models.CLOUD)
+def providers(uid) -> list:
+    """The provider tiles: a name, and on the second line whether your key is saved."""
+    mine = {k["provider"]: f"Key ····{k['tail']} saved" if k["ok"] else "Key unreadable, add it again" for k in (keys.saved(uid) if uid else [])}
+    return [(f"{v[0]}\n{mine.get(k, 'No key yet')}", k) for k, v in models.CLOUD.items()]
 
 
 def save_key(router: Router, provider: str, key: str):
@@ -46,104 +47,143 @@ def save_key(router: Router, provider: str, key: str):
         return "Pick a provider.", False
     before = keys.get(uid, provider)
     try:
-        keys.save(uid, provider, key)
+        added = keys.save(uid, provider, key)
     except APIError as e:
         return str(e), False
     ok, message = test_model(router, f"{provider}:{models.CLOUD[provider][4][0]}")
     if ok:
         return f"Saved. {message}", True
-    keys.save(uid, provider, before) if before else keys.remove(uid, provider)
+    keys.save(uid, provider, before) if before else keys.remove(uid, provider, added)
     return f"Not saved. {message}", False
+
+
+def stored(type_: str) -> str:
+    """The model in use for this role, as the boxes show it."""
+    if type_ == "grading":
+        return models.to_spec(db.get_setting("model.grading", "")) or models.grader_for(models.SAME)
+    return models.assigned(type_)
 
 
 def get_models_ui(router: Router) -> None:
     own_keys = not keys.self_host()
     with gr.Tab("Models") as tab:
         where = ("Cloud models appear once you have saved your own API key below." if own_keys
-                 else "Local models come from Ollama or LM Studio; cloud models appear once their API key is in <code>.env</code>.")
+                 else "Local models come from Ollama or LM Studio; cloud models appear once their API key is in the server settings (<code>.env</code>).")
         gr.HTML(f'<div class="page"><div class="page-head"><h1>Models</h1><p>Changes save immediately and apply to the next interview. {where}</p></div></div>')
-        with gr.Column(elem_id="models_page"):
-            status = gr.HTML(elem_id="models_status")
+        failed = gr.HTML(FAILED)
+        with gr.Column(elem_id="models_page", elem_classes=["off"]) as body:  # empty boxes are not your settings
             dropdowns = []
             if own_keys:
                 with gr.Group(elem_classes=["settings-card"]):
-                    gr.Markdown("#### Your API keys\nAI feedback, the interviewer and generated problems run on your own key, billed to you by the provider. "
+                    gr.Markdown("#### Connections\nPick a provider, then paste your key. AI feedback, the interviewer and generated problems run on your own key, billed to you by the provider. "
                                 "It is stored encrypted and never shown again. Set a spend limit at the provider, and remove the key here whenever you like.")
-                    key_list = gr.HTML(elem_id="key_list")
+                    provider = gr.Radio(providers(None), value=None, show_label=False, container=False, elem_id="provider_pick")
                     with gr.Row(equal_height=True, elem_classes=["model-row"]):
-                        provider = gr.Dropdown([(v[0], k) for k, v in models.CLOUD.items()], value="openai", show_label=False, container=False, min_width=160)
                         key_box = gr.Textbox(type="password", placeholder="Paste your API key", show_label=False, container=False, scale=2, min_width=220)
                         save_btn = gr.Button("Save key", size="sm", variant="primary", scale=0, min_width=100)
-                        remove_btn = gr.Button("Remove", size="sm", scale=0, min_width=90)
+                        remove_btn = gr.Button("Remove", size="sm", scale=0, min_width=90, interactive=False)
+                    asked = gr.State(("", 0))  # the provider, and when its key was added
+                    with gr.Column(elem_classes=["off"], elem_id="key_question") as confirm:
+                        question = gr.Markdown()
+                        with gr.Row(elem_classes=["button-row"]):
+                            yes_btn = gr.Button("Remove key", size="sm", variant="stop", scale=0, min_width=120)
+                            no_btn = gr.Button("Cancel", size="sm", scale=0, min_width=90)
 
             def row(label: str, type_: str) -> None:
-                with gr.Row(equal_height=True, elem_classes=["model-row"]):
-                    gr.Markdown(label)
-                    dd = gr.Dropdown(show_label=False, container=False, choices=[], value=None, allow_custom_value=True, scale=2, min_width=260)
-                    test = gr.Button("Test", size="sm", scale=0, min_width=80)
+                with gr.Column(elem_classes=["role-card"], min_width=0):
+                    gr.HTML(f'<div class="role-name role-{type_}"><i aria-hidden="true"></i>{html.escape(label)}</div>')
+                    with gr.Row():
+                        dd = gr.Dropdown(label=f"Model for {label}", show_label=False, container=False, choices=[], value=None, allow_custom_value=True, scale=2, min_width=0)
+                        test = gr.Button("Test", size="sm", scale=0, min_width=56)
 
                 def save(spec):
+                    """Keep a choice that can work; otherwise say why and show the stored one again."""
                     if not spec:
-                        return ""
+                        return gr.update(value=stored(type_))
                     spec = models.to_spec(spec)
+                    try:
+                        models.check(spec, grading=type_ == "grading")
+                    except APIError as e:
+                        gr.Warning(html.escape(here(e)), duration=8)
+                        return gr.update(value=stored(type_))
                     db.set_setting(f"model.{type_}", spec)
-                    return say(f"Saved: {models.label(spec)}", "ok")
+                    gr.Info(html.escape(f"Saved: {models.label(spec)}"), duration=4)
+                    return gr.update()
 
-                dd.input(save, inputs=[dd], outputs=[status])
+                dd.input(save, inputs=[dd], outputs=[dd])
 
                 def check(spec):
                     ok, message = test_model(router, spec)
-                    (gr.Info if ok else gr.Warning)(message, duration=6)  # a toast, so it is seen wherever the page is scrolled to
-                    return say(message, "ok" if ok else "bad")
+                    (gr.Info if ok else gr.Warning)(html.escape(message), duration=4 if ok else 8)
 
-                test.click(check, inputs=[dd], outputs=[status])
+                test.click(check, inputs=[dd])
                 dropdowns.append(dd)
 
-            with gr.Group(elem_classes=["settings-card"]):
-                gr.Markdown("#### Interviewer\nWrites the problem and runs the interview.")
-                for label, type_ in interview_types:
-                    row(label, type_)
-                agentic = gr.Checkbox(label="Agentic interviewer: it can run your tests, read your submission verdicts, check the clock and keep its own notes before it replies. "
-                                      "Works with Anthropic, OpenAI, Gemini, DeepSeek and OpenRouter models; local models keep the plain chat.")
-                agentic.input(lambda v: db.set_setting("agent.enabled", "1" if v else "0"), inputs=[agentic])
-            with gr.Group(elem_classes=["settings-card"]):
-                gr.Markdown("#### Timed LLD assistant\nReplaces the interviewer in a timed LLD simulation. It only explains the problem and shows small language examples, so a small local model is enough.")
-                row("LLD simulation", "lld_sim")
-            with gr.Group(elem_classes=["settings-card"]):
-                gr.Markdown("#### Grader\nWrites the debrief and the score. A strong cloud model grades more honestly than a small local one.")
-                row("All interview types", "grading")
-            with gr.Group(elem_classes=["settings-card"]):
-                gr.Markdown("#### Revision\nHow often a random interview brings back a problem you have already done. Low scores come back first.")
-                chance = gr.Slider(0, 100, step=5, label="Chance (%)")
-                chance.release(lambda v: db.set_setting("revision_chance", int(v)), inputs=[chance])
+            with gr.Row(elem_id="model_cols", elem_classes=["two-cols"]):
+                with gr.Column(scale=5, min_width=0, elem_id="model_roles"):
+                    with gr.Group(elem_classes=["settings-card"]):
+                        gr.Markdown("#### Interviewers\nEach kind of interview can have its own model. It writes the problem and runs the conversation.")
+                        with gr.Column(elem_classes=["role-grid"]):
+                            for label, type_ in interview_types:
+                                row(NAMES.get(type_, label), type_)
+                        agentic = gr.Checkbox(label="Interviewer can use tools", info="It runs your tests, reads your verdicts, checks the clock and keeps notes before it replies. Cloud models only; local models keep the plain chat.", elem_id="agentic")
+                        agentic.input(lambda v: db.set_setting("agent.enabled", "1" if v else "0"), inputs=[agentic])
+                with gr.Column(scale=3, min_width=0, elem_id="model_side"):
+                    with gr.Group(elem_classes=["settings-card"]):
+                        gr.Markdown("#### Assistant\nTakes the interviewer's place in a timed low-level design simulation. It only explains the problem, so a small local model is enough.")
+                        row("Timed simulation", "lld_sim")
+                    with gr.Group(elem_classes=["settings-card"]):
+                        gr.Markdown("#### Grader\nWrites the debrief and the score. A strong cloud model grades more honestly than a small local one.")
+                        row("All interviews", "grading")
+                    with gr.Group(elem_classes=["settings-card"]):
+                        gr.Markdown("#### Revision\nHow often a random interview brings back a problem you have already done. Low scores come back first.")
+                        chance = gr.Slider(0, 100, step=1, label="Chance (%)")
+                        chance.release(lambda v: db.set_setting("revision_chance", int(v)), inputs=[chance], js="(v) => Math.min(100, Math.max(0, Math.round(v)))")  # the box corrects a number that is too big, but sends it as typed
+
+        def tiles():
+            return gr.update(choices=providers(None if users.is_guest() else users.current.get()))
 
         def load():
             choices = models.choices()
             known = {s for _, s in choices}
             out = []
             for type_ in [t for _, t in interview_types] + ["lld_sim"]:
-                current = models.assigned(type_)
+                current = stored(type_)
                 extra = [] if current in known else [(models.label(current), current)]
                 out.append(gr.update(choices=choices + extra, value=current))
-            grading = models.to_spec(db.get_setting("model.grading", "")) or models.grader_for(models.SAME)
+            grading = stored("grading")
             options = [(models.label(models.SAME), models.SAME)] + choices
             if grading not in {s for _, s in options}:
                 options.append((models.label(grading), grading))
             out.append(gr.update(choices=options, value=grading))
-            return out + [float(db.get_setting("revision_chance", "20")), db.get_setting("agent.enabled", "1") == "1"]
+            return out + [float(db.get_setting("revision_chance", "20")), db.get_setting("agent.enabled", "1") == "1"] + ([tiles()] if own_keys else [])
 
-        shown = tab.select(load, outputs=dropdowns + [chance, agentic])
+        view = dropdowns + [chance, agentic] + ([provider] if own_keys else [])
+        tab.select(lambda: (*load(), "", box(True)), outputs=[*view, failed, body])
         if own_keys:
             def add(name, key):
                 message, ok = save_key(router, name, key)
-                (gr.Info if ok else gr.Warning)(message, duration=8)
-                return "", keys_html(users.current.get())  # the key never stays in the page
+                (gr.Info if ok else gr.Warning)(message, duration=4 if ok else 8)
+                return "" if name else gr.update(), tiles()  # the key never stays in the page; without a provider there is nothing to try it with yet
 
-            def drop(name):
-                if users.current.get():
-                    keys.remove(users.current.get(), name)
-                return keys_html(users.current.get())
+            def has_key(name):
+                uid = users.current.get()
+                return gr.update(interactive=not users.is_guest(uid) and any(k["provider"] == name for k in keys.saved(uid)))
 
-            shown.then(lambda: keys_html(users.current.get()), outputs=[key_list])
-            save_btn.click(add, inputs=[provider, key_box], outputs=[key_box, key_list]).then(load, outputs=dropdowns + [chance, agentic])
-            remove_btn.click(drop, inputs=[provider], outputs=[key_list]).then(load, outputs=dropdowns + [chance, agentic])
+            def ask(name):
+                added = next((k["added"] for k in keys.saved(users.current.get()) if k["provider"] == name), 0)
+                return f"Remove your {models.CLOUD[name][0]} key? It cannot be shown again, so you would have to get it from the provider.", box(True), (name, added)
+
+            def drop(asked):
+                name, added = asked
+                gone = keys.remove(users.current.get(), name, added)
+                (gr.Info if gone else gr.Warning)(f"{models.CLOUD[name][0]} key removed." if gone else "That key was changed or removed in another tab, so nothing was removed.", duration=4 if gone else 8)
+                return tiles(), box()
+
+            save_btn.click(add, inputs=[provider, key_box], outputs=[key_box, provider]).then(load, outputs=view).then(has_key, inputs=[provider], outputs=[remove_btn])
+            remove_btn.click(ask, inputs=[provider], outputs=[question, confirm, asked]).then(None, js="() => setTimeout(() => document.getElementById('key_question').scrollIntoView({ block: 'center' }), 100)")
+            no_btn.click(lambda: box(), outputs=[confirm])
+            yes_btn.click(drop, inputs=[asked], outputs=[provider, confirm]).then(load, outputs=view).then(has_key, inputs=[provider], outputs=[remove_btn])
+            tab.select(has_key, inputs=[provider], outputs=[remove_btn], show_progress="hidden")
+            provider.change(has_key, inputs=[provider], outputs=[remove_btn], show_progress="hidden")
+            provider.input(lambda: box(), outputs=[confirm], queue=False)  # the question was about the other provider

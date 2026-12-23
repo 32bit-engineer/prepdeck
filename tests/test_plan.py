@@ -83,10 +83,23 @@ def test_only_things_the_app_can_track_survive():
 def test_an_unusable_reply_is_retried_once_then_reported():
     plan.create(brief(), model("sorry, no", reply(DSA)), MON)
     assert plan.current()
-    plan.delete()
+    plan.delete(plan.current()["id"])
     with pytest.raises(ValueError, match="didn't return a plan"):
         plan.create(brief(), model("no", "still no"), MON)
     assert plan.current() is None
+
+
+def test_a_delete_from_an_old_tab_leaves_the_plan_that_replaced_it():
+    plan.create(brief(), model(reply(DSA)), MON)
+    shown, old = plan.current()["id"], plan.tasks()[0]["id"]
+    plan.create(brief(), model(reply(DSA)), MON)
+    with pytest.raises(ValueError, match="another tab"):
+        plan.delete(shown)
+    for press in (lambda: plan.finish(old, "done", MON), lambda: plan.finish(old, "struggled", MON), lambda: plan.undo(old, MON), lambda: plan.task(old)):
+        with pytest.raises(plan.Replaced):
+            press()
+    assert all(t["status"] == "todo" for t in plan.tasks())
+    assert plan.current() and plan.tasks()
 
 
 def test_renaming_keeps_every_task_where_it_was():
@@ -293,3 +306,26 @@ def test_heatmap_shows_a_full_year():
     out = heatmap(days, MON)
     assert out.count("data-tip=") == 52 * 7 + 1
     assert "4</b><span>activities this year" in out and "3</b><span>longest streak" in out
+
+
+def test_a_tick_given_by_hand_can_be_taken_back():
+    plan.create(brief(), model(reply(DSA)), MON)
+    before = [(t["id"], t["status"]) for t in plan.tasks()]
+    first = plan.tasks()[0]["id"]
+    for how in ("done", "struggled"):  # the second also adds revision tasks, which go again
+        plan.finish(first, how, MON)
+        assert plan.undo(first, MON)
+        assert sorted((t["id"], t["status"]) for t in plan.tasks()) == sorted(before)
+    plan.finish(first, "done", MON, ref="attempt:1")  # the app saw the work: the next sync would only tick it again
+    assert not plan.undo(first, MON)
+
+
+def test_a_running_quiz_survives_a_reload_and_ends_with_the_round():
+    state = quiz.step(None, _msg("start", "dsa"), random.Random(3))
+    state = quiz.step(state, _msg("answer", state["questions"][0]["answer"]))
+    state = quiz.step(state, _msg("next"))
+    quiz.keep(state)
+    assert "Question 2 of 10, 1 right so far" in quiz.home_html()  # what a fresh page shows
+    assert quiz.step(None, _msg("resume")) == state
+    quiz.keep({**state, "done": True})
+    assert quiz.kept() is None and "Continue" not in quiz.home_html()

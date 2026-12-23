@@ -60,3 +60,27 @@ def test_no_encryption_key_means_nothing_is_stored(hosted):
     hosted.delenv("KEY_ENCRYPTION_KEYS")
     with pytest.raises(APIError):
         keys.save(1, "openai", "sk-user-secret-abcd")
+
+
+def test_on_a_shared_site_the_owners_resume_and_the_sessions_folder_are_not_used(tmp_path, monkeypatch):
+    from api import llm
+
+    mine, theirs = tmp_path / "owner.md", tmp_path / "upload.md"
+    mine.write_text("owner's resume")
+    theirs.write_text("their resume")
+    monkeypatch.setenv("RESUME_PATH", str(mine))
+    monkeypatch.setenv("SELF_HOST", "false")
+    assert llm.load_resume_text() == "" and llm.load_resume_text(str(theirs)) == "their resume"
+    manager = llm.LLMManager.__new__(llm.LLMManager)
+    manager.sessions_dir = str(tmp_path / "sessions")
+    manager._save_session("p", [], "coding", "f")
+    assert not (tmp_path / "sessions").exists()
+    monkeypatch.setenv("SELF_HOST", "true")
+    assert llm.load_resume_text() == "owner's resume"
+
+
+def test_removing_a_key_leaves_the_one_that_replaced_it(hosted):
+    shown = keys.save(1, "openai", "sk-user-secret-abcd")
+    now = keys.save(1, "openai", "sk-user-secret-efgh")
+    assert not keys.remove(1, "openai", shown) and keys.get(1, "openai") == "sk-user-secret-efgh"
+    assert keys.saved(1)[0]["added"] == now and keys.remove(1, "openai", now) and not keys.saved(1)

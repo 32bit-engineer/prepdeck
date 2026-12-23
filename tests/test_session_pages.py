@@ -1,3 +1,4 @@
+import time
 from types import SimpleNamespace
 
 import gradio as gr
@@ -20,13 +21,12 @@ def test_no_model_is_contacted_before_the_page_opens():
     coding.prepare_interview("lld", "Easy", "x", None, True, 30, router)
 
 
-def test_every_model_is_checked_before_the_problem_is_written():
+def test_a_stored_practice_problem_opens_without_asking_a_model_and_an_interview_asks_them_all_first():
     seen = []
     pid = db.add_problem("lld", "x", "Easy", "## Parking lot", "", "main")
     practice = coding.prepare_interview("lld", "Easy", "x", pid, False, 0, None)
     list(coding.generate_problem({**practice, "chat_model": "sim"}, "", None, SimpleNamespace(get=seen.append)))
-    assert sorted(seen) == ["main", "sim"]  # practice is not graded: no grader needed
-    seen.clear()
+    assert seen == []  # nothing has to be written, so nothing is waited for
     ctx = {**practice, "mode": "interview", "chat_model": "sim"}  # a timed LLD interview uses the simulator model and the grader
     out = list(coding.generate_problem(ctx, "", None, SimpleNamespace(get=seen.append)))
     assert sorted(seen) == ["grader", "main", "sim"]
@@ -66,7 +66,23 @@ def test_problem_extras_show_tags_and_earlier_solves():
     assert coding.problem_extras({}) == ""
 
 
-def test_a_problem_still_to_be_written_starts_with_a_placeholder():
+def test_a_problem_still_to_be_written_first_clears_the_last_one():  # the page loader covers it until the text arrives
     ctx = coding.prepare_interview("lld", "Easy", "x", None, False, 0, None)
     first = next(coding.generate_problem(ctx, "", None, SimpleNamespace(get=lambda spec: None)))
-    assert first[0].startswith("Connecting")
+    assert first[0] == ""
+
+
+def test_a_reloaded_interview_goes_on_with_its_own_clock_and_a_closed_one_becomes_practice():
+    ctx = coding.prepare_interview("coding", "Easy", "x", None, True, 30, None)
+    iid = db.add_interview(30, 2)
+    db.set_deadline(iid, time.time() + 600)
+    pid = db.add_problem("coding", "x", "Easy", "## A", "", "main")
+    db.close_attempt(db.add_attempt(pid, "main", interview_id=iid))
+    second = db.add_attempt(pid, "main", interview_id=iid)
+    now = coding.running_interview(second)
+    assert (now["minutes"], now["planned"], now["index"]) == (30, 2, 2) and 590 < now["deadline"] - time.time() <= 600
+    assert f"resume={second}" in coding.unfinished_html() and "minutes left" in coding.unfinished_html()
+    assert coding.running_interview(db.add_attempt(pid, "main")) == {"minutes": 0}  # an interview without a clock
+    assert coding.running_interview(db.add_attempt(pid, "main", mode="practice")) is None and coding.running_interview(None) is None and ctx
+    db.set_deadline(iid, time.time() - 3600)
+    assert coding.running_interview(second) is None  # time ran out while the page was closed

@@ -1,5 +1,7 @@
 """The Models tab's Test button always answers, with a worked/failed flag, whatever the model server does."""
 
+import pytest
+
 from api import models
 from ui import models as page
 from utils.errors import APIError
@@ -9,14 +11,14 @@ class Router:
     def __init__(self, error=None):
         self.error = error
 
-    def get(self, spec):
+    def get(self, spec, retest=False):
         if self.error:
             raise self.error
 
 
 def test_reachable_model():
     ok, message = page.test_model(Router(), "ollama:qwen2.5:7b-instruct")
-    assert ok and "is reachable" in message
+    assert ok and "works" in message
 
 
 def test_nothing_chosen_is_a_failure_not_a_crash():
@@ -39,6 +41,32 @@ def test_any_other_error_is_reported_too():
     assert not ok and "TimeoutError" in message and "took too long" in message
 
 
-def test_message_is_escaped_in_the_status_line():
-    assert "<script>" not in page.say("<script>alert(1)</script>", "bad")
-    assert page.say("") == ""
+class Client:
+    status = True
+    test_status = None
+
+    def __init__(self, answers, code=None):
+        self.answers, self.code, self.asked = answers, code, 0
+
+    def test_llm(self):
+        self.asked, self.test_status = self.asked + 1, self.code
+        return self.answers
+
+
+def test_the_default_model_is_really_asked(monkeypatch):
+    monkeypatch.setenv("SELF_HOST", "true")
+    good, bad = Client(True), Client(False, 401)
+    assert page.test_model(models.Router(good), models.ENV_DEFAULT)[0] and good.asked == 1
+    ok, message = page.test_model(models.Router(bad), models.ENV_DEFAULT)
+    assert not ok and "did not accept the API key" in message
+
+
+def test_only_a_model_that_can_run_is_kept(monkeypatch):
+    monkeypatch.setenv("SELF_HOST", "true")
+    models.check("ollama:some-new-model"), models.check(models.ENV_DEFAULT), models.check(models.SAME, grading=True)
+    for bad in ("nonsense", "nope:x", "openai:", models.SAME):
+        with pytest.raises(APIError, match="not a valid model"):
+            models.check(bad)
+    monkeypatch.setenv("SELF_HOST", "false")
+    with pytest.raises(APIError, match="OpenAI key first"):
+        models.check("openai:gpt")

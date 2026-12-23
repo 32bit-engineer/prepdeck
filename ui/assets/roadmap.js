@@ -19,7 +19,8 @@
     vp.style.height = Math.ceil(H * view.k) + "px";
     st.style.transform = `translate(${view.x}px, 0) scale(${view.k})`;
   };
-  const fit = (vp, st) => { view.k = clamp(Math.min(1, (vp.clientWidth - 8) / +st.dataset.w), MIN, 1); view.manual = false; view.x = 0; view.y = 0; };
+  // never smaller than readable: a narrower window pans sideways instead
+  const fit = (vp, st, least = 0.85) => { view.k = clamp(Math.min(1, (vp.clientWidth - 8) / +st.dataset.w), least, 1); view.manual = false; view.x = 0; view.y = 0; };
   const zoom = (vp, st, to, cx, cy) => {
     to = clamp(to, MIN, MAX);
     const px = (cx - view.x) / view.k;
@@ -104,7 +105,7 @@
     const z = e.target.closest?.("[data-zoom]");
     if (z) {
       const vp = z.closest(".rm-view"), st = vp.querySelector(".rm-stage");
-      if (z.dataset.zoom === "fit") { fit(vp, st); place(vp, st); }
+      if (z.dataset.zoom === "fit") { fit(vp, st, MIN); view.manual = true; place(vp, st); }
       else zoom(vp, st, view.k * (z.dataset.zoom === "in" ? 1.2 : 1 / 1.2), vp.clientWidth / 2, vp.clientHeight / 2);
       return;
     }
@@ -140,5 +141,4 @@
   document.addEventListener("pointerup", stop); document.addEventListener("pointercancel", stop);
   new MutationObserver(schedule).observe(document.documentElement, { childList: true, subtree: true });
   addEventListener("resize", schedule);
-  setInterval(schedule, 1000);
 })();

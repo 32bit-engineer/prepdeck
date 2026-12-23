@@ -1,5 +1,42 @@
+import html
 import re
 import textwrap
+
+import gradio as gr
+
+
+def box(on=False) -> dict:
+    """Show or hide a Column or Group. Gradio 6 ignores visible="hidden" on a Column, and visible=False takes its contents out of the page."""
+    return gr.update(elem_classes=[] if on else ["off"])
+
+
+def visible_if(on):
+    """The value for visible=. Hidden parts stay in the page (Gradio 6 removes them for False): the scripts in ui/assets read and fill them."""
+    return True if on else "hidden"
+
+
+def empty(title: str, text: str, action: str = "") -> str:
+    """The one block for a page with nothing to show. `action` is the HTML of its one button."""
+    return f'<div class="empty"><b aria-hidden="true"><i></i><i></i><i></i></b><h3>{html.escape(title)}</h3><p>{html.escape(text)}</p>{action}</div>'
+
+
+# What a page holds until its first answer arrives. It shows after a moment (style.css), so it is only seen when that answer never comes.
+FAILED = '<div class="failed">' + empty("That did not load", "Your work is safe.", '<button type="button" class="primary" data-retry>Try again</button>') + "</div>"
+
+
+class Chat(gr.Chatbot):
+    """A chatbot whose value in Python is [[candidate text or None, interviewer text or None], ...]; Gradio 6 itself only speaks a list of messages."""
+
+    def get_block_name(self) -> str:
+        return "chatbot"  # drawn by the stock component
+
+    def preprocess(self, payload):
+        said = [(m["role"], "".join(c.get("text", "") for c in m["content"])) for m in super().preprocess(payload)]
+        return [[text, None] if role == "user" else [None, text] for role, text in said]
+
+    def postprocess(self, value):
+        sides = [(role, text) for pair in value or [] for role, text in zip(("user", "assistant"), pair) if text is not None]
+        return super().postprocess([{"role": role, "content": text} for role, text in sides])
 
 
 def add_interviewer_message(message):

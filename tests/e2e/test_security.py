@@ -7,7 +7,9 @@ import hmac
 import json
 import re
 import subprocess
+import threading
 import time
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
 import httpx
@@ -67,14 +69,14 @@ def test_forged_and_broken_tokens_are_refused(servers, name, build):
     assert httpx.get(a.url + "/", headers={"authorization": "Bearer " + token, **PAGE}, timeout=10).status_code == 307, name
 
 
-ROUTES = ["/config", "/info", "/queue/data?session_hash=x", "/game/state", "/problem/two-sum", "/theme.css", "/file=/etc/hosts", "/file=.env", "/file=data/interviews.db",
-          "/static/img/logo.svg", "/assets/index.js", "/gradio_api/config", "/run/predict", "/upload"]
+ROUTES = ["/config", "/gradio_api/info", "/gradio_api/queue/data?session_hash=x", "/game/state", "/problem/two-sum", "/theme.css", "/gradio_api/file=/etc/hosts", "/gradio_api/file=.env", "/gradio_api/file=data/interviews.db",
+          "/static/img/logo.svg", "/assets/index.js", "/gradio_api/config", "/gradio_api/run/predict", "/gradio_api/upload", "/voice/options", "/voice/speak", "/voice/transcribe"]
 
 
 @pytest.mark.parametrize("path", ROUTES)
 def test_nothing_is_served_to_a_stranger_who_has_not_opened_a_page(servers, path):
-    r = httpx.request("POST" if path in ("/run/predict", "/upload") else "GET", servers["a"].url + path, headers=PAGE if path == "/" else {}, timeout=10)
-    assert r.status_code in (307, 401), (path, r.status_code)
+    r = httpx.request("POST" if path in ("/gradio_api/run/predict", "/gradio_api/upload", "/voice/speak", "/voice/transcribe") else "GET", servers["a"].url + path, headers=PAGE if path == "/" else {}, timeout=10)
+    assert r.status_code in (307, 401) or (path == "/gradio_api/config" and r.status_code == 404), (path, r.status_code)  # 404: closed to everyone
 
 
 def test_a_visitor_sees_the_app_but_no_files_and_no_account(servers):
@@ -82,17 +84,22 @@ def test_a_visitor_sees_the_app_but_no_files_and_no_account(servers):
     with httpx.Client(base_url=a.url, timeout=20) as c:
         assert c.get("/", headers=PAGE).status_code == 200 and c.get("/config").status_code == 200
         assert c.get("/auth/me").status_code == 401
-        for path in ("/file=/etc/hosts", "/file=.env", "/file=data/interviews.db", "/plan/export.xlsx", "/workspace/download/x.zip", "/proxy=http://127.0.0.1/"):
+        for path in ("/gradio_api/file=/etc/hosts", "/gradio_api/file=.env", "/gradio_api/file=data/interviews.db", "/plan/export.xlsx", "/workspace/download/x.zip", "/voice/options"):
             assert c.get(path).status_code == 401, path
-        assert c.post("/upload", files={"files": ("a.txt", b"x")}).status_code == 401
+        assert c.get("/gradio_api/proxy=http://127.0.0.1/").status_code == 404  # closed to everyone
+        assert c.post("/voice/speak", json={"text": "hi"}).status_code == 401
+        assert c.post("/gradio_api/upload", files={"files": ("a.txt", b"x")}).status_code == 401
         fns = c.get("/config").json()
-        go = next(i for i, b in enumerate(fns["dependencies"]) if any(c_["id"] == t[0] and c_["props"].get("value") == "Reset selected" for t in b["targets"] for c_ in fns["components"]))
-        refused = c.post("/run/predict", json={"fn_index": go, "data": [[]], "session_hash": "x", "event_data": None, "trigger_id": None})
-        assert refused.status_code != 200 or "data" not in refused.json()  # an event not on the list never runs
+        go = next(i for i, b in enumerate(fns["dependencies"]) if any(c_["id"] == t[0] and c_["props"].get("value") == "Restore examples" for t in b["targets"] for c_ in fns["components"]))
+        joined = c.post("/gradio_api/queue/join", json={"fn_index": go, "data": [None] * len(fns["dependencies"][go]["inputs"]), "session_hash": "x", "event_data": None, "trigger_id": None})
+        assert joined.status_code == 200
+        with c.stream("GET", "/gradio_api/queue/data?session_hash=x") as events:
+            done = next(json.loads(line[5:]) for line in events.iter_lines() if "process_completed" in line)
+        assert done["success"] is False and "Sign in" in done["output"]["error"]  # an event not on the list never runs
 
 
-@pytest.mark.parametrize("path", ["/file=/etc/hosts", "/file=/etc/passwd", "/file=.env", "/file=../.env", "/file=data/interviews.db", "/file=%2e%2e/%2e%2e/etc/passwd",
-                                  "/file=/private/etc/hosts", "/file=api/auth.py", "/file=app.py", "/file=/proc/self/environ", "/file=tests/e2e/harness.py"])
+@pytest.mark.parametrize("path", ["/gradio_api/file=/etc/hosts", "/gradio_api/file=/etc/passwd", "/gradio_api/file=.env", "/gradio_api/file=../.env", "/gradio_api/file=data/interviews.db", "/gradio_api/file=%2e%2e/%2e%2e/etc/passwd",
+                                  "/gradio_api/file=/private/etc/hosts", "/gradio_api/file=api/auth.py", "/gradio_api/file=app.py", "/gradio_api/file=/proc/self/environ", "/gradio_api/file=tests/e2e/harness.py"])
 def test_a_signed_in_user_cannot_read_files_off_the_machine(servers, path):
     a = servers["a"]
     with browser() as c:
@@ -107,7 +114,7 @@ def test_sensitive_files_are_not_under_a_served_folder(servers):
     a = servers["a"]
     with browser() as c:
         sign_in(c, a, "a@example.test")
-        for path in ("/file=" + str(REPO / ".env"), "/file=" + str(a.data / "interviews.db"), "/file=" + str(a.data / "users" / "1.db"), "/file=" + str(REPO / "data" / "interviews.db")):
+        for path in ("/gradio_api/file=" + str(REPO / ".env"), "/gradio_api/file=" + str(a.data / "interviews.db"), "/gradio_api/file=" + str(a.data / "users" / "1.db"), "/gradio_api/file=" + str(REPO / "data" / "interviews.db")):
             assert c.get(a.url + path).status_code != 200, path
 
 
@@ -179,7 +186,8 @@ def test_the_login_page_only_redirects_to_this_site():
     script = ("const location = {origin: 'http://localhost:7860', search: '', hash: ''}; const sessionStorage = {getItem: () => ''};\n" + snippet +
               "\nconsole.log(next);")
     cases = {"/": "/", "/?resume=5#interview": "/?resume=5#interview", "/\\evil.example": "/", "//evil.example": "/", "https://evil.example/x": "/", "http://localhost:7860.evil.example/": "/",
-             "javascript:alert(1)": "/", "/%5Cevil.example": "/%5Cevil.example", "\\\\evil.example": "/", "/\t/evil.example": "/", " //evil.example": "/", "data:text/html,x": "/"}
+             "javascript:alert(1)": "/", "/%5Cevil.example": "/%5Cevil.example", "\\\\evil.example": "/", "/\t/evil.example": "/", " //evil.example": "/", "data:text/html,x": "/",
+             "/.//evil.example": "/", "http://localhost:7860//evil.example": "/", "/?profile=a#profile": "/?profile=a#profile"}
     for given, want in cases.items():
         out = subprocess.run(["node", "-e", script.replace("search: ''", f"search: {json.dumps('?next=' + __import__('urllib.parse').parse.quote(given, safe=''))}")], capture_output=True, text=True, timeout=20)
         assert out.stdout.strip() == want, (given, out.stdout, out.stderr)
@@ -196,3 +204,39 @@ def test_oversized_and_malformed_requests_are_refused_without_a_crash(servers):
         assert c.get(a.url + "/problem/99999999999999999999", headers=PAGE).status_code < 500
         assert c.get(a.url + "/roadmap/sim/sliding-window", params={"s": "a" * 20000, "k": "3"}).status_code in (200, 400)
         assert c.get(a.url + "/auth/me").status_code == 200  # still up and still signed in
+
+
+def test_a_link_in_a_file_field_is_never_fetched_by_the_server(servers):
+    """Gradio 4 downloads a URL found in a file field before any check of ours: a visitor could reach internal addresses through it."""
+    hits = []
+
+    class Internal(BaseHTTPRequestHandler):
+        def do_GET(self):
+            hits.append(self.path)
+            self.send_response(200)
+            self.end_headers()
+
+        def log_message(self, *args):
+            pass
+
+    httpd = HTTPServer(("127.0.0.1", 0), Internal)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        with httpx.Client(base_url=servers["d"].url, timeout=20) as c:
+            c.get("/", headers=PAGE)
+            config = c.get("/config").json()
+            chat = next(x["id"] for x in config["components"] if x["type"] == "chatbot")
+            tried = 0
+            for i, event in enumerate(config["dependencies"]):
+                if chat in event["inputs"]:
+                    link = {"path": f"http://127.0.0.1:{httpd.server_port}/{i}", "meta": {"_type": "gradio.FileData"}}
+                    data = [[[{"file": link, "alt_text": None}, None]] if x == chat else None for x in event["inputs"]]
+                    session = f"link{i}"
+                    joined = c.post("/gradio_api/queue/join", json={"fn_index": event.get("id", i), "data": data, "session_hash": session, "event_data": None, "trigger_id": None})
+                    if joined.status_code == 200:
+                        tried += 1
+                        with c.stream("GET", "/gradio_api/queue/data", params={"session_hash": session}) as stream:
+                            next((line for line in stream.iter_lines() if "process_completed" in line), None)
+            assert tried and not hits
+    finally:
+        httpd.shutdown()

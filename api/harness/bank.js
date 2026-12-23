@@ -49,7 +49,8 @@ const same = (a, b) => {
     if (Array.isArray(a) && Array.isArray(b)) return a.length === b.length && a.every((x, i) => same(x, b[i]));
     return a === b;
 };
-const unordered = (o, depth) => (depth === 0 || !Array.isArray(o) ? o : o.map((x) => unordered(x, depth - 1)).sort((x, y) => (text(x) < text(y) ? -1 : text(x) > text(y) ? 1 : 0)));
+// depth 3: only the lists inside are free
+const unordered = (o, depth) => (depth === 0 || !Array.isArray(o) ? o : depth === 3 ? o.map((x) => unordered(x, 1)) : o.map((x) => unordered(x, depth - 1)).sort((x, y) => (text(x) < text(y) ? -1 : text(x) > text(y) ? 1 : 0)));
 const lines = fs.readFileSync("cases.tsv", "utf8").split("\n").filter(Boolean);
 let passed = 0, shown = 0;
 lines.forEach((line, i) => {

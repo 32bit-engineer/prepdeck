@@ -3,15 +3,18 @@ import os
 from pathlib import Path
 
 import gradio as gr
+from gradio import routes
+from jinja2 import ChoiceLoader, DictLoader
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
-from api.audio import STTManager, TTSManager, silent
 from api.llm import LLMManager
 from api.models import Router
 from utils.config import Config
+from utils.errors import hook_failures
 from resources.prompts import prompts
-from api import bank, game, keys, lists, sheet, workspace
+from api import auth, bank, game, keys, lists, relay, sheet, voice, workspace
+from ui.admin import get_admin_ui
 from ui.achievements import get_achievements_ui
 from ui.coding import get_problem_solving_ui
 from ui.dashboard import get_dashboard_ui
@@ -19,85 +22,66 @@ from ui.history import get_history_ui
 from ui.learn import get_learn_ui
 from ui.saved import get_saved_ui
 from ui.models import get_models_ui
+from ui.nav import sidebar
 from ui.plan import get_plan_ui
 from ui import account
 from ui.community import routes as community_routes
+from ui.saved import routes as saved_routes
 from ui.problems import get_problems_ui, routes as problem_routes
 from ui.roadmap import routes as roadmap_routes
 from ui.profile import get_profile_ui
 from ui.progress import get_progress_ui
 from ui.quiz import get_quiz_ui
 from ui.workspaces import get_workspaces_ui
-from utils.params import default_audio_params
 
 
-def initialize_services():
-    """
-    Initialize configuration, LLM, TTS, and STT services.
-
-    Returns:
-        tuple: Containing Config, LLMManager, TTSManager, and STTManager instances.
-    """
+def load_model():
+    """The model set up in .env, or None when every user brings their own key (the server's keys are not used then)."""
     config = Config()
     if keys.self_host():
-        llm = LLMManager(config, prompts)
-    else:  # every user brings their own key, so the server's keys are not used, for speech either
-        llm = None
-        for speech in (config.tts, config.stt):
-            if speech.type == "OPENAI_API":
-                speech.type = None
-        done, lost = keys.rekey()  # after KEY_ENCRYPTION_KEYS changed, this moves every saved key to the newest one
-        if done or lost:
-            logging.info(f"saved API keys: {done} current, {lost} unreadable")
-    tts = TTSManager(config)
-    stt = STTManager(config)
-
-    # Update default audio parameters with STT streaming setting
-    default_audio_params["streaming"] = stt.streaming
-
-    # Disable TTS in silent mode
-    if os.getenv("SILENT", False):
-        tts.read_last_message = silent
-
-    return config, llm, tts, stt
+        return LLMManager(config, prompts)
+    done, lost = keys.rekey()  # after KEY_ENCRYPTION_KEYS changed, this moves every saved key to the newest one
+    if done or lost:
+        logging.info(f"saved API keys: {done} current, {lost} unreadable")
+    return None
 
 
-def create_interface(llm, tts, stt, audio_params):
-    """
-    Create and configure the Gradio interface.
-
-    Args:
-        llm (LLMManager): Language model manager instance.
-        tts (TTSManager): Text-to-speech manager instance.
-        stt (STTManager): Speech-to-text manager instance.
-        audio_params (dict): Audio parameters for the interface.
-
-    Returns:
-        gr.Blocks: Configured Gradio interface.
-    """
+def look() -> dict:
+    """The theme, styles and scripts of the page, as launch() takes them."""
     assets = Path(__file__).parent / "ui" / "assets"
-    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "stdlib.js", "symbols.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "busy.js", "game.js", "lists.js", "mdbar.js", "auth.js"))
-    head += ('<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>'
-             '<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@400;500&display=swap">')
+    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "ask.js", "busy.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "stdlib.js", "symbols.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "game.js", "lists.js", "mdbar.js", "voice.js", "auth.js", "draft.js"))
     if os.getenv("DEV"):
         # refresh the page once dev.py has restarted the server (app_id changes per process)
         head += """<script>let appId; setInterval(() => fetch("/config").then(r => r.json()).then(c => {
             if (!c.app_id) return; if (appId && c.app_id !== appId) location.reload(); appId = c.app_id;
         }).catch(() => {}), 1500);</script>"""
-    with gr.Blocks(
-        title="Prepdeck",
-        theme=gr.themes.Base(primary_hue="blue", neutral_hue="zinc", radius_size="md"),
-        css=(assets / "style.css").read_text(),
-        head=head,
-    ) as demo:
-        # Create audio output component (visible only in debug mode)
-        audio_output = gr.Audio(label="Play audio", autoplay=True, visible=os.environ.get("DEBUG", False), streaming=tts.streaming)
+    return {"theme": gr.themes.Base(primary_hue="blue", neutral_hue="zinc", radius_size="md", font=["Inter", "system-ui", "sans-serif"], font_mono=["JetBrains Mono", "ui-monospace", "monospace"]), "css": (assets / "style.css").read_text(), "head": head}
 
+
+LOADER = '<div class="load" role="status" data-on><b aria-hidden="true"><i></i><i></i><i></i></b><span>Loading</span></div>'
+
+
+def first_frame() -> None:
+    """Put the theme colour and the loader (ui/assets/first.html) into the HTML itself: Gradio adds look()'s head by script, after a white page."""
+    env, name = routes.templates.env, "frontend/index.html"
+    page = env.loader.get_source(env, name)[0]
+    for old, new in (("shrink-to-fit=no", "viewport-fit=cover"), ("</head>", (Path(__file__).parent / "ui" / "assets" / "first.html").read_text() + "</head>"), ("<gradio-app", LOADER + "<gradio-app")):
+        if old not in page:
+            raise RuntimeError(f"Gradio's page changed: {old} is not in {name}")
+        page = page.replace(old, new, 1)
+    env.loader = ChoiceLoader([DictLoader({name: page}), env.loader])
+
+
+def create_interface(llm):
+    """The whole page. `llm` is the model set up in .env, if any."""
+    with gr.Blocks(title="Prepdeck") as demo:
         # Render problem-solving and instructions UI components
         router = Router(llm)
-        with gr.Tabs(elem_id="main_tabs"):
+        sidebar()
+        # Gradio only builds a tab once it is opened. The editor and its hidden inputs must exist from the start, so that one is; routing.js then shows the right page.
+        with gr.Tabs(elem_id="main_tabs", selected="interview"):
             get_dashboard_ui(demo)
-            get_problem_solving_ui(demo, router, tts, stt, audio_params, audio_output).render()
+            get_problem_solving_ui(demo, router).render()
             get_problems_ui()
             get_plan_ui(demo, router)
             get_quiz_ui()
@@ -109,7 +93,12 @@ def create_interface(llm, tts, stt, audio_params):
             get_workspaces_ui()
             get_models_ui(router)
             get_profile_ui()
-
+            get_admin_ui()
+        # Gradio's own progress display is never seen (the loader in first.html is), but it was drawn in every part an event fills.
+        # Only the chat keeps it: voice.js reads there that an answer failed.
+        for event in demo.fns.values():
+            if not any(getattr(c, "elem_id", None) == "chat" for c in event.outputs):
+                event.show_progress = "hidden"
     return demo
 
 
@@ -117,17 +106,20 @@ def main():
     """
     Main function to initialize services and launch the Gradio interface.
     """
-    config, llm, tts, stt = initialize_services()
+    llm = load_model()
+    auth.ensure_admin()  # ADMIN_EMAIL and ADMIN_PASSWORD in .env
     bank.ensure_async()  # first run: download and build the problem bank in the background
-    demo = create_interface(llm, tts, stt, default_audio_params)
+    demo = create_interface(llm)
 
     # Launch the Gradio interface
     state = Route("/game/state", lambda request: JSONResponse(game.state()))  # polled by ui/assets/game.js
+    hook_failures()
     account.hook_gradio()
+    first_frame()
     # One slow model call must never block everyone else: Gradio's default is a single running call per event function for all
     # users, and an unbounded queue. Calls are bounded in api/llm.py (timeouts and slots); here the queue is sized.
     demo.queue(default_concurrency_limit=int(os.getenv("QUEUE_CONCURRENCY", "8")), max_size=int(os.getenv("QUEUE_MAX_SIZE", "64")), api_open=False)
-    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *sheet.routes, *workspace.routes, *problem_routes, *roadmap_routes, *community_routes, *account.routes], "middleware": account.middleware}, show_api=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")))
+    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *sheet.routes, *voice.routes, *relay.routes, *workspace.routes, *problem_routes, *roadmap_routes, *community_routes, *saved_routes, *account.routes], "middleware": account.middleware, "exception_handlers": {404: account.not_found}}, ssr_mode=False, run_history=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")), **look())
 
 
 if __name__ == "__main__":

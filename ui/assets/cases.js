@@ -32,7 +32,7 @@
       `<button type="button" class="case-plus" title="Add test case" aria-label="Add test case">${PLUS}</button></div>` +
       (c ? `<label class="case-field"><span>Input</span><textarea rows="2" spellcheck="false" data-f="call" placeholder="method(arguments)">${esc(c.call)}</textarea></label>` +
            `<label class="case-field"><span>Expected</span><textarea rows="1" spellcheck="false" data-f="expected" placeholder="the value it should return">${esc(c.expected)}</textarea></label>`
-         : '<p class="cases-empty">No test cases yet. Click + to add one, or Generate test cases.</p>');
+         : `<p class="cases-empty">No test cases yet. Click + to add one${document.getElementById("gen_tests_btn")?.offsetParent ? ", or Generate tests" : ""}.</p>`);
     if (focus) root.querySelector('textarea[data-f="call"]')?.focus();
   }
 
@@ -45,6 +45,8 @@
   }
 
   document.addEventListener("click", (e) => {
+    const text = e.target.closest?.("#tests_text_btn");
+    if (text) text.setAttribute("aria-expanded", String(document.getElementById("tests_text").classList.toggle("open")));
     const root = e.target.closest?.("#cases_root");
     if (!root) return;
     const x = e.target.closest(".case-x"), pick = e.target.closest(".case-pick");
@@ -71,8 +73,8 @@
     if (e.key === "Enter" && e.target.matches?.("#cases_root textarea")) e.preventDefault();  // one line per value
   });
 
-  // pick up changes made elsewhere: a new problem, Generate test cases, the text box
-  setInterval(() => {
+  // pick up changes made elsewhere: a new problem, Generate tests, the text box
+  const follow = () => {
     const root = document.getElementById("cases_root"), ta = box();
     if (!root || !ta) return;
     if (ta.value !== shown || !root.firstChild) {
@@ -81,5 +83,7 @@
       cases = parse(ta.value);
       draw(root);
     }
-  }, 250);
+  };
+  setInterval(follow, 250);
+  window.syncCases = follow;
 })();

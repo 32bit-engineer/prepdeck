@@ -40,7 +40,7 @@ def test_full_interview_is_recorded(tmp_path, monkeypatch):
     ctx = {"type": "coding", "difficulty": "Easy", "topic": "Tries", "problem_id": None, "model": "ollama:x"}
     ctx, history, code, previous = coding.begin_attempt(ctx, "## Prefix search\nbody", r)
 
-    for history, _, previous, _ in coding.send_and_record("v1", previous, history, [["my idea", None]], ctx, router=r, tts=None, silent=True):
+    for history, _, previous in coding.send_and_record("v1", previous, history, [["my idea", None]], ctx, router=r):
         pass
     assert set(r.asked) == {"ollama:x"}  # interviewing stays on the interview model
     out = list(coding.finish_interview("## Prefix search", "v2 never sent", previous, history, ctx, router=r))

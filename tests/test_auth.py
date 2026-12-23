@@ -166,6 +166,7 @@ def test_expired_access_token_without_a_refresh_cookie_is_refused_by_the_gate(cl
 def test_gate_redirects_pages_and_accepts_bearer_tokens(client, mails):
     r = client.get("/who", headers={"accept": "text/html"})
     assert r.status_code == 307 and r.headers["location"] == "/login?next=/who"
+    assert client.get("/who?profile=a&b=//x", headers={"accept": "text/html"}).headers["location"] == "/login?next=/who%3Fprofile%3Da%26b%3D//x"
     tokens = sign_in(client, mails)
     client.cookies.clear()
     assert client.get("/who").status_code == 401
@@ -173,12 +174,21 @@ def test_gate_redirects_pages_and_accepts_bearer_tokens(client, mails):
     assert client.get("/login").status_code == 200 and client.get("/login").text.startswith("<!doctype html>")
 
 
+def test_someone_signed_in_is_taken_to_next_by_the_page_that_checks_it(client, mails):
+    sign_in(client, mails)
+    r = client.get("/login", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/"
+    for to in ("/?profile=a#profile", "//evil.example"):  # the server itself never redirects to what the address says
+        r = client.get("/login", params={"next": to}, follow_redirects=False)
+        assert r.status_code == 200 and "location" not in r.headers and r.text.startswith("<!doctype html>")
+
+
 def test_gradio_can_start_its_queue_before_anyone_signs_in():
-    # launch() calls /startup-events itself; if the gate refused it, every event in the app would wait in the queue forever
+    # launch() calls startup-events itself; if the gate refused it, every event in the app would wait in the queue forever
     from starlette.testclient import TestClient as C
 
-    app = Starlette(routes=[Route("/startup-events", lambda request: JSONResponse(True))], middleware=account.middleware)
-    assert C(app).get("/startup-events").status_code == 200
+    app = Starlette(routes=[Route("/gradio_api/startup-events", lambda request: JSONResponse(True))], middleware=account.middleware)
+    assert C(app).get("/gradio_api/startup-events").status_code == 200
 
 
 def test_logout_ends_the_session(client, mails):
@@ -374,3 +384,19 @@ def test_an_existing_account_chooses_its_username_once(client, mails):
     assert client.post("/auth/username", json={"username": "another"}).status_code == 409
     client.cookies.clear()
     assert client.post("/auth/username", json={"username": "mallory"}).status_code == 401
+
+
+def test_signing_up_again_within_a_minute_reaches_the_code_form(client, mails):
+    for name in ("firstname", "fixedname"):
+        assert client.post("/auth/register", json={"email": "a@b.co", "password": "correct horse", "username": name}).status_code == 200
+    assert len(mails) == 1  # the code that was already sent still works
+    code = mails[0][2]["code"] if isinstance(mails[0][2], dict) else mails[0][2]
+    assert client.post("/auth/verify", json={"email": "a@b.co", "code": code}).status_code == 200
+
+
+def test_unknown_addresses_get_a_page_for_people_and_json_for_scripts():
+    app = Starlette(exception_handlers={404: account.not_found})
+    c = TestClient(app)
+    page = c.get("/nope", headers={"accept": "text/html"})
+    assert page.status_code == 404 and "does not exist" in page.text and "/#dashboard" in page.text
+    assert c.get("/nope").json() == {"detail": "Not Found"}

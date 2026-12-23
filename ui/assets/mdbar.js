@@ -48,7 +48,7 @@
     doc().select(d.from + gap.length + before.length, d.from + gap.length + before.length + inner.length);
   }
   const fence = () => document.querySelector("#code_lang textarea")?.value === "c" ? "c"
-    : { Java: "java", Python: "python", "C++": "cpp", JavaScript: "javascript", C: "c" }[document.querySelector("#lang_select input")?.value] || "";
+    : window.LANG_OF[document.querySelector("#lang_select input")?.value] || "";
 
   const actions = {
     heading: () => lines(() => "## "),
@@ -103,15 +103,19 @@
   document.addEventListener("click", (e) => {
     const b = e.target.closest("#md_bar [data-md]");
     if (b) act(b.dataset.md);
-    // deleting a post asks first; capture runs before Gradio's own handler, which then never hears of a "no"
-    if (e.target.closest("#delete_post") && !confirm("Delete your shared solution? This cannot be undone.")) e.stopImmediatePropagation();
-    if (e.target.closest("#admin_delete") && !confirm("Delete these posts for everyone? This cannot be undone.")) e.stopImmediatePropagation();
   }, true);
 
   document.addEventListener("keydown", (e) => {
     const name = (e.metaKey || e.ctrlKey) && !e.altKey && { b: "bold", i: "italic", k: "link" }[e.key.toLowerCase()];
     if (name && e.target.closest?.("#share_notes, #post_monaco")) { e.preventDefault(); e.stopPropagation(); act(name); }
   }, true);
+
+  // Escape closes the editor (the draft stays); a refused post points at the title when that is what is missing, until it is typed in
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && shell()?.getClientRects().length && !e.defaultPrevented) document.getElementById("post_close")?.click(); });
+  const title = () => document.querySelector("#post_title :is(input, textarea)");
+  const refused = () => document.querySelector("#post_note .bad");
+  document.addEventListener("app:idle", () => { if (!shell()?.getClientRects().length) return; const t = title(), on = /title/i.test(refused()?.textContent || ""); if (on && !t.hasAttribute("aria-invalid")) t.focus(); t?.toggleAttribute("aria-invalid", on); });
+  document.addEventListener("input", (e) => { if (e.target === title() || e.target.closest?.("#share_notes, #post_monaco")) { refused()?.remove(); title()?.removeAttribute("aria-invalid"); } });
 
   // a picture pasted into the text is uploaded too
   document.addEventListener("paste", (e) => {
@@ -123,6 +127,7 @@
     const host = document.getElementById("post_monaco");
     if (!host || !box()) return;
     if (!shell().getClientRects().length) {  // closed: it opens on the text next time, not the preview
+      if (!shell().classList.contains("previewing")) return;
       shell().classList.remove("previewing");
       document.querySelector("#md_bar [data-md=preview]")?.setAttribute("aria-pressed", "false");
       return;

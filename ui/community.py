@@ -2,7 +2,7 @@
 
 import html
 import io
-import os
+import logging
 import re
 import secrets
 import time
@@ -17,6 +17,7 @@ from api import auth, db, users
 from ui.history import highlight, when
 from ui.problem_tabs import _locked, _note
 
+log = logging.getLogger(__name__)
 MAX_TITLE, MAX_BODY = 120, 30_000
 MAX_TRIES = 3  # code blocks tried against the tests before giving up
 FENCE_NAMES = {"js": "javascript", "c++": "cpp", "py": "python"}
@@ -73,7 +74,7 @@ def template(lang: str, code: str) -> str:
 
 def _body(row: dict, lang: str) -> str:
     """A post's text. Early posts kept the code apart from it."""
-    if row["code"] in code_blocks(row["notes"], lang):
+    if not row["code"] or row["code"] in code_blocks(row["notes"], lang):
         return row["notes"]
     return f'{row["notes"]}\n\n```{lang}\n{row["code"]}\n```\n'.lstrip()
 
@@ -164,8 +165,8 @@ def listing(ctx, lang: str) -> str:
         return f'<a href="/?profile={name}#profile" target="_blank">{name}</a>' if name else f'user {r["user_id"]}'
 
     return "".join(
-        f'<details class="extra"><summary>{html.escape(r["title"])}<span class="muted"> · {who(r)}'
-        f'{" (you)" if r["user_id"] == me else ""} · {when(r["created"])} · #{r["id"]}</span></summary><div>{render(_body(r, lang))}</div></details>'
+        f'<details class="extra"><summary><span class="title-line"><b>{html.escape(r["title"])}</b><small>{who(r)}'
+        f'{" (you)" if r["user_id"] == me else ""} · {when(r["created"])} · #{r["id"]}</small></span></summary><div>{render(_body(r, lang))}</div></details>'
         for r in rows
     )
 
@@ -200,7 +201,7 @@ def publish(ctx, lang: str, title: str, body: str, judge) -> str:
                   ON CONFLICT (slug, lang, user_id) DO UPDATE SET title = excluded.title, notes = excluded.notes, code = excluded.code""",
                slug, lang, uid, time.time(), title, body, code, shared=True)
     _drop_unused(uid, older_than=3600)  # pictures taken out of the post; a fresh upload may belong to another draft
-    return "Saved your changes." if old else "Shared. Others can now see it. You can edit or delete it below."
+    return "Saved your changes." if old else "Shared. Others can now see it."
 
 
 def _remove(post: dict) -> None:
@@ -221,21 +222,14 @@ def delete(ctx, lang: str) -> str:
     return "Your post is deleted."
 
 
-# ---- moderation: the accounts named in ADMIN_EMAILS ----
-ADMIN_PAGE = 50
+# ---- moderation (ui/admin.py): every function checks who is asking ----
+ADMIN_PAGE = 200
 
 
-def is_admin() -> bool:
-    """Checked on every admin action, not only when the panel is drawn."""
-    admins = {e.strip().lower() for e in os.getenv("ADMIN_EMAILS", "").split(",") if e.strip()}
-    user = auth.user_by_id(users.current.get()) if admins and users.current.get() else None
-    return bool(user) and user["email"] in admins
-
-
-def admin_list(search: str) -> str:
-    """Every shared post, newest first. A number (or #number) finds that post; other text matches title, username or problem."""
-    if not is_admin():
-        return ""
+def admin_posts(search: str) -> list:
+    """Shared posts, newest first. A number (or #number) finds that post; other text matches title, username or problem."""
+    if not auth.is_admin():
+        return []
     search = (search or "").strip()
     number = db.sane_id(search.lstrip("#"))
     where, args = "", []
@@ -244,32 +238,38 @@ def admin_list(search: str) -> str:
     elif search:
         where = "WHERE instr(lower(s.title), ?) OR instr(lower(COALESCE(u.username, '')), ?) OR instr(s.slug, ?)"
         args = [search.lower()] * 3
-    source = f"FROM community_solutions s LEFT JOIN users u ON u.id = s.user_id {where}"
-    total = db.query(f"SELECT COUNT(*) AS n {source}", *args, shared=True)[0]["n"]
-    if not total:
-        return _note("No posts found.")
-    rows = db.query(f"SELECT s.*, u.username {source} ORDER BY s.id DESC LIMIT {ADMIN_PAGE}", *args, shared=True)
-    shown = f"{total} post(s)" + (f", newest {ADMIN_PAGE} shown: narrow the search to find older ones" if total > ADMIN_PAGE else "")
-    return _note(shown) + "".join(
-        f'<details class="extra"><summary>#{r["id"]} {html.escape(r["title"])}<span class="muted"> · {html.escape(r["username"] or "user " + str(r["user_id"]))}'
-        f' · {html.escape(r["slug"])} · {html.escape(r["lang"])} · {when(r["created"])}</span></summary><div>{render(_body(r, r["lang"]))}</div></details>'
-        for r in rows
-    )
+    return db.query(f"SELECT s.*, u.username FROM community_solutions s LEFT JOIN users u ON u.id = s.user_id {where} ORDER BY s.id DESC LIMIT {ADMIN_PAGE}", *args, shared=True)
 
 
-def admin_delete(ids: str) -> str:
-    if not is_admin():
+def admin_post(number):
+    """One post as (title, text), or None."""
+    rows = db.query("SELECT * FROM community_solutions WHERE id = ?", db.sane_id(number) or 0, shared=True) if auth.is_admin() else []
+    return (rows[0]["title"], _body(rows[0], rows[0]["lang"])) if rows else None
+
+
+def admin_edit(number, title: str, body: str) -> str:
+    """Change someone's post. Unlike the author's own edits its code is not run again, so an admin can also take code out."""
+    if not auth.is_admin():
         return "Only an admin can do that."
-    parts = [p.lstrip("#") for p in re.split(r"[\s,]+", (ids or "").strip()) if p]
-    numbers = [db.sane_id(p) if p.isdigit() else None for p in parts]
-    if not parts or None in numbers:
-        return "Enter post numbers, separated by commas."
-    done, missing = 0, []
-    for number in dict.fromkeys(numbers):
-        rows = db.query("SELECT id, user_id, notes FROM community_solutions WHERE id = ?", number, shared=True)
-        if rows:
-            _remove(rows[0])
-            done += 1
-        else:
-            missing.append(f"#{number}")
-    return f"Deleted {done} post(s)." + (f" Not found: {', '.join(missing)}." if missing else "")
+    rows = db.query("SELECT lang, user_id, code FROM community_solutions WHERE id = ?", db.sane_id(number) or 0, shared=True)
+    title, body = (title or "").strip(), (body or "").strip()
+    if not rows:
+        return "That post no longer exists."
+    if not title or len(title) > MAX_TITLE or len(body) > MAX_BODY:
+        return f"The title needs 1 to {MAX_TITLE} characters, and the post at most {MAX_BODY}."
+    blocks = [b for b in code_blocks(body, rows[0]["lang"]) if b]
+    code = rows[0]["code"] if rows[0]["code"] in blocks else blocks[-1] if blocks else ""
+    db.execute("UPDATE community_solutions SET title = ?, notes = ?, code = ? WHERE id = ?", title, body, code, db.sane_id(number), shared=True)
+    log.info("admin %s edited post %s of user %s", users.current.get(), number, rows[0]["user_id"])
+    return f"Post #{number} saved."
+
+
+def admin_delete(number) -> str:
+    if not auth.is_admin():
+        return "Only an admin can do that."
+    rows = db.query("SELECT id, user_id, notes FROM community_solutions WHERE id = ?", db.sane_id(number) or 0, shared=True)
+    if not rows:
+        return "That post no longer exists."
+    _remove(rows[0])
+    log.info("admin %s deleted post %s of user %s", users.current.get(), number, rows[0]["user_id"])
+    return f"Post #{number} deleted."

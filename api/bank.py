@@ -17,6 +17,7 @@ import threading
 import time
 import urllib.request
 import zlib
+from collections import Counter
 from contextlib import closing
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -48,10 +49,151 @@ TYPES = {  # python annotation -> kind
 }
 RETURNS = {"List[List[int]]": "List<List<Integer>>", "List[List[str]]": "List<List<String>>", "List[str]": "List<String>", "List[bool]": "List<Boolean>"}
 SEVERAL_ANSWERS = re.compile(
-    r"return any(?! order)|any of (them|the)|any valid|any such|any one of|multiple (valid )?(answers|solutions)|is also a valid|is also accepted|also be accepted|are also valid|also correct|you may return any",
+    r"return any(?! order)|any of (them|the)|any valid|any such|any one of|multiple (valid )?(answers|solutions)|find any (matrix|peak)|represent a valid split|is also a valid|is also accepted|also be accepted|are also valid|also correct|you may return any",
     re.I,
 )
-UNORDERED_INSIDE = {"3sum", "4sum", "group-anagrams", "subsets", "subsets-ii", "combination-sum", "combination-sum-ii", "combinations"}
+# How answers are compared where the statement's own words do not settle it. 0: as they are, 1: the outer list in any order,
+# 2: the lists inside it too, 3: only the lists inside (answer[0] and answer[1] mean different things)
+ORDER = {
+    **dict.fromkeys(("3sum", "4sum", "group-anagrams", "subsets", "subsets-ii", "combination-sum", "combination-sum-ii", "combinations", "combination-sum-iii",
+                     "factor-combinations", "group-shifted-strings", "find-duplicate-file-in-system"), 2),
+    **dict.fromkeys(("find-critical-and-pseudo-critical-edges-in-minimum-spanning-tree", "find-the-difference-of-two-arrays"), 3),
+    # "return all ..." without naming an order
+    **dict.fromkeys(("palindrome-partitioning", "word-search-ii", "path-sum-ii", "palindrome-pairs", "expression-add-operators", "majority-element-ii",
+                     "find-all-duplicates-in-an-array", "find-all-numbers-disappeared-in-an-array", "concatenated-words"), 1),
+    "reveal-cards-in-increasing-order": 0,  # "any order" is about the deck you start from: the answer is that order
+}
+SEVERAL_SLUGS = {"rearrange-string-k-distance-apart"}  # more than one right answer, and the statement does not say so
+
+
+def _pairs(nums, target) -> int:
+    seen, n = {}, 0
+    for x in nums:
+        n += seen.get(target - x, 0)
+        seen[x] = seen.get(x, 0) + 1
+    return n
+
+
+def _nearest_sums(nums, target) -> int:
+    """How many different sums of three numbers are equally near the target."""
+    nums, best, sums = sorted(nums), None, set()
+    for i in range(len(nums) - 2):
+        lo, hi = i + 1, len(nums) - 1
+        while lo < hi:
+            total = nums[i] + nums[lo] + nums[hi]
+            away = abs(total - target)
+            if best is None or away < best:
+                best, sums = away, set()
+            if away == best:
+                sums.add(total)
+            lo, hi = (lo + 1, hi) if total < target else (lo, hi - 1)
+    return len(sums)
+
+
+def _smallest_windows(s, t, expected) -> int:
+    need, size = Counter(t), len(expected)
+    if not size:
+        return 1
+    have = Counter(s[:size])
+    found = set()
+    for i in range(len(s) - size + 1):
+        if i:
+            have[s[i - 1]] -= 1
+            have[s[i + size - 1]] += 1
+        if all(have[c] >= n for c, n in need.items()):
+            found.add(s[i:i + size])
+    return len(found)
+
+
+def _starts(gas, cost) -> int:
+    def round_trip(at):
+        tank = 0
+        for k in range(len(gas)):
+            tank += gas[(at + k) % len(gas)] - cost[(at + k) % len(gas)]
+            if tank < 0:
+                return False
+        return True
+    return sum(map(round_trip, range(len(gas)))) if sum(gas) >= sum(cost) else 1
+
+
+def _cut_is_clear(ranked, k) -> bool:
+    """Is the k-th best really better than the next one?"""
+    ranked = sorted(ranked)
+    return not 0 < k < len(ranked) or ranked[k - 1] != ranked[k]
+
+
+# These statements promise one right answer, but some generated cases have several, so a right solution would fail them.
+# slug -> does this case keep the promise?
+ONE_ANSWER = {
+    "two-sum": lambda a, e: _pairs(*a) == 1,
+    "length-of-last-word": lambda a, e: bool(a[0].strip()),  # "at least one word"
+    "two-sum-ii-input-array-is-sorted": lambda a, e: _pairs(*a) == 1 and a[0] == sorted(a[0]),
+    "3sum-closest": lambda a, e: _nearest_sums(*a) == 1,
+    "minimum-window-substring": lambda a, e: _smallest_windows(*a, e) == 1,
+    "gas-station": lambda a, e: _starts(*a) == 1,
+    "top-k-frequent-elements": lambda a, e: _cut_is_clear([-n for n in Counter(a[0]).values()], a[1]),
+    "closest-binary-search-tree-value-ii": lambda a, e: _cut_is_clear([abs(x - a[1]) for x in a[0] if x is not None], a[2]),
+    "most-frequent-number-following-key-in-an-array": lambda a, e: _cut_is_clear([-n for n in Counter(y for x, y in zip(a[0], a[0][1:]) if x == a[1]).values()], 1),
+}
+# "- `1 <= nums[i] <= 10^4`", as markdown() writes it. A number like 230 may be a damaged 2^30, so a limit with one of those is not used.
+_NUMBER = r"(-?(?:\d+ \* )?\d+(?:\^\d+)?)"
+LIMIT = re.compile(rf"^- `{_NUMBER} <= (\w+)(\.length|\[i\])? <= {_NUMBER}`$", re.M)
+DAMAGED = re.compile(r"-?2([3-9]|[1-6]\d)")
+
+
+def _number(text: str) -> int:
+    sign, times, base, power = re.fullmatch(r"(-?)(?:(\d+) \* )?(\d+)(?:\^(\d+))?", text).groups()
+    return (-1 if sign else 1) * int(times or 1) * int(base) ** int(power or 1)
+
+
+def _limits(statement: str, starter: str) -> list:
+    """The simple limits a statement gives: [(which argument, "" or ".length" or "[i]", lowest, highest)]."""
+    names = [p.split()[-1] for p in re.search(r"\w+\((.*)\) \{", starter)[1].split(", ") if p]
+    return [(names.index(name), part, _number(low), _number(high)) for low, name, part, high in LIMIT.findall(statement.rpartition("**Constraints:**")[2])
+            if name in names and not DAMAGED.fullmatch(low) and not DAMAGED.fullmatch(high)]
+
+
+def _within(args, limits) -> bool:
+    for i, part, low, high in limits:
+        value = args[i]
+        if part and not isinstance(value, (list, str) if part == ".length" else list):
+            continue
+        for x in [len(value)] if part == ".length" else value if part else [value]:
+            if isinstance(x, (int, float)) and not isinstance(x, bool) and not low <= x <= high:
+                return False
+    return True
+
+
+MIN_CASES = 10
+CHECKED = 2  # PRAGMA user_version of a bank whose cases went through settle()
+
+
+def settle(con) -> None:
+    """Leave only problems and cases with one right answer, and cases inside the limits the statement gives: a right solution may
+    size an array by them, or read the first letter of a word that is never empty. Also run once on a bank built by an earlier version."""
+    con.executemany("UPDATE bank SET ordering = ? WHERE slug = ?", [(order, slug) for slug, order in ORDER.items()])
+    for slug, statement in con.execute("SELECT slug, statement FROM bank").fetchall():
+        if slug in SEVERAL_SLUGS or SEVERAL_ANSWERS.search(statement):
+            con.execute("DELETE FROM bank WHERE slug = ?", (slug,))
+    for slug, statement, starter, blob in con.execute("SELECT slug, statement, starter, tests FROM bank").fetchall():
+        limits, one = _limits(statement, starter), ONE_ANSWER.get(slug)
+        cases = json.loads(zlib.decompress(blob))
+        bits = 63 if "long" in starter else 31
+        kept = [c for c in cases if _holds(c, bits)]  # a number the solution's own types cannot hold fails every answer
+        if len(kept) < MIN_CASES:
+            con.execute("DELETE FROM bank WHERE slug = ?", (slug,))
+            continue
+        for fine in (one, lambda args, _: _within(args, limits)):
+            left = [c for c in kept if fine(*c)] if fine else kept
+            if len(left) >= MIN_CASES:
+                kept = left
+        if len(kept) < len(cases):
+            con.execute("UPDATE bank SET tests = ?, ntests = ? WHERE slug = ?", (_pack(kept), len(kept), slug))
+    con.execute(f"PRAGMA user_version = {CHECKED}")
+
+
+def _pack(cases) -> bytes:
+    return zlib.compress(json.dumps(cases, separators=(",", ":")).encode(), 9)
 
 
 def _literal(node):
@@ -88,6 +230,12 @@ def _fits(value, kind: str) -> bool:
     if kind.endswith("[]"):
         return isinstance(value, (list, tuple)) and all(_fits(x, kind[:-2]) for x in value)
     return False
+
+
+def _holds(value, bits: int) -> bool:
+    if isinstance(value, (list, tuple)):
+        return all(_holds(x, bits) for x in value)
+    return not isinstance(value, int) or -2**bits <= value < 2**bits
 
 
 def _big(value) -> bool:
@@ -188,7 +336,7 @@ def title_of(slug: str) -> str:
 
 def convert(record) -> Optional[Dict[str, Any]]:
     description = record.get("problem_description") or ""
-    if SEVERAL_ANSWERS.search(description):
+    if SEVERAL_ANSWERS.search(description) or record["task_id"] in SEVERAL_SLUGS:
         return None  # more than one correct output: comparing with one expected value would fail right answers
     try:
         sig = _signature(record["starter_code"])
@@ -201,11 +349,11 @@ def convert(record) -> Optional[Dict[str, Any]]:
     kinds = [TYPES[t] for _, t in params]
     ret = TYPES[ret_py]
     cases = _cases(record, names, kinds, ret)
-    if len(cases) < 10:
+    if len(cases) < MIN_CASES:
         return None
     # a few generated cases ignore the constraints and overflow an int: drop those, unless big values are the norm here
     fitting = [(a, e) for a, e in cases if not (ret in ("int", "int[]") and _big(e)) and not any(_big(x) for x, k in zip(a, kinds) if k in ("int", "int[]", "int[][]"))]
-    if len(fitting) >= max(10, 0.8 * len(cases)):
+    if len(fitting) >= max(MIN_CASES, 0.8 * len(cases)):
         cases = fitting
     for i, k in enumerate(kinds):
         if k in ("int", "int[]", "int[][]") and any(_big(a[i]) for a, _ in cases):
@@ -217,10 +365,10 @@ def convert(record) -> Optional[Dict[str, Any]]:
         shown_ret = ret.replace("int", "long")
     slug = record["task_id"]
     title = title_of(slug)
-    order = 2 if slug in UNORDERED_INSIDE else 1 if re.search(r"\bany order\b", description, re.I) and ret not in ("int", "double", "boolean", "String", TREE, NODE) else 0
+    order = ORDER.get(slug, 1 if re.search(r"\bany order\b", description, re.I) and ret not in ("int", "double", "boolean", "String", TREE, NODE) else 0)
     return {
         "slug": slug, "num": record.get("question_id") or 0, "title": title, "difficulty": record["difficulty"],
-        "tags": record.get("tags") or [], "statement": markdown(title, description),
+        "tags": record.get("tags") or [], "statement": tidy(markdown(title, description)),
         "starter": java_starter(name, names, kinds, shown_ret), "method": name, "ordering": order, "cases": cases,
     }
 
@@ -240,12 +388,12 @@ def build(folder: str, out: Optional[Path] = None, progress=None) -> int:
                     p = convert(json.loads(line))
                     if not p:
                         continue
-                    blob = zlib.compress(json.dumps(p["cases"], separators=(",", ":")).encode(), 9)
                     con.execute("INSERT OR IGNORE INTO bank VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                                (p["slug"], p["num"], p["title"], p["difficulty"], json.dumps(p["tags"]), p["statement"], p["starter"], p["method"], p["ordering"], len(p["cases"]), blob))
+                                (p["slug"], p["num"], p["title"], p["difficulty"], json.dumps(p["tags"]), p["statement"], p["starter"], p["method"], p["ordering"], len(p["cases"]), _pack(p["cases"])))
                     n += 1
                     if progress and n % 100 == 0:
                         progress(n)
+        settle(con)
     tmp.replace(out)
     return n
 
@@ -310,6 +458,12 @@ def ensure_async() -> str:
             return "working"
         if count():
             status["state"] = "ready"
+            try:
+                with closing(sqlite3.connect(path())) as con, con:
+                    if con.execute("PRAGMA user_version").fetchone()[0] < CHECKED:
+                        settle(con)
+            except sqlite3.Error as err:  # a read-only or busy file: the bank still works as it was
+                print(f"[problem bank] Could not check the stored cases ({err}).", flush=True)
         elif os.getenv("BANK_AUTO_DOWNLOAD", "1") == "0":
             status.update(state="failed", message="Automatic download is off (BANK_AUTO_DOWNLOAD=0). Run: .venv/bin/python -m api.bank --download")
         else:
@@ -375,8 +529,8 @@ def tags() -> List[str]:
 def search(text: str, difficulty: str, tag: str, page: int, size: int = 15):
     where = """(? = '' OR instr(lower(title), lower(?)) > 0 OR CAST(num AS TEXT) = ?)
                AND (? = 'All' OR difficulty = ?) AND (? = 'All' OR instr(tags, ?) > 0)"""
-    text = (text or "").strip()
-    args = (text, text, text, difficulty, difficulty, tag, json.dumps(tag))
+    text = " ".join((text or "").split())
+    args = (text, text, text.lstrip("#0"), difficulty, difficulty, tag, json.dumps(tag))
     rows = _query(f"SELECT COUNT(*) AS n FROM bank WHERE {where}", *args)
     total = rows[0]["n"] if rows else 0
     page = max(0, min(page, (total - 1) // size))
@@ -452,6 +606,11 @@ def similar(limit: int = 2, each: int = 3) -> List[Dict[str, Any]]:
     return out
 
 
+def tidy(statement: str) -> str:
+    """The dataset lost its superscripts, and its follow-up question sticks to the last constraint."""
+    return re.sub(r"\n+(Follow[- ]up):[ \t]*", r"\n\n**\1:** ", statement.replace("O(n2)", "O(n^2)"))
+
+
 def open_problem(slug: str, topic: str = "") -> int:
     """The id of this problem in the user's own history, created on first use."""
     p = get(slug)
@@ -484,6 +643,15 @@ def visible_tests(p) -> str:
     lines = [_line(p["method"], a, e) for a, e in _cases_of(p)]
     short = sorted(range(len(lines)), key=lambda i: (len(lines[i]) > 300, i))[:3]
     return "\n".join(lines[i] for i in short)
+
+
+def with_examples(slug: str, text: str) -> str:
+    """The test cases for a new attempt: the problem's own examples, whatever was deleted last time, then the ones the learner added."""
+    p = get(slug)
+    if not p:
+        return text
+    own = visible_tests(p).splitlines()
+    return "\n".join(own + [line for line in (text or "").splitlines() if line.strip() not in ("", "=>") and line not in own])
 
 
 def slug_of(ctx) -> str:

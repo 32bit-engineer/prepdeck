@@ -43,11 +43,11 @@
       { token: "type", foreground: "b9b4c9" }, { token: "type.identifier", foreground: "b9b4c9" }, { token: "annotation", foreground: "c8a77a" },
     ],
     colors: {
-      "editor.background": "#1a1b1e", "editor.foreground": "#d5d7dc", "editorLineNumber.foreground": "#5d6068", "editorLineNumber.activeForeground": "#9a9da5",
-      "editor.lineHighlightBackground": "#1f2024", "editor.lineHighlightBorder": "#1f2024", "editor.selectionBackground": "#2f3d52", "editor.inactiveSelectionBackground": "#272f3c",
-      "editorCursor.foreground": "#d5d7dc", "editorIndentGuide.background1": "#2a2b30", "editorIndentGuide.activeBackground1": "#3a3b41",
-      "editorWidget.background": "#1e1f23", "editorWidget.border": "#2a2b30", "editorSuggestWidget.background": "#1e1f23", "editorSuggestWidget.border": "#2a2b30",
-      "editorSuggestWidget.selectedBackground": "#2a2c33", "scrollbarSlider.background": "#34353b88", "scrollbarSlider.hoverBackground": "#494b52aa",
+      "editor.background": "#161713", "editor.foreground": "#d5d7dc", "editorLineNumber.foreground": "#6a6d61", "editorLineNumber.activeForeground": "#a5a699",
+      "editor.lineHighlightBackground": "#1d1f1a", "editor.lineHighlightBorder": "#1d1f1a", "editor.selectionBackground": "#2f3d52", "editor.inactiveSelectionBackground": "#272f3c",
+      "editorCursor.foreground": "#d5d7dc", "editorIndentGuide.background1": "#2c2e28", "editorIndentGuide.activeBackground1": "#45483e",
+      "editorWidget.background": "#1d1f1a", "editorWidget.border": "#2c2e28", "editorSuggestWidget.background": "#1d1f1a", "editorSuggestWidget.border": "#2c2e28",
+      "editorSuggestWidget.selectedBackground": "#2b2d26", "scrollbarSlider.background": "#34353b88", "scrollbarSlider.hoverBackground": "#494b52aa",
     },
   };
 
@@ -68,11 +68,11 @@
   };
   window.setEditorTheme = () => window.monaco?.editor?.setTheme(document.documentElement.dataset.theme === "light" ? "quietLight" : "quiet");
 
-  let editor, loading = false, last = "", applying = false, ideMode = false;
+  let editor, loading = false, last = "", applying = false, ideMode = false, over = false;
   let files = [], open = [], active = null;  // files: {name, model}; open: names with a tab
   const $ = (id) => document.getElementById(id);
   // gradio wraps HTML in .prose, whose span color rule wipes out Monaco's syntax colors
-  const unprose = () => { for (let n = $("monaco"); n; n = n.parentElement) n.classList.remove("prose"); };
+  const unprose = () => { for (let n = $("monaco"); n; n = n.parentElement) if (n.classList.contains("prose")) n.classList.remove("prose"); };
   const lang = () => box("code_lang")?.value || "java";
   let byExt;
   const langFor = (name) => {  // Monaco's own list of which extensions belong to which language
@@ -109,6 +109,7 @@
   }
   function setBundle(text) {  // the server changed the code: starter, reset, pulled from an IDE
     applying = true;
+    if (over) editor.updateOptions({ readOnly: (over = false) });  // it would refuse the server's text too; follow() closes it again
     const parsed = ideMode ? parse(text) : [{ name: "", text }];
     const old = new Map(files.map((f) => [f.name, f]));
     files = [];
@@ -179,6 +180,7 @@
     return "";
   };
   function create(row) {
+    if (over) return;
     ask(row, FIRST[lang()] || "new_file.txt", (name) => {
       const err = nameError(name);
       if (err) return err;
@@ -190,6 +192,7 @@
     });
   }
   function rename(f, row) {
+    if (over) return;
     ask(row, f.name, (name) => {
       if (name === f.name) return "";
       const err = nameError(name, f.name);
@@ -207,7 +210,7 @@
     });
   }
   function remove(f) {
-    if (files.length < 2) return;
+    if (over || files.length < 2) return;
     files = files.filter((x) => x !== f);
     open = open.filter((n) => n !== f.name);
     if (active === f.name) active = open[open.length - 1] || files[0].name;
@@ -251,10 +254,12 @@
     $("ide_info").textContent = `${files.length} file${files.length === 1 ? "" : "s"}   ${LABELS[id] || id}   UTF-8   4 spaces`;
   }
 
+  let failed = false;
   function startMonaco() {
     loading = true;
     const s = document.createElement("script");
     s.src = MONACO + "/loader.js";  // if this fails (offline), the plain textarea stays
+    s.onerror = () => { failed = true; };
     s.onload = () => {
       window.require.config({ paths: { vs: MONACO } });
       window.require(["vs/editor/editor.main"], () => {
@@ -267,6 +272,7 @@
         document.getElementById("panel_code").classList.add("has-monaco");
         unprose();
         editor = monaco.editor.create($("monaco"), {
+          ariaLabel: "Code editor. Press Escape, then Tab to leave it.",
           model: null, automaticLayout: true, fixedOverflowWidgets: true, theme: document.documentElement.dataset.theme === "light" ? "quietLight" : "quiet",
           minimap: { enabled: false }, fontSize: 13, tabSize: 4, scrollBeyondLastLine: false, renderLineHighlight: "line", padding: { top: 8 },
           fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace',
@@ -316,25 +322,43 @@
         }));
         window.formatCode = () => editor.getAction("editor.action.formatDocument")?.run();
         // run without leaving the keyboard
-        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => document.querySelector("#play_btn:not([disabled])")?.click());
+        // Tab indents; right after Escape it moves on to the next control, as it does everywhere else
+        let leaving = false;
+        editor.addCommand(monaco.KeyCode.Escape, () => { leaving = true; },
+          "!suggestWidgetVisible && !findWidgetVisible && !parameterHintsVisible && !inSnippetMode && !renameInputVisible && !editorHasMultipleSelections");
+        editor.onKeyDown((k) => {
+          if (k.keyCode === monaco.KeyCode.Tab && leaving) k.stopPropagation();  // past the editor's own keys, so the browser moves the focus
+          else if (k.keyCode !== monaco.KeyCode.Shift) leaving = false;
+        });
+        editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.Enter, () => [...document.querySelectorAll("#play_btn, #run_tests_btn")].find((b) => b.offsetParent && !b.disabled)?.click());
         if (ideMode) setMode(true);
       });
     };
     document.head.appendChild(s);
   }
 
-  let frame, drawn = null;
+  let frame, drawn = null, ready = () => {};
   function startDrawio(host) {
     frame = document.createElement("iframe");
     frame.title = "Architecture diagram editor";
     frame.src = DRAWIO + "/?embed=1&proto=json&spin=1&noSaveBtn=1&noExitBtn=1&saveAndExit=0&libraries=1";
     host.appendChild(frame);
+    const note = el("p", "draw-note", "Loading the drawing tool...");
+    host.appendChild(note);
+    ready = () => { host.setAttribute("data-ready", ""); note.remove(); };
+    setTimeout(() => {
+      if (!note.isConnected) return;
+      const again = el("button", "secondary sm", "Try again");
+      again.type = "button";
+      again.onclick = () => { frame.remove(); note.remove(); startDrawio(host); };
+      note.replaceChildren(el("span", "", "The drawing tool (diagrams.net) could not be reached. You can describe your design in the notes below; it is graded the same way."), again);
+    }, 12000);
   }
   window.addEventListener("message", (e) => {
     if (!frame || e.origin !== DRAWIO || e.source !== frame.contentWindow) return;
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
-    if (msg.event === "init") loadDiagram();
+    if (msg.event === "init") { ready(); loadDiagram(); }
     else if (msg.event === "autosave" || msg.event === "save") { drawn = msg.xml; push(box("diagram_xml"), msg.xml); }
   });
   function loadDiagram() {
@@ -342,14 +366,27 @@
     frame.contentWindow.postMessage(JSON.stringify({ action: "load", autosave: 1, xml: drawn }), DRAWIO);
   }
 
-  setInterval(() => {
+  window.LANG_OF = { Java: "java", Python: "python", "C++": "cpp", JavaScript: "javascript", C: "c" };  // the names in the language menu
+  let astray = 0;
+  const follow = () => {
     const col = document.getElementById("panel_code");
     if (!loading && col && col.offsetParent && box("code")) startMonaco();
     const host = document.getElementById("drawio");
     if (!frame && host && host.offsetParent && box("diagram_xml")) startDrawio(host);
     if (drawn !== null && (box("diagram_xml")?.value || "") !== drawn) loadDiagram();  // the server cleared it for a new interview
+    // the language menu says another language than the code is in, and no change is under way (it failed, was refused or was dropped): put it back
+    const menu = window.LANG_OF[document.querySelector("#lang_select input")?.value], wrong = menu && location.hash === "#session" && box("session_state")?.value === "active" && box("code_lang")?.value in FIRST && menu !== box("code_lang").value;
+    astray = wrong && !document.querySelector("#ide_shell[data-wait]") ? astray + 1 : 0;
+    if (astray && astray % 4 === 0) document.getElementById("menu_back")?.click();  // again until it works: Gradio ignores it while it reconnects
+    const ended = ["grading", "finished"].includes(box("session_state")?.value);  // an interview is over: what is graded stays as it is
+    document.body.toggleAttribute("data-over", ended);
+    document.querySelectorAll("#cases_root textarea, #tests_box textarea, #code textarea").forEach((t) => { t.readOnly = ended; });
+    document.querySelectorAll("#drawio, .attempt-only").forEach((x) => { x.inert = ended; });
     if (!editor) return;
     unprose();
+    const status = $("ide_status"), notes = !document.getElementById("lang_select")?.offsetParent;
+    if (status.hidden !== (notes && !ideMode)) { status.hidden = notes && !ideMode; document.getElementById("format_btn")?.toggleAttribute("hidden", notes && !ideMode); }
+    if (!ideMode && $("ide_info").textContent) $("ide_info").textContent = "";
     const ta = box("code"), wantIde = box("code_mode")?.value === "ide";
     if (wantIde !== ideMode) { last = ta.value; setMode(wantIde); }
     else if (ta && ta.value !== last) { last = ta.value; setBundle(last); }
@@ -357,5 +394,16 @@
       const want = ideMode ? langFor(f.name) : box("code_lang")?.value;
       if (want && f.model.getLanguageId() !== want) window.monaco.editor.setModelLanguage(f.model, want);
     }
-  }, 250);
+    if (ended !== over) editor.updateOptions({ readOnly: (over = ended) });
+  };
+  setInterval(follow, 250);
+  // fetched ahead once the first page has settled, so the first problem does not wait for it
+  document.addEventListener("app:idle", () => setTimeout(() => { if (!loading && box("code")) startMonaco(); }, 1500), { once: true });
+  // for the page loader: true once the editor shows the code the server sent (or there is no editor to wait for)
+  window.editorReady = () => {
+    if (!document.getElementById("panel_code")?.offsetParent) return true;
+    follow();
+    // painted, not only set: Monaco draws new text in the next frame
+    return failed || (!!editor && (!!document.querySelector("#monaco .view-lines")?.textContent.trim() || !editor.getModel()?.getLinesContent().slice(0, 10).join("").trim()));
+  };
 })();

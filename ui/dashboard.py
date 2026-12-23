@@ -1,6 +1,5 @@
 """Dashboard: practice stats, plus curated interview experiences and engineering blog posts."""
 
-import datetime as dt
 import html
 import time
 
@@ -8,15 +7,15 @@ import gradio as gr
 
 import json
 
-from api import bank, db, feed, plan, reset, roadmap, saved
-from resources.data import interview_types
+from api import bank, db, feed, roadmap, saved, users
 from api import game
-from ui.achievements import donut, quests_html
+from ui.achievements import quests_html
 from ui.plan import today_parts
+from ui.problems import link
+from utils.ui import visible_if, box, empty
 
-TYPE_LABELS = {v: k for k, v in interview_types}
 VIEWS = ["All experiences", "DSA", "LLD", "HLD", "Engineering blogs"]
-SECTIONS = ["Overview", "Interview experiences", "Engineering blogs"]
+SECTIONS = ["Overview", "Experiences", "Blogs"]
 AREAS = VIEWS[:4]
 STALE_AFTER = 12 * 3600
 SHOWN = 60
@@ -28,64 +27,58 @@ def ago(ts: float) -> str:
     return "today" if days < 1 else "yesterday" if days == 1 else f"{days} days ago" if days < 60 else f"{days // 30} months ago"
 
 
-def bar(label: str, done: int, total: int, tone: str) -> str:
-    pct = 100 * done / total if total else 0
-    return f'<div class="meter">{donut(pct, tone, f"{pct:.0f}%")}<span class="meter-label">{e(label)}</span><b>{done} / {total}</b></div>'
+def head_html() -> str:
+    """Who you are and how long you have kept it up. No time of day: the server does not know yours."""
+    row = {} if users.is_guest() else (db.query("SELECT username, profile FROM users WHERE id = ?", users.current.get(), shared=True) or [{}])[0]
+    name = (json.loads(row.get("profile") or "{}").get("name") or row.get("username") or "").split(" ")[0]
+    days = game.state()["streak"]
+    return (f'<div class="page"><div class="page-head"><h1>{f"Hello, {e(name)}" if name else "Welcome to Prepdeck"}</h1>'
+            f'<p>{f"{days} day streak. Keep it going today." if days > 1 else "Do one thing today, and it counts."}</p></div></div>')
 
 
-def stats() -> dict:
-    db.expire_stale()
-    problems = db.query(
-        """SELECT p.type, EXISTS(SELECT 1 FROM submissions s JOIN attempts a ON a.id = s.attempt_id
-                                 WHERE a.problem_id = p.id AND s.verdict LIKE '%Accepted%') AS solved
-           FROM problems p"""
-    )
-    solved = sum(p["solved"] for p in problems if p["type"] == "coding")
-    coding = sum(p["type"] == "coding" for p in problems)
-    graded = db.query("SELECT COUNT(*) AS n, AVG(score) AS avg FROM attempts WHERE score IS NOT NULL")[0]
-    bars = ""
-    for type_, label, tone in (("coding", "DSA", "green"), ("lld", "LLD", "amber"), ("system_design", "HLD", "blue")):
-        ids = db.query("""SELECT COUNT(*) AS total, COALESCE(SUM(EXISTS(SELECT 1 FROM attempts a WHERE a.problem_id = p.id AND a.score IS NOT NULL)), 0) AS done
-                          FROM problems p WHERE p.type = ?""", type_)[0]
-        bars += bar(f"{label} graded", ids["done"], ids["total"], tone)
-    avg = f"{graded['avg']:.1f}" if graded["n"] else "-"
-    return {"progress": bars, "solved": solved, "coding": coding, "graded": graded, "avg": avg, "problems": len(problems)}
-
-
-def stat(caption: str, value: str, small: str = "") -> str:
-    return f'<div class="stat"><span>{e(caption)}</span><b>{value}<small>{small}</small></b></div>'
-
-
-def next_pattern_html() -> str:
-    """One card pointing at the next pattern on the roadmap and its quiz. Empty until the problem bank exists."""
+def next_html() -> str:
+    """The one next step: the first unsolved problem of the next pattern on the roadmap. Empty until the problem bank exists."""
     if not bank.count():
         return ""
-    have = roadmap.progress()
-    name = roadmap.next_up(have)
+    name = roadmap.next_up(roadmap.progress())
     l = next((x for x in bank.all_ladders() if x["name"] == name), None)
-    if not l:
+    step = next((s for s in l["steps"] if not s["solved"]), None) if l else None
+    if not step:
         return ""
-    started = sum(1 for p in have.values() if p["state"])
-    return (f'<div class="card dash-next"><div><div class="card-label">Next on your roadmap · {started} of {len(have)} patterns started</div>'
-            f'<b>{e(name)}</b><p>{e(l["spot"])}</p></div><div class="dash-next-act">'
-            f'<a class="cta" href="#problems" data-roadmap="{e(name)}">Open on the roadmap</a>'
-            f'<a class="ghost-link" href="#quiz" data-bridge="quiz_bridge" data-act="start" data-key="{e("pq:" + name)}" data-go="quiz" data-first="1">Quiz me on it</a></div></div>')
+    what = "a problem in disguise" if step["stage"] == "disguised" else step["title"]
+    return (f'<section class="card pop dash-next"><span>Next up</span><h2>{e(name)}, {l["done"]} of {l["total"]} done</h2><p>Next: {e(what)}, {e(step["difficulty"])}</p>'
+            f'<div class="dash-act">{link("Solve it", "solve", step["slug"])}'
+            f'<a class="quiet" href="#quiz" data-bridge="quiz_bridge" data-act="start" data-key="{e("pq:" + name)}" data-go="quiz" data-first="1">Quiz me on it</a>'
+            f'<a class="quiet" href="#problems" data-roadmap="{e(name)}">See the roadmap</a></div></section>')
+
+
+def grades_html() -> str:
+    """The average grade per kind of interview. A kind without one says so: 0 would look like a result."""
+    have = {r["type"]: r for r in db.query("SELECT p.type, AVG(a.score) AS avg, COUNT(*) AS n FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.score IS NOT NULL GROUP BY p.type")}
+    rows = ""
+    for type_, label in (("coding", "Coding"), ("lld", "Low-level design"), ("system_design", "System design"), ("sql", "SQL"), ("concepts", "Concepts"), ("resume", "Resume")):
+        r = have.get(type_)
+        bars = "".join(f'<i{" class=on" if n < round(r["avg"]) else ""}></i>' for n in range(5)) if r else ""
+        rows += f'<li><span>{label}</span>' + (f'<span class="five" aria-hidden="true">{bars}</span><b title="{r["n"]} graded">{r["avg"]:.1f}</b>' if r else "<small>Not tried yet</small>") + "</li>"
+    return f'<section class="card grades"><h2>Your grades</h2><ul>{rows}</ul></section>'
 
 
 def overview_html() -> str:
-    d = stats()
-    g = d["graded"]
+    db.expire_stale()
     label, text, cta = today_parts()
-    avg = (d["avg"], " / 5") if g["n"] else ("-", "")
-    return f"""<div class="page dash">
-  <div class="page-head"><h1>Dashboard</h1><p>Your practice so far.</p></div>
-  <div class="card dash-stats">{stat("DSA accepted", str(d["solved"]), f" / {d['coding']}")}{stat("Interviews graded", str(g["n"]))}{stat("Average score", *avg)}{stat("Problems generated", str(d["problems"]))}</div>
-  <div class="dash-cols">
-    <div class="card dash-today"><div class="today-line"><div><div class="card-label">{label}</div><p>{text}</p></div><a class="cta" href="#plan">{cta}</a></div>{quests_html(game.state(), card=False)}</div>
-    <div class="card dash-progress"><div class="card-label">Graded by area</div><div class="meters">{d['progress']}</div></div>
-  </div>
-  {next_pattern_html()}
+    solved = len(bank.solved())
+    counts = db.query("SELECT (SELECT COUNT(*) FROM attempts WHERE score IS NOT NULL) AS graded, (SELECT COUNT(DISTINCT key) FROM activity WHERE kind = 'read') AS read")[0]
+    line = " ".join(f"<span><b>{n}</b> {what}</span>" for n, what in ((solved, "solved"), (counts["graded"], "graded"), (counts["read"], "topics read")))
+    return f"""<div class="page dash">{next_html()}
+  <div class="dash-cols"><section class="card dash-today">{quests_html(game.state(), card=False)}
+    <div class="today-line"><div><b>{label}</b><p>{text}</p></div><a class="quiet" href="#plan">{cta}</a></div></section>{grades_html()}</div>
+  <p class="dash-line">{line}</p>
 </div>"""
+
+
+def whole_words(text: str) -> str:
+    """The stored excerpt is cut at 280 characters, often inside a word."""
+    return text if len(text) < 280 else text.rsplit(" ", 1)[0].rstrip(" ,.;:") + "..."
 
 
 def feed_view(view: str, search: str = "", page: int = 0):
@@ -102,8 +95,9 @@ def feed_view(view: str, search: str = "", page: int = 0):
         rows, total = feed.page(kind, area, search, page)
     updated = float(db.get_setting("feed.updated", "0", shared=True))
     if not rows:
-        empty = "Nothing here yet. The latest posts are being fetched in the background, check back in a minute." if not updated else "Nothing matched this filter."
-        return f'<div class="page">{notes}<p class="empty">{empty}</p></div>', 0, 1
+        nothing = (empty("No posts yet", "They are being fetched. Look again in a minute.") if not updated else
+                   empty(f'No posts match "{e(search)}"', "Try a company or a topic.", '<button type="button" class="secondary" data-clear="feed_search">Clear search</button>') if search else empty("No posts here yet", "Try another area."))
+        return f'<div class="page">{notes}{nothing}</div>', 0, 1
     if blogs:
         items = [
             f'<div class="item"><a href="{e(feed.web_url(b["url"]) or "#")}" target="_blank" rel="noopener noreferrer">{e(b["title"])}</a>'
@@ -114,12 +108,12 @@ def feed_view(view: str, search: str = "", page: int = 0):
     else:
         items = [
             f'<div class="item"><a href="{e(feed.web_url(x["url"]) or "#")}" target="_blank" rel="noopener noreferrer">{e(x["title"])}</a>'
-            f'<p>{e(x["excerpt"])}</p><div class="item-meta">{"".join(f"<span class=chip>{e(a)}</span>" for a in x["areas"])}'
+            f'<p>{e(whole_words(x["excerpt"]))}</p><div class="item-meta">{"".join(f"<span class=chip>{e(a)}</span>" for a in x["areas"])}'
             f'<span>{x["votes"]} upvotes</span><span>{ago(x["created"])}</span><span>LeetCode</span>{save_button(x["url"], done)}</div></div>'
             for x in rows
         ]
     status = "updating in the background" if feed.refreshing() else f"updated {ago(updated)}"
-    return f'<div class="page">{notes}<div class="feed">{"".join(items)}</div><p class="muted small">Page {page + 1} of {pages} · {total} saved, {status}.</p></div>', page, pages
+    return f'<div class="page">{notes}<div class="feed">{"".join(items)}</div><p class="muted small">{total} post{"s" if total != 1 else ""}, {status}</p></div>', page, pages
 
 
 def feed_html(view: str, search: str = "", page: int = 0) -> str:
@@ -133,31 +127,26 @@ def save_button(url: str, done: set) -> str:
 
 
 def draw(section: str, area: str, query: str, page: int = 0):
-    """The feed outputs: the page's HTML, the page number kept, and whether Previous / Next can be used."""
+    """The feed outputs: the page's HTML, the page number kept, whether Previous / Next can be used, and where you are."""
     html_, page, pages = feed_view("Engineering blogs" if section == SECTIONS[2] else area, query, page)
-    return html_, page, gr.update(interactive=page > 0), gr.update(interactive=page < pages - 1)
+    return html_, page, gr.update(interactive=page > 0), gr.update(interactive=page < pages - 1), f"Page {page + 1} of {pages}"
 
 
 def get_dashboard_ui(demo: gr.Blocks) -> None:
     with gr.Tab("Dashboard") as tab:
+        head = gr.HTML(elem_id="dash_head")
         section = gr.Radio(SECTIONS, value=SECTIONS[0], show_label=False, container=False, elem_classes=["segmented"], elem_id="dash_sections")
         with gr.Column(elem_id="dash_overview") as overview_box:
             stats_view = gr.HTML()
-            reset_open = gr.Button("Reset progress", size="sm", elem_id="reset_open")
-            with gr.Group(visible=False, elem_id="reset_panel") as reset_panel:
-                gr.HTML('<p class="reset-note"><b>Choose what to reset.</b> It is deleted for good and cannot be undone, and so is everything that depends on it: History entries, plan ticks, list and saved entries, sprint reviews. Rank, XP, streaks, quests and badges are worked out from this data, so they reset with it.</p>')
-                picks = gr.CheckboxGroup(show_label=False, container=False, elem_id="reset_choices")
-                with gr.Row():
-                    reset_go = gr.Button("Reset selected", size="sm", elem_id="reset_go", scale=0, min_width=140)
-                    reset_cancel = gr.Button("Cancel", size="sm", scale=0, min_width=100)
-        with gr.Column(visible=False) as feed_box:
+        with gr.Column(elem_classes=["off"]) as feed_box:
             with gr.Row(elem_id="feed_bar", equal_height=True):
-                area = gr.Radio(AREAS, value=AREAS[0], show_label=False, container=False, elem_classes=["segmented"], scale=5)
-                refresh_btn = gr.Button("Refresh", size="sm", scale=0, min_width=110)
-            search = gr.Textbox(show_label=False, container=False, placeholder="Search saved posts by company, topic or title", max_lines=1, elem_id="feed_search")
+                search = gr.Textbox(show_label=False, container=False, placeholder="Search posts by company, topic or title", max_lines=1, elem_id="feed_search", scale=1)
+                refresh_btn = gr.Button("Refresh", size="sm", scale=0, min_width=0)
+            area = gr.Radio(AREAS, value=AREAS[0], show_label=False, container=False, elem_classes=["segmented"])
             items = gr.HTML()
-            with gr.Row(equal_height=True, elem_id="feed_pager"):
+            with gr.Row(equal_height=True, elem_classes=["pager"], elem_id="feed_pager"):
                 prev_btn = gr.Button("Previous", size="sm", scale=0, min_width=120)
+                where = gr.Markdown()
                 next_btn = gr.Button("Next", size="sm", scale=0, min_width=120)
         page = gr.State(0)
         bridge = gr.Textbox(show_label=False, container=False, elem_id="feed_bridge", elem_classes=["offscreen"])
@@ -167,48 +156,34 @@ def get_dashboard_ui(demo: gr.Blocks) -> None:
             try:
                 url = json.loads(message)["key"]
             except (ValueError, KeyError, TypeError):
-                return [gr.update()] * 4
-            gr.Info(saved.add_post(url))
+                return [gr.update()] * 5
+            gr.Info(saved.add_post(url), duration=4)
             return draw(current, chosen, query, at)
 
         def refresh(current, chosen, query):
-            gr.Info("Refreshing in the background. Posts you have not seen show up next time you open this tab.")
+            gr.Info("Refreshing in the background. Posts you have not seen show up next time you open this tab.", duration=4)
             feed.refresh_async()
             return draw(current, chosen, query, 0)
 
-        def switch(current, chosen, query):
+        def switch(current, chosen, query, before):
             """Show one section; the others are hidden and only the open one is drawn."""
             if current in SECTIONS[1:] and time.time() - float(db.get_setting("feed.updated", "0", shared=True)) > STALE_AFTER:
                 feed.refresh_async()  # in the background: show what is archived now, the new posts come with the next visit
-            shown = draw(current, chosen, query, 0) if current in SECTIONS[1:] else [gr.update()] * 4
+            shown = draw(current, chosen, query, 0) if current in SECTIONS[1:] else [gr.update()] * 5
+            overview, head_ = overview_html() if current == SECTIONS[0] else None, head_html()  # only sent when they are not what the page already has
             return (
-                gr.update(visible=current == SECTIONS[0]), gr.update(visible=current in SECTIONS[1:]),
-                gr.update(visible=current == SECTIONS[1]),
-                overview_html() if current == SECTIONS[0] else gr.update(),
-                *shown,
+                box(current == SECTIONS[0]), box(current in SECTIONS[1:]),
+                gr.update(visible=visible_if(current == SECTIONS[1])),
+                gr.skip() if overview in (None, before.get("overview")) else overview, gr.skip() if head_ == before.get("head") else head_,
+                *shown, {"overview": overview or before.get("overview"), "head": head_},
             )
 
-        def open_reset():
-            n = reset.counts()
-            choices = [(f"{label} ({n[k]}): {what}", k) for k, (label, what, _, _) in reset.GROUPS.items()]
-            return gr.update(visible=True), gr.update(choices=choices, value=[])
-
-        def do_reset(chosen):
-            if not chosen:
-                gr.Warning("Tick at least one item to reset.")
-                return gr.update(), gr.update(), gr.update()
-            gr.Info("Reset: " + ", ".join(reset.reset(chosen)) + ".")
-            return overview_html(), gr.update(visible=False), gr.update(value=[])
-
         filters = [section, area, search]
-        parts = [overview_box, feed_box, area, stats_view, items, page, prev_btn, next_btn]
-        feed_out = [items, page, prev_btn, next_btn]
-        reset_open.click(open_reset, outputs=[reset_panel, picks])
-        reset_cancel.click(lambda: gr.update(visible=False), outputs=[reset_panel])
-        reset_go.click(do_reset, inputs=[picks], outputs=[stats_view, reset_panel, picks])
-
-        for event in (demo.load, tab.select, section.input):
-            event(switch, inputs=filters, outputs=parts)
+        sent = gr.State({})
+        parts = [overview_box, feed_box, area, stats_view, head, items, page, prev_btn, next_btn, where, sent]
+        feed_out = [items, page, prev_btn, next_btn, where]
+        for event in (tab.select, section.input):
+            event(switch, inputs=filters + [sent], outputs=parts, trigger_mode="always_last").failure(fn=None, js="() => window.pageFailed()")
         area.input(lambda a, b, c: draw(a, b, c, 0), inputs=filters, outputs=feed_out)
         search.change(lambda a, b, c: draw(a, b, c, 0), inputs=filters, outputs=feed_out)
         refresh_btn.click(refresh, inputs=filters, outputs=feed_out)

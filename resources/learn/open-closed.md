@@ -1,6 +1,6 @@
 # Open/closed
 
-> Open for extension, closed for modification: add behaviour by adding code, not by editing code that already works.
+> Open for extension, closed for modification: add behavior by adding code, not by editing code that already works.
 
 ## Violates it
 

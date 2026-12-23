@@ -31,7 +31,7 @@ def test_only_a_timed_lld_interview_gets_the_limited_assistant(type_, timed, lim
 
 def test_no_messages_after_the_deadline():
     display = [["still there?", None]]
-    out = list(coding.send_and_record("", "", [], display, {"deadline": time.time() - 1}, router=None, tts=None, silent=True))
+    out = list(coding.send_and_record("", "", [], display, {"deadline": time.time() - 1}, router=None))
     assert "Time is up" in out[-1][1][-1][1]
 
 

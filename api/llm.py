@@ -9,7 +9,7 @@ from typing import List, Dict, Generator, Optional, Tuple, Any
 
 import httpx
 from openai import OpenAI
-from api import langs, quota
+from api import keys, langs, quota
 from utils.errors import APIError
 
 try:
@@ -54,6 +54,15 @@ def _timeout(read: float, anthropic_sdk: bool = False):
     return kind(read, connect=LLM_CONNECT_TIMEOUT)
 
 
+NOT_FOUND = "Your key is not allowed to use this model, or the model does not exist. Pick another one on the Models page."
+REFUSED = {
+    400: "The model did not accept the request. Pick another one on the Models page, or try again with a shorter message.",
+    401: "The model's provider refused the API key. Check it on the Models page.",
+    403: NOT_FOUND, 404: NOT_FOUND,
+    429: "The model's provider says the key is out of credit or over its rate limit. Wait a moment, or pick another model on the Models page.",
+}
+
+
 def bounded(make):
     """Run a model call (make() returns a generator of text) inside the shared limits: wait a little for a free slot, give the slot
     back however the call ends (done, failed, or the browser went away mid-answer), stop it after LLM_MAX_SECONDS, and turn every
@@ -72,7 +81,11 @@ def bounded(make):
     except Exception as e:
         if isinstance(e, (TimeoutError, httpx.TimeoutException)) or "timed out" in str(e).lower() or "Timeout" in e.__class__.__name__:
             raise APIError(f"The model did not answer in time ({LLM_READ_TIMEOUT:.0f}s without a reply). Try again, or pick a faster model on the Models page.")
-        raise APIError(f"LLM Get Text Error: {e}")
+        code = getattr(e, "status_code", None)
+        logging.error("model call failed (%s): %s", code, type(e).__name__)  # not the provider's text: it can quote part of the key
+        if code is None:
+            raise APIError("The model could not be reached. Check your connection and try again." if "Connect" in type(e).__name__ else "The model's answer broke off. Try again.")
+        raise APIError(REFUSED.get(code, f"The model's provider answered with an error ({code}). Try again in a moment, or pick another model on the Models page."), code)
     finally:
         LLM_SLOTS.release()
 
@@ -253,13 +266,13 @@ def hide_long_code(text: str) -> str:
 
 
 def load_resume_text(path: Optional[str] = None) -> str:
-    """Read resume text from an uploaded file, RESUME_PATH, or the first file in ./resume/."""
+    """Read resume text from an uploaded file or, when self-hosting, RESUME_PATH or the first file in ./resume/: those are the owner's, not other users'."""
     candidates = []
     if path:
         candidates.append(path)
-    if os.getenv("RESUME_PATH"):
+    if keys.self_host() and os.getenv("RESUME_PATH"):
         candidates.append(os.getenv("RESUME_PATH"))
-    for ext in ("pdf", "md", "txt"):
+    for ext in ("pdf", "md", "txt") if keys.self_host() else ():
         candidates += sorted(glob.glob(os.path.join(os.path.dirname(os.path.dirname(__file__)), "resume", f"*.{ext}")))
     for p in candidates:
         if not p or not os.path.isfile(p):
@@ -524,7 +537,7 @@ class LLMManager:
     def test_llm(self) -> bool:
         if os.getenv("SKIP_LLM_TEST", "0") == "1":
             return True
-        real = self.client
+        real, self.test_status = self.client, None
         try:
             self.test_timeout = _env_float("LLM_TEST_TIMEOUT", 20.0)  # a dead provider must not hold up start-up
             self.client = real.with_options(max_retries=0) if hasattr(real, "with_options") else real
@@ -532,6 +545,7 @@ class LLMManager:
             return True
         except Exception as e:
             logging.error(f"LLM test failed: {e}")
+            self.test_status = getattr(e, "status_code", None)
             return False
         finally:
             self.client, self.test_timeout = real, None
@@ -674,7 +688,7 @@ class LLMManager:
 
     def end_interview(self, problem_description, chat_history, interview_type="coding", code: Optional[str] = None) -> Generator[str, None, None]:
         if not any(m["role"] == "user" for m in chat_history):
-            yield "No interview history available"
+            yield "You ended this interview before you wrote anything, so there is nothing to grade."
             return
         messages = self.end_interview_prepare_messages(problem_description, chat_history, interview_type, code)
         feedback = ""
@@ -707,7 +721,10 @@ class LLMManager:
         self._save_session(f"{count}-problem interview", [], interview_type, feedback)
 
     def _save_session(self, problem, chat_history, interview_type, feedback):
-        """Write each finished interview to sessions/ so you can revise without spending tokens."""
+        """Write each finished interview to sessions/ so you can revise without spending tokens. Not on a shared site: the folder is
+        nobody's in particular, and the interview is already in its owner's History."""
+        if not keys.self_host():
+            return
         try:
             os.makedirs(self.sessions_dir, exist_ok=True)
             ts = time.strftime("%Y-%m-%d_%H%M")

@@ -19,6 +19,7 @@ CLOUD = {
     "openai": ("OpenAI", "OPENAI_API", "https://api.openai.com/v1", "OPENAI_API_KEY", ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol"]),
     "anthropic": ("Anthropic", "ANTHROPIC_API", "https://api.anthropic.com", "ANTHROPIC_API_KEY", ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]),
     "gemini": ("Gemini", "OPENAI_API", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY", ["gemini-3.5-flash-lite", "gemini-3.8-flash"]),
+    "xai": ("Grok", "OPENAI_API", "https://api.grok.com/v1", "XAI_API_KEY", ["grok-4.7", "grok-4.3"]),
     "openrouter": ("OpenRouter", "OPENAI_API", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", ["deepseek/deepseek-v4.1-flash"]),
     "groq": ("Groq", "OPENAI_API", "https://api.groq.com/openai/v1", "GROQ_API_KEY", ["llama-3.3-70b-versatile"]),
     "deepseek": ("DeepSeek", "OPENAI_API", "https://api.deepseek.com", "DEEPSEEK_API_KEY", ["deepseek-flash", "deepseek-v4-pro"]),
@@ -103,6 +104,28 @@ def choices() -> List[Tuple[str, str]]:
     return [(label(s), s) for s in specs + [ENV_DEFAULT]]
 
 
+def check(spec: str, grading: bool = False) -> None:
+    """Raise when this can never run, so that it is not stored."""
+    provider, _, name = spec.partition(":")
+    if spec == ENV_DEFAULT or grading and spec == SAME:
+        return
+    if not name.strip() or provider not in {**CLOUD, **LOCAL}:
+        raise APIError(f"'{spec}' is not a valid model. Pick one from the list, or write provider:model, for example ollama:qwen2.5:7b-instruct.")
+    if not usable(spec):
+        raise APIError(f"Add your {CLOUD[provider][0]} key first." if provider in CLOUD else f"{label(spec)} is not available on this site.")
+
+
+def refused(llm, spec: str) -> str:
+    """Why a model does not answer, in the user's words. The provider's own text goes to the log only."""
+    provider = spec.partition(":")[0]
+    name = {**CLOUD, **LOCAL}.get(provider, ("The model",))[0]
+    if getattr(llm, "test_status", None) in (401, 403):
+        return f"{name} did not accept the API key."
+    if getattr(llm, "test_status", None) == 404:
+        return f"{name} does not have this model."
+    return f"{name} does not answer. " + ("Check that it is running." if provider in LOCAL else "Try again in a moment, or pick another model.")
+
+
 def default_for(type_: str) -> str:
     specs = [s for _, s in choices()]
     if not keys.self_host():  # the user's own first model; the sentinel while they have none
@@ -146,20 +169,23 @@ class Router:
         """get(), except that a user without a key gets the offline stand-in instead of an error."""
         return self.get(spec) if has_ai() else Offline()
 
-    def get(self, spec: str) -> LLMManager:
+    def get(self, spec: str, retest: bool = False) -> LLMManager:
+        """The model behind this spec. retest: ask it something now, even if it answered before."""
         spec = to_spec(spec)
         if users.is_guest():  # never the server's models for someone who is not signed in
             raise APIError("Sign in to use AI features.")
         own = not keys.self_host()
         if spec == ENV_DEFAULT:
             if not own:
+                if retest and not self._answers(self.default):
+                    raise APIError(refused(self.default, spec))
                 return self.default
             if not my_providers():
                 raise APIError(NEED_KEY)
             spec = choices()[0][1]
         provider, _, name = spec.partition(":")
         if not name or provider not in {**CLOUD, **LOCAL}:
-            raise APIError(f"'{spec}' is not a valid model. Use provider:model, e.g. ollama:qwen2.5:7b-instruct")
+            raise APIError(f"'{spec}' is not a valid model. Pick another one on the Models page.")
         cached = spec
         if own:
             uid = users.current.get()
@@ -181,8 +207,14 @@ class Router:
                 self._cache.clear()
             config = SimpleNamespace(llm=SimpleNamespace(type=type_, url=url, name=name, key=key))
             self._cache[cached] = LLMManager(config, prompts)
+            retest = False  # a new client has just been tried
         llm = self._cache[cached]
-        if not llm.status:
+        if not (self._answers(llm) if retest else llm.status):
             self._cache.pop(cached, None)  # so the next try re-checks, e.g. after starting Ollama
-            raise APIError(f"Can't reach {label(spec)}. Check it's running / the key is valid, or pick another model in the Models tab.")
+            raise APIError(refused(llm, spec))
         return llm
+
+    @staticmethod
+    def _answers(llm) -> bool:
+        llm.status = llm.test_llm()
+        return llm.status

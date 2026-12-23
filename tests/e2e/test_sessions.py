@@ -39,7 +39,7 @@ def test_an_expired_jwt_is_replaced_on_the_same_request_for_pages_and_api_calls(
         c.cookies.delete(f"li_access_{a.port}")
         assert c.get(a.url + "/config").status_code == 200  # Gradio's own endpoints go through the same gate
         c.cookies.delete(f"li_access_{a.port}")
-        assert c.post(a.url + "/queue/join", json={}).status_code not in (301, 302, 303, 307, 401)  # an event started with only the refresh cookie
+        assert c.post(a.url + "/gradio_api/queue/join", json={}).status_code not in (301, 302, 303, 307, 401)  # an event started with only the refresh cookie
 
 
 def test_an_expired_jwt_cookie_that_the_browser_still_sends_is_replaced_too(servers):

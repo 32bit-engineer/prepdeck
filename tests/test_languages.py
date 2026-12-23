@@ -24,7 +24,26 @@ def test_signature_and_starters():
     assert "vector<int> twoSum(vector<int>& nums, int target)" in langs.starter_from_bank("cpp", JAVA)
     assert "int* twoSum(int* nums, int numsSize, int target, int* returnSize)" in langs.starter_from_bank("c", JAVA)
     assert langs.starter_from_bank("java", JAVA) == JAVA
+    grouped = "public class Solution {\n    public List<List<String>> group(String[] strs) {\n    }\n}"
+    assert "def group(self, strs: List[str]) -> List[List[str]]:" in langs.starter_from_bank("python", grouped)
+    assert "vector<vector<string>> group(vector<string>& strs)" in langs.starter_from_bank("cpp", grouped)
+    assert "Solution:" in langs.starter_from_bank("python", "class Odd {}")  # never Java text under another language's name
     assert langs.norm("nonsense") == "java" and langs.of_label("C++") == "cpp"
+
+
+GROUPED = {
+    "python": "class Solution:\n    def odd(self, n):\n        return [[i % 2 == 1] for i in range(n)]\n",
+    "javascript": "class Solution {\n  odd(n) { return [...Array(n).keys()].map((i) => [i % 2 === 1]); }\n}\n",
+    "cpp": "class Solution {\npublic:\n    vector<vector<bool>> odd(int n) { vector<vector<bool>> r; for (int i = 0; i < n; i++) r.push_back({i % 2 == 1}); return r; }\n};\n",
+}
+
+
+@pytest.mark.parametrize("lang", ["python", "javascript", "cpp"])
+def test_a_problem_that_returns_a_java_list_can_be_submitted(lang):
+    if not runlang.tool(lang):
+        pytest.skip("no toolchain")
+    p = {"starter": "public class Solution {\n    public List<List<Boolean>> odd(int n) {\n    }\n}", "ordering": 0}
+    assert "2/2 tests passed" in runlang.run_bank(GROUPED[lang], p, [([2], [[False], [True]]), ([0], [])], False, lang)
 
 
 @pytest.mark.parametrize("lang", ["python", "javascript", "cpp"])

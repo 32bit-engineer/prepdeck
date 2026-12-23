@@ -3,7 +3,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.*;
 
-/** Feeds JSON test cases from cases.tsv into a method of Solution. args: method, ordering (0/1/2), "quiet" or "all". */
+/** Feeds JSON test cases from cases.tsv into a method of Solution. args: method, ordering (0 to 3, see bank.ORDER), "quiet" or "all". */
 public class RunBank {
     // ---- a JSON reader for the subset the cases use
     static String s; static int i;
@@ -153,7 +153,8 @@ public class RunBank {
     static Object unordered(Object o, int depth) {
         if (depth == 0 || !(o instanceof List)) return o;
         List<Object> out = new ArrayList<>();
-        for (Object x : (List<?>) o) out.add(unordered(x, depth - 1));
+        for (Object x : (List<?>) o) out.add(unordered(x, depth == 3 ? 1 : depth - 1));
+        if (depth == 3) return out;  // only the lists inside are free
         out.sort(Comparator.comparing(RunBank::text));
         return out;
     }

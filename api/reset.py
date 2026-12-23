@@ -32,7 +32,7 @@ GROUPS: Dict[str, Tuple[str, str, str, List[str]]] = {
         "Quiz: answers and scores",
         "answers, daily quiz and survival records, and the plan ticks for them",
         "SELECT COUNT(*) FROM activity WHERE kind IN ('answer', 'quiz', 'survival')",
-        ["DELETE FROM activity WHERE kind IN ('answer', 'quiz', 'survival')"] + _undo_tasks("quiz"),
+        ["DELETE FROM activity WHERE kind IN ('answer', 'quiz', 'survival')", "DELETE FROM settings WHERE key = 'quiz_round'"] + _undo_tasks("quiz"),
     ),
     "plan": ("Study plan", "your plan, its tasks and sprint reviews", "SELECT COUNT(*) FROM plan_tasks", ["DELETE FROM plan_tasks", "DELETE FROM sprint_reviews", "DELETE FROM plans", "DELETE FROM settings WHERE key = 'plan.moved'"]),
 }

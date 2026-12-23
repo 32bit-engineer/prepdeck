@@ -5,59 +5,61 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Prepdeck</title>
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Inter:wght@400;500&display=swap">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch {}</script>
 <style>
-  :root { --bg: #141517; --surface: #1a1b1e; --surface-3: #26272c; --line: #2a2b30; --text: #d5d7dc; --muted: #8c8f97; --accent: #5a7db5; --red: #c8706e; --green: #6fae8a; --field: #1e1f23; --link: #8fb0dd; color-scheme: dark; }
-  html[data-theme=light] { --bg: #f4f4f6; --surface: #ffffff; --surface-3: #e9e9ed; --line: #dcdce1; --text: #1c1c1f; --muted: #66666e; --accent: #3f66a8; --red: #c0352f; --green: #1f7a4a; --field: #f6f6f8; --link: #2563c9; color-scheme: light; }
+  :root { --bg: #0f100d; --card: #1d1f1a; --field: #161713; --hover: #2b2d26; --line: #2c2e28; --field-line: #6b6f60; --text: #f3f2ea; --muted: #a5a699; --accent: #bccf74; --primary: #b4c76b; --primary-hover: #c3d47f; --on-primary: #15170c; --coral: #e88f73; --red-text: #f07a76; --green: #3dbb7e; color-scheme: dark; }
+  html[data-theme=light] { --bg: #f4f2ea; --card: #f8f6ef; --field: #fffefa; --hover: #eae7db; --line: #dfdbcd; --field-line: #8b8d80; --text: #1b1c16; --muted: #62645a; --accent: #55691f; --primary: #55691f; --primary-hover: #465818; --on-primary: #fdfdf6; --coral: #c2553a; --red-text: #a92e29; --green: #17703f; color-scheme: light; }
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text); font: 14px/1.5 Inter, -apple-system, "Segoe UI", sans-serif; }
-  main { width: min(22rem, 92vw); padding: 1.75rem; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; }
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem 1rem; background: var(--bg); color: var(--text); font: 400 0.875rem/1.375rem Inter, -apple-system, "Segoe UI", sans-serif; }
+  main { width: 100%; max-width: 25rem; }
   [hidden] { display: none !important; }
-  h1 { margin: 0 0 0.25rem; font-size: 1.125rem; font-weight: 600; }
-  p.sub { margin: 0 0 1.25rem; color: var(--muted); font-size: 0.8125rem; }
-  .tabs { display: flex; gap: 0.25rem; margin-bottom: 1.25rem; }
-  .tabs button { flex: 1; padding: 0.5rem; border: 0; border-radius: 8px; background: transparent; color: var(--muted); font: inherit; font-weight: 500; cursor: pointer; }
-  .tabs button[aria-selected=true] { background: var(--surface-3); color: var(--text); }
-  label { display: block; margin-bottom: 0.875rem; font-size: 0.75rem; color: var(--muted); }
-  input { display: block; width: 100%; margin-top: 0.375rem; padding: 0.625rem 0.75rem; border: 1px solid var(--line); border-radius: 8px; background: var(--field); color: var(--text); font: inherit; font-size: 0.875rem; }
-  input:focus { outline: none; border-color: var(--accent); }
+  .brand { display: flex; align-items: center; justify-content: center; gap: 0.625rem; margin-bottom: 1.5rem; font: 700 1.125rem "Bricolage Grotesque", Inter, sans-serif; letter-spacing: -0.02em; }
+  .bars { display: flex; align-items: center; gap: 3px; height: 1.25rem; } .bars i { width: 4px; height: 45%; border-radius: 1rem; background: var(--accent); } .bars i:nth-child(2) { height: 100%; } .bars i:nth-child(3) { height: 65%; background: var(--coral); }
+  .checking .bars i { transform-origin: center; animation: bars .9s ease-in-out infinite alternate; } .checking .bars i:nth-child(2) { animation-delay: .15s; } .checking .bars i:nth-child(3) { animation-delay: .3s; }
+  @keyframes bars { from { transform: scaleY(.5); } }
+  @media (prefers-reduced-motion: reduce) { .checking .bars i { animation: none; } }
+  .card { padding: 2rem; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
+  h1 { margin: 0; font: 700 1.75rem/2.125rem "Bricolage Grotesque", Inter, sans-serif; letter-spacing: -0.02em; }
+  .sub { margin: 0.25rem 0 1.5rem; color: var(--muted); overflow-wrap: anywhere; }
+  label { display: block; margin-bottom: 1rem; font-size: 0.8125rem; font-weight: 500; }
+  label small { display: block; margin-top: 0.375rem; font-size: 0.75rem; font-weight: 400; line-height: 1rem; color: var(--muted); }
+  input { display: block; width: 100%; height: 2.75rem; margin-top: 0.375rem; padding: 0 0.75rem; border: 1px solid var(--field-line); border-radius: 10px; background: var(--field); color: var(--text); font: 400 0.875rem Inter, sans-serif; }
+  .secret { position: relative; display: block; } .secret input { padding-right: 3.5rem; }
+  .secret button { position: absolute; right: 0; top: 0; height: 2.75rem; min-width: 2.75rem; padding: 0 0.75rem; border: 0; background: none; color: var(--accent); font: 500 0.8125rem Inter, sans-serif; cursor: pointer; }
   input.code { font-family: ui-monospace, Menlo, monospace; font-size: 1.25rem; letter-spacing: 0.4em; text-align: center; }
-  button.primary { width: 100%; padding: 0.625rem; border: 0; border-radius: 8px; background: var(--accent); color: #fff; font: inherit; font-weight: 500; cursor: pointer; }
+  button.primary { width: 100%; height: 2.75rem; border: 0; border-radius: 999px; background: var(--primary); color: var(--on-primary); font: 500 0.875rem Inter, sans-serif; cursor: pointer; }
+  button.primary:hover { background: var(--primary-hover); }
   button.primary:disabled { opacity: 0.6; cursor: default; }
-  .link { padding: 0; border: 0; background: none; color: var(--link); font: inherit; font-size: 0.8125rem; cursor: pointer; text-decoration: none; }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  .row { display: flex; justify-content: space-between; margin-top: 1rem; }
-  @media (max-width: 640px) { input { font-size: 16px; } main { padding: 1.25rem; } }  /* under 16px, iOS zooms the page when a field is focused */
-  .msg { min-height: 1.25rem; margin: 0 0 0.75rem; font-size: 0.8125rem; color: var(--red); }
-  .msg.ok { color: var(--green); }
+  .link { display: inline-flex; align-items: center; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--accent); font: 500 0.875rem Inter, sans-serif; cursor: pointer; text-decoration: none; } .link:hover { text-decoration: underline; }
+  :is(button, a, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; margin-top: 0.75rem; }
+  .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; margin-top: 1rem; color: var(--muted); }
+  .msg { margin: 0 0 1rem; color: var(--red-text); overflow-wrap: anywhere; } .msg:empty { display: none; } .msg.ok { color: var(--green); }
+  @media (max-width: 640px) { body { place-items: start center; } .card { padding: 0; border: 0; background: none; } input { font-size: 1rem; } .link { min-height: 2.75rem; } }  /* under 16px, iOS zooms the page when a field is focused */
 </style>
 </head>
 <body>
-<main id="card" hidden>
-  <h1>Prepdeck</h1>
-  <p class="sub" id="sub">Sign in to your practice space.</p>
-
-  <div class="tabs" id="tabs" role="tablist">
-    <button type="button" role="tab" data-go="signin" aria-selected="true">Sign in</button>
-    <button type="button" role="tab" data-go="signup" aria-selected="false">Create account</button>
-  </div>
-  <p class="msg" id="msg" role="alert"></p>
+<main id="card" class="checking">
+  <div class="brand"><span class="bars" aria-hidden="true"><i></i><i></i><i></i></span>Prepdeck</div>
+  <div class="card">
+  <h1 id="title">Welcome back</h1>
+  <p class="sub" id="sub">Pick up where you left off.</p>
 
   <section id="signin">
     <form data-form="login" autocomplete="on">
       <label>Email<input name="email" type="email" autocomplete="username" required></label>
-      <label>Password<input name="password" type="password" autocomplete="current-password" required></label>
+      <label>Password<span class="secret"><input name="password" type="password" autocomplete="current-password" required><button type="button" data-show aria-label="Show password">Show</button></span></label>
       <button class="primary">Sign in</button>
     </form>
-    <div class="row"><button type="button" class="link" data-go="forgot">Forgot password?</button><a class="link" href="/">Continue without signing in</a></div>
+    <div class="row"><button type="button" class="link" data-go="forgot">Forgot password?</button></div>
   </section>
 
   <section id="signup" hidden>
     <form data-form="register" autocomplete="on">
       <label>Email<input name="email" type="email" autocomplete="username" required></label>
-      <label>Username (letters and digits, shown on solutions you share)<input name="username" autocomplete="nickname" autocapitalize="off" spellcheck="false" minlength="3" maxlength="20" pattern="[A-Za-z0-9]{3,20}" title="3 to 20 letters and digits" required></label>
-      <label>Password (8 or more characters)<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+      <label>Username<input name="username" autocomplete="nickname" autocapitalize="off" spellcheck="false" minlength="3" maxlength="20" pattern="[A-Za-z0-9]{3,20}" title="3 to 20 letters and digits" required><small>3 to 20 letters and digits. Shown on solutions you share.</small></label>
+      <label>Password<span class="secret"><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required><button type="button" data-show aria-label="Show password">Show</button></span><small>8 or more characters.</small></label>
       <button class="primary">Create account</button>
     </form>
   </section>
@@ -81,31 +83,41 @@
   <section id="reset" hidden>
     <form data-form="reset">
       <label>Code from your email<input class="code" name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required></label>
-      <label>New password (8 or more characters)<input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required></label>
+      <label>New password<span class="secret"><input name="password" type="password" autocomplete="new-password" minlength="8" maxlength="72" required><button type="button" data-show aria-label="Show password">Show</button></span><small>8 or more characters.</small></label>
       <button class="primary">Change password</button>
     </form>
-    <div class="row"><button type="button" class="link" data-go="signin">Back to sign in</button></div>
+    <div class="row"><button type="button" class="link" id="again">Send a new code</button><button type="button" class="link" data-go="signin">Back to sign in</button></div>
   </section>
+  </div>
+  <div class="foot" id="foot"><span><span id="ask">New here?</span> <button type="button" class="link" id="other" data-go="signup">Create an account</button></span><a class="link" href="/">Look around first</a></div>
 </main>
 
 <script>
 (() => {
-  const $ = (s) => document.querySelector(s), card = $("#card"), msg = $("#msg");
+  const $ = (s) => document.querySelector(s), msg = Object.assign(document.createElement("p"), { className: "msg" });
+  msg.setAttribute("role", "alert");
   // where to go after signing in: only a path on this site (a backslash or a second slash would make it another site), plus the page you were on
   const next = (() => {
     let n = "/";
-    try { const u = new URL(new URLSearchParams(location.search).get("next") || "/", location.origin); if (u.origin === location.origin) n = u.pathname + u.search + u.hash; } catch { /* keep "/" */ }
+    try { const u = new URL(new URLSearchParams(location.search).get("next") || "/", location.origin); if (u.origin === location.origin && !u.pathname.startsWith("//")) n = u.pathname + u.search + u.hash; } catch { /* keep "/" */ }
     return n.includes("#") ? n : n + (location.hash || sessionStorage.getItem("lastPage") || "");  // the browser keeps #page across the redirect to this page
   })();
+  const q = new URLSearchParams(location.search);
   let email = "";
-  const SUB = { signin: "Sign in to your practice space.", signup: "Your problems, attempts and plans stay in your own space.", verify: "", forgot: "We will email you a code to choose a new password.", reset: "" };
+  const HEAD = { signin: ["Welcome back", "Pick up where you left off."], signup: ["Create your account", "Your problems, attempts and plans stay in your own space."], verify: ["Check your email"], forgot: ["Reset your password", "We will email you a code to choose a new one."], reset: ["Choose a new password"] };
 
   function show(name, text, ok) {
     for (const s of document.querySelectorAll("section")) s.hidden = s.id !== name;
-    $("#tabs").hidden = !["signin", "signup"].includes(name);
-    for (const b of document.querySelectorAll("#tabs button")) b.setAttribute("aria-selected", String(b.dataset.go === name));
-    $("#sub").textContent = name === "verify" ? `We sent a 6-digit code to ${email}.` : name === "reset" ? `Enter the code we sent to ${email} and a new password.` : SUB[name];
+    $("#foot").hidden = !["signin", "signup"].includes(name);
+    const up = name === "signup";
+    $("#ask").textContent = up ? "Have an account?" : "New here?";
+    $("#other").textContent = up ? "Sign in" : "Create an account"; $("#other").dataset.go = up ? "signin" : "signup";
+    $("#title").textContent = HEAD[name][0];
+    document.querySelector(`#${name} button.primary`).before(msg);  // right above the button that was pressed
+    $("#sub").textContent = name === "verify" ? `We sent a 6-digit code to ${email}.` : name === "reset" ? `Enter the code we sent to ${email} and a new password.` : HEAD[name][1];
     say(text || "", ok);
+    const field = document.querySelector(`#${name} input[name=email]`);  // the address goes along from step to step
+    if (field && email) field.value = email;
     document.querySelector(`#${name} input`)?.focus();
   }
   const say = (t, ok) => { msg.textContent = t; msg.classList.toggle("ok", !!ok); };
@@ -118,6 +130,17 @@
   }
 
   document.addEventListener("click", (e) => { const g = e.target.closest("[data-go]"); if (g) show(g.dataset.go); });
+  document.addEventListener("click", (e) => {
+    const b = e.target.closest("[data-show]"), field = b?.previousElementSibling;
+    if (!b) return;
+    const on = field.type === "password";
+    field.type = on ? "text" : "password"; b.textContent = on ? "Hide" : "Show"; b.setAttribute("aria-label", `${b.textContent} password`);
+  });
+  document.addEventListener("input", (e) => { if (e.target.name === "email") email = e.target.value.trim().toLowerCase(); });
+  $("#again").onclick = async () => {
+    try { await post("forgot", { email }); say("If that address has an account, a code is on its way. A code sent in the last minute still works.", true); }
+    catch (err) { say(err.message); }
+  };
   $("#resend").onclick = async () => {
     try { await post("resend", { email }); say("If that account is waiting for confirmation, a new code is on its way.", true); }
     catch (err) { say(err.message); }
@@ -125,22 +148,30 @@
 
   document.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const form = e.target, kind = form.dataset.form, data = Object.fromEntries(new FormData(form)), button = form.querySelector("button");
+    const form = e.target, kind = form.dataset.form, data = Object.fromEntries(new FormData(form)), button = form.querySelector("button.primary"), label = button.textContent;
     if (data.email) email = data.email.trim().toLowerCase(); else data.email = email;
-    button.disabled = true; say("");
+    button.disabled = true; button.textContent = { login: "Signing in", register: "Creating your account", verify: "Checking the code", forgot: "Sending the code", reset: "Changing the password" }[kind]; say("");
     try {
-      if (kind === "register") { await post("register", data); form.reset(); show("verify"); }
+      if (kind === "register") { await post("register", data); form.reset(); show("verify", "The code works for 10 minutes. One we sent a moment ago still works.", true); }
       else if (kind === "forgot") { await post("forgot", data); show("reset"); }
       else if (kind === "reset") { await post("reset", data); form.reset(); show("signin", "Password changed. Sign in with the new one.", true); }
-      else { await post(kind, data); location.replace(next); return; }
+      else {
+        const { problem } = await post(kind, data);
+        if (!q.has("ended")) { sessionStorage.removeItem("activeAttempt"); localStorage.removeItem("game.seen"); }  // those were the visitor's
+        location.replace(next.endsWith("#session") && !q.has("ended") ? problem || "/#problems" : next);
+        return;
+      }
     } catch (err) {
       if (kind === "login" && err.data?.needs_code) show("verify", "Confirm your email first: we sent you a code.", true);
       else say(err.message);
-    } finally { button.disabled = false; }
+    } finally { button.disabled = false; button.textContent = label; }
   });
 
+  show(q.has("new") ? "signup" : "signin");
+  const done = () => $("#card").classList.remove("checking");  // until the answer is here the logo's bars move
   // someone with a live refresh token (say, after the 10-minute JWT lapsed) goes straight back in
-  fetch("/auth/refresh", { method: "POST", credentials: "same-origin" }).then((r) => { if (r.ok) location.replace(next); else card.hidden = false; }).catch(() => { card.hidden = false; });
+  fetch("/auth/refresh", { method: "POST", credentials: "same-origin" }).then((r) => { if (r.ok) location.replace(next); else done(); }).catch(done);
+  if (q.has("ended")) say("Your session has ended. Sign in to carry on.", true);
 })();
 </script>
 </body>

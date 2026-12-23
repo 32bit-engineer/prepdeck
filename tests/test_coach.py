@@ -78,7 +78,7 @@ def test_send_request_hands_the_current_code_to_the_model():
             got["code"] = code
             return iter(["hint"])
 
-    list(coding.send_request(FILES, FILES, history(), [["q", None]], Llm(), None, silent=True))  # unchanged since the last message, as in a restored editor
+    list(coding.send_request(FILES, FILES, history(), [["q", None]], Llm()))  # unchanged since the last message, as in a restored editor
     assert got["code"] == FILES
 
 

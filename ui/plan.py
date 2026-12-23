@@ -9,6 +9,7 @@ import gradio as gr
 from api import bank, models, plan, sprints
 from ui.problems import link
 from utils.errors import APIError
+from utils.ui import FAILED, visible_if, box
 
 e = html.escape
 
@@ -27,12 +28,18 @@ def task_html(t, actions: bool, today: str = "") -> str:
     d = t["data"]
     kind = {"practice": "Practice", "read": "Read", "quiz": "Quiz"}[t["kind"]]
     check, right = '<span class="check"></span>', ""
+    by_hand = actions and t["ref"] == "manual"  # what the app ticked for work it saw cannot be taken back
+
+    def tick(cls, says):
+        return (f'<button type="button" class="check {cls}" title="{says}. Click to take it back" aria-label="Take back: {e(t["title"])}" data-bridge="plan_bridge" data-act="undo" data-key="{t["id"]}"></button>'
+                if by_hand else f'<span class="check {cls}" title="{says}"></span>')
+
     points = {"read": 25, "quiz": 100}.get(t["kind"]) or (40 if d["type"] == "coding" else 100)
     reward = f'<u class="xp">{"up to " if t["kind"] == "quiz" else ""}+{points} XP</u>' if t["status"] == "todo" else ""
     if t["status"] == "done":
-        check, right = '<span class="check on" title="Done"></span>', '<span class="badge green">Done</span>'
+        check, right = tick("on", "Done"), '<span class="badge green">Done</span>'
     elif t["status"] == "struggled":
-        check, right = '<span class="check again" title="Needs revision"></span>', '<span class="badge amber">Needs revision</span>'
+        check, right = tick("again", "Needs revision"), '<span class="badge amber">Needs revision</span>'
     elif actions:
         check = f'<button type="button" class="check" title="Mark as done" aria-label="Mark as done: {e(t["title"])}" data-bridge="plan_bridge" data-act="done" data-key="{t["id"]}"></button>'
         if t["kind"] == "practice" and d.get("slug"):
@@ -107,7 +114,7 @@ def heatmap(days, today: dt.date, title: str = "Your year") -> str:
     t = days.get(today.isoformat(), {})
     return f'''<div class="card activity"><div class="activity-head"><div><h3>{e(title)}</h3><p>Today: {e(describe(t) or "nothing yet")}</p></div>
       <div class="legend">Less<i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>More</div></div>
-      <div class="year-scroll"><div class="year" role="img" aria-label="{count} activities on {len(active)} days in the last year">{"".join(months)}{week_days}{"".join(cells)}</div></div>
+      <div class="year-scroll" dir="rtl"><div class="year" dir="ltr" role="img" aria-label="{count} activities on {len(active)} days in the last year">{"".join(months)}{week_days}{"".join(cells)}</div></div>
       <div class="activity-stats">{tiles}</div><div class="activity-mix">{mix}</div></div>'''
 
 
@@ -145,14 +152,14 @@ def adjust_html(p) -> str:
         return f'<label class="pf-choice {cls}"><input type="{kind}" name="{name}" value="{e(str(value))}"{" checked" if checked else ""}><span>{e(label)}</span></label>'
 
     options = sorted(set(MINUTE_CHOICES + [p["minutes"]]))
-    minutes = "".join(choice("radio", "minutes", m, minutes_label(m), m == p["minutes"]) for m in options)
+    minutes = "".join(choice("radio", "new-minutes", m, minutes_label(m), m == p["minutes"]) for m in options)
     week = "".join(choice("checkbox", "weekday", d, d, i in p["weekdays"], "pf-day") for i, d in enumerate(plan.WEEKDAYS))
-    return f'''<details class="card adjust"><summary>Adjust this plan</summary><div class="plan-adjust">
+    return f'''<details class="card adjust"><summary>Adjust this plan</summary><div class="plan-adjust" data-plan="{p["id"]}">
       <div class="adjust-col"><label class="pf-label">Plan name<input class="pf-text" type="text" name="name" maxlength="80" value="{e(p["goal"])}"></label>
         <div class="pf-label">Time on a study day</div><div class="pf-chips">{minutes}</div>
         <div class="pf-label">Study days</div><div class="pf-week">{week}</div>
         <div><button type="button" class="primary pa-save" data-bridge="plan_bridge" data-act="update" data-key="">Save changes</button></div></div>
-      <div class="adjust-col"><label class="pf-label">Or tell the AI what to change<textarea class="pf-text" name="change" maxlength="1500" placeholder="e.g. My interview moved to next month. Skip LLD, and give me more graphs and dynamic programming."></textarea></label>
+      <div class="adjust-col"><label class="pf-label">Or tell the AI what to change<textarea class="pf-text" name="change" maxlength="1500" placeholder="My interview moved to next month. Skip low-level design, and give me more graphs and dynamic programming."></textarea></label>
         <div><button type="button" class="primary pa-ai" data-bridge="plan_bridge" data-act="adjust" data-key="">Rewrite the rest of my plan</button></div>
         <p class="pf-hint">Tasks you have finished stay as they are.</p></div></div></details>'''
 
@@ -222,6 +229,7 @@ def plan_html(today: dt.date, moved: int = 0) -> str:
     p = plan.current()
     head = '<div class="page-head"><h1>Plan</h1><p>Your study plan, run as weekly sprints. Each sprint is rated on how you solved its problems and reviewed by an AI Product Owner and an AI Engineering Lead.</p></div>'
     if not p:
+        head = '<div class="page-head"><h1>Plan</h1><p>Weekly sprints with a review after each one.</p></div>'
         return f'<div class="page">{head}<p class="plan-import-row">Already have a plan sheet? {sheet_html("Import from Excel", False)}</p></div>'
     every = plan.tasks()
     iso = today.isoformat()
@@ -255,7 +263,7 @@ def plan_html(today: dt.date, moved: int = 0) -> str:
     if later:
         out.append('<div class="sprint-list"><h3>Coming up</h3>' + "".join(sprint_html(x, saved.get(x["n"]), today, False) for x in later[:8]) + (f'<p class="muted small">And {len(later) - 8} more sprints after these.</p>' if len(later) > 8 else "") + "</div>")
     out.append(adjust_html(p))
-    out.append('<div class="plan-foot">' + sheet_html("Import from Excel (replaces this plan)", True) + button("Delete this plan", "plan_bridge", "delete", "", cls="danger", confirm="Click again to delete the plan") + "</div>")
+    out.append('<div class="plan-foot">' + sheet_html("Import from Excel (replaces this plan)", True) + button("Delete this plan", "plan_bridge", "delete", plan.current()["id"], cls="danger", confirm="Click again to delete the plan") + "</div>")
     return f'<div class="page">{"".join(out)}</div>'
 
 
@@ -305,32 +313,33 @@ def form_html() -> str:
     minutes = "".join(choice("radio", "minutes", m, minutes_label(m), m == 90) for m in MINUTE_CHOICES)
     week = "".join(choice("checkbox", "weekday", d, d, i < 6, "pf-day") for i, d in enumerate(plan.WEEKDAYS))
 
-    notes = '<textarea class="pf-text" name="notes" maxlength="1500" aria-label="Anything the plan should know" placeholder="Weak spots, what went wrong in past interviews, topics you love or dread, a fixed interview date... The more you say, the better the plan."></textarea>'
+    notes = '<textarea class="pf-text" name="notes" maxlength="1500" aria-label="Anything the plan should know" placeholder="Weak spots, what went wrong in past interviews, topics you love or dread, a fixed interview date. The more you say, the better the plan."></textarea>'
     return f'''<div class="plan-form"><div class="pf-main">
-      {step(1, "Name it, and tell us what it is for", f"""
-        <label class="pf-label">Plan name<input class="pf-text" type="text" name="name" maxlength="80" placeholder="e.g. Road to SDE 2"></label>
-        <label class="pf-label">Role you are preparing for<input class="pf-text" type="text" name="role" maxlength="120" placeholder="Type it, or pick one below"></label>
-        <div class="pf-chips pf-fills">{roles}</div>
-        <label class="pf-label">Companies you are targeting (optional)<input class="pf-text" type="text" name="companies" maxlength="200" placeholder="e.g. Atlassian, Uber, Razorpay"></label>
-        <div class="pf-label">Your experience (optional)</div><div class="pf-chips">{experience}</div>""")}
+      {step(1, "Name and role", f"""
+        <div class="pf-two"><label class="pf-label">Plan name<input class="pf-text" type="text" name="name" maxlength="80" placeholder="Road to SDE 2"></label>
+        <label class="pf-label">Role you are preparing for<input class="pf-text" type="text" name="role" maxlength="120" placeholder="Type it, or pick one below"></label></div>
+        <div class="pf-chips pf-fills">{roles}</div>""")}
       {step(2, "Where are you today?", levels)}
       {step(3, "How much time do you have?", f"""
         <div class="pf-label">Until your interview</div><div class="pf-chips">{length}</div><label class="pf-custom" hidden><input class="pf-text" type="number" name="days" value="45" min="1" max="{plan.MAX_DAYS}"><span>days</span></label>
         <div class="pf-label">On a study day</div><div class="pf-chips">{minutes}</div>
         <div class="pf-label">Days you can study</div><div class="pf-week">{week}</div>""")}
-      {step(4, "Anything the plan should know?", notes)}
+      <details class="card pf-more"><summary>More options</summary>
+        <label class="pf-label">Companies you are targeting<input class="pf-text" type="text" name="companies" maxlength="200" placeholder="Atlassian, Uber, Razorpay"></label>
+        <div class="pf-label">Your experience</div><div class="pf-chips">{experience}</div>
+        <div class="pf-label">Anything the plan should know?</div>{notes}</details>
       </div><aside class="pf-summary"><div class="eyebrow">Your plan</div>
         <div class="pf-big"><b data-sum="hours">0</b><span>hours of practice</span></div>
         <dl><div><dt>Study days</dt><dd data-sum="days">0</dd></div><div><dt>Days a week</dt><dd data-sum="week">0</dd></div><div><dt>Finishes</dt><dd data-sum="end"></dd></div></dl>
         <div class="pf-missing" hidden><span>Still needed</span><ul></ul></div>
         <button type="button" class="primary pf-create" data-bridge="plan_bridge" data-act="create" data-key="">Draft my plan with AI</button>
-        <p>Written by your grading model, which you choose on the Models page. Takes up to a minute.</p></aside></div>'''
+        <p>Uses your grading model. Takes up to a minute.</p></aside></div>'''
 
 
 def get_plan_ui(demo: gr.Blocks, router) -> None:
     with gr.Tab("Plan") as tab:
-        view = gr.HTML()
-        with gr.Column(visible=False, elem_id="plan_form") as form:
+        view = gr.HTML(FAILED)
+        with gr.Column(elem_classes=["off"], elem_id="plan_form") as form:
             gr.HTML(form_html())
         below = gr.HTML()
         url = gr.Textbox(show_label=False, container=False, elem_classes=["offscreen"])  # the problem to open: a State is not visible to the page script
@@ -341,16 +350,16 @@ def get_plan_ui(demo: gr.Blocks, router) -> None:
             today = dt.date.today()
             plan.sync(today)
             empty = plan.current() is None
-            return plan_html(today, plan.moved_today(today)), gr.update(visible=empty), ""  # nothing under the form until a plan exists
+            return plan_html(today, plan.moved_today(today)), box(empty), ""  # nothing under the form until a plan exists
 
         def practice_link(task_id: int) -> str:
+            t = plan.task(task_id)
             slug = plan.next_problem(task_id)
             if not slug:
-                t = next((x for x in plan.tasks() if x["id"] == task_id), None)
-                if t and t["kind"] == "practice" and t["data"].get("type") == "coding":
-                    raise gr.Error(f"There is no unsolved {t['data']['topic']} problem left in the problem bank. Try another pattern from Problems.")
+                if t["kind"] == "practice" and t["data"].get("type") == "coding":
+                    raise gr.Error(f"There is no unsolved {t['data']['topic']} problem left in the problem bank. Try another pattern from Problems.", duration=None)
                 return ""
-            return f"/?retry={bank.open_problem(slug, next(x for x in plan.tasks() if x['id'] == task_id)['data']['topic'])}#interview"
+            return f"/?retry={bank.open_problem(slug, t['data']['topic'])}#interview"
 
         def llm():
             return router.get(models.grader_for(models.assigned("coding")))
@@ -364,46 +373,54 @@ def get_plan_ui(demo: gr.Blocks, router) -> None:
                 return gr.update(), gr.update(), gr.update(), ""
             today = dt.date.today()
             try:
+                if action in ("adjust", "update") and json.loads(key).get("plan") != str((plan.current() or {}).get("id")):
+                    raise plan.Replaced("This plan was replaced or deleted in another tab, so nothing was changed.")
                 if action == "create":
                     raw = json.loads(key)
                     plan.check_brief(raw, today)  # before connecting, so a missing field is reported at once
                     plan.create(raw, llm(), today)
-                    gr.Info("Your plan is ready.")
+                    gr.Info("Your plan is ready.", duration=4)
                 elif action == "adjust":
                     change = json.loads(key)["change"]
                     if not str(change).strip():
                         raise ValueError("Say what you would like changed.")
                     plan.adjust(change, llm(), today)
-                    gr.Info("The rest of your plan has been rewritten.")
+                    gr.Info("The rest of your plan has been rewritten.", duration=4)
                 elif action == "update":
                     v = json.loads(key)
                     plan.update(v["name"], v["minutes"], v["weekdays"], today)
-                    gr.Info("Plan updated.")
+                    gr.Info("Plan updated.", duration=4)
                 elif action == "delete":
-                    plan.delete()
+                    plan.delete(key)
+                    gr.Info("Your plan is deleted.", duration=4)
                 elif action == "imported":  # the sheet was sent by the page script (api/sheet.py); this redraws and says so
-                    gr.Info(f"Your plan is ready: {int(key) if str(key).isdigit() else 0} tasks imported.")
+                    gr.Info(f"Your plan is ready: {int(key) if str(key).isdigit() else 0} tasks imported.", duration=4)
                 elif action == "import_failed":
                     raise ValueError(str(key)[:400])
                 elif action == "open" and str(key).isdigit():
                     return (gr.update(), gr.update(), gr.update(), practice_link(int(key)))
                 elif action == "review" and str(key).isdigit():
                     sprints.review(llm(), int(key), today)
-                    gr.Info("The sprint review is ready.")
+                    gr.Info("The sprint review is ready.", duration=4)
+                elif action == "undo" and str(key).isdigit():
+                    plan.undo(int(key), today)
                 elif action in ("done", "struggled") and str(key).isdigit():
                     plan.finish(int(key), action, today)
+                    if action == "done":
+                        gr.Info("Marked as done. Click the tick again to take it back.", duration=4)
                     if action == "struggled":
-                        gr.Info("Added revision for this: a quick refresher next, and another go later.")
+                        gr.Info("Added revision for this: a quick refresher next, and another go later.", duration=4)
+            except plan.Replaced as err:
+                gr.Warning(str(err), duration=8)  # and the page is drawn again, as it is now
             except APIError as err:
-                raise gr.Error(f"Could not reach the model: {err}", duration=15)
+                raise gr.Error(f"Could not reach the model: {err}", duration=None)
             except (KeyError, TypeError):
-                raise gr.Error("Fill in the plan details and try again.")
+                raise gr.Error("Fill in the plan details and try again.", duration=None)
             except ValueError as err:
-                raise gr.Error(str(err), duration=10)
+                raise gr.Error(str(err), duration=None)
             return (*show(), "")
 
         go.click(act, inputs=[bridge], outputs=[view, form, below, url], show_progress="hidden").then(
             fn=None, inputs=[url], js="(u) => { if (u) window.openPractice(u); }"
         )
         tab.select(show, outputs=[view, form, below])
-        demo.load(show, outputs=[view, form, below])

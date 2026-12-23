@@ -1,13 +1,14 @@
 """Quiz tab: revision as a game. Questions come from resources/mcq.json, so no model is called.
 
 Modes: a daily challenge (the same ten for the whole day), survival (three lives), a rematch of the questions you
-last got wrong, and ten-question rounds per area. Every right answer earns XP towards the next rank."""
+last got wrong, and ten-question rounds per area. Every right answer earns XP. A running round is kept until it is finished."""
 
 import datetime as dt
 import hashlib
 import html
 import json
 import random
+import re
 from pathlib import Path
 
 import gradio as gr
@@ -22,6 +23,10 @@ PATTERNS = json.loads((Path(__file__).resolve().parent.parent / "resources" / "p
 ROUND = 10
 LIVES = 3
 MODES = {"daily": "Daily challenge", "survival": "Survival", "rematch": "Rematch"}
+
+
+def code(text: str) -> str:
+    return re.sub(r"`([^`]+)`", r"<code>\1</code>", e(text))
 
 
 def name_of(mode: str) -> str:
@@ -84,6 +89,8 @@ def step(state, message: str, rng=random):
         return start(key, rng)
     if act == "home":
         return None
+    if act == "resume":
+        return kept()
     if not state or state["done"]:
         return state
     q = state["questions"][state["i"]]
@@ -107,12 +114,22 @@ def step(state, message: str, rng=random):
 
 def rank_html() -> str:
     r = plan.rank(plan.xp())
-    ahead = f'{r["to_go"]} XP to {e(r["next"])}' if r["next"] else "Top of the ladder"
+    ahead = f'{r["to_go"]:,} XP to {e(r["next"])}' if r["next"] else "Top of the ladder"
     steps = "".join(f'<li class="{"reached" if r["xp"] >= need else ""}{" here" if name == r["name"] else ""}">{e(name)}</li>' for need, name in plan.RANKS)
     return (f'''<div class="rank"><div class="rank-badge"><span>LV</span><b>{r["level"]}</b></div>
-      <div class="rank-main"><div class="rank-top"><div><div class="eyebrow">Your rank</div><div class="rank-name">{e(r["name"])}</div></div><div class="rank-xp"><b>{r["xp"]}</b> XP</div></div>
+      <div class="rank-main"><div class="rank-top"><div><div class="eyebrow">Your rank</div><div class="rank-name">{e(r["name"])}</div></div><div class="rank-xp"><b>{r["xp"]:,}</b> XP</div></div>
         <div class="xpbar"><i style="width:{r["percent"]}%"></i></div><div class="rank-sub">{ahead}. Right answer +10, topic read +25, problem solved +40, graded interview +100, all daily quests +100.</div>
         <ol class="ladder">{steps}</ol></div></div>''')
+
+
+def keep(state) -> None:
+    """The running round is stored for the user, so a reload or another page does not lose it."""
+    db.set_setting("quiz_round", json.dumps(state) if state and not state["done"] else "")
+
+
+def kept():
+    raw = db.get_setting("quiz_round", "")
+    return json.loads(raw) if raw else None
 
 
 def home_html() -> str:
@@ -120,15 +137,24 @@ def home_html() -> str:
     daily = db.query("SELECT score FROM activity WHERE kind = 'quiz' AND key = 'daily' AND date(at, 'unixepoch', 'localtime') = ? ORDER BY id LIMIT 1", today)
     best = db.query("SELECT COALESCE(MAX(score), 0) AS n FROM activity WHERE kind = 'survival'")[0]["n"]
     wrong = len(missed())
+    open_round = kept()
 
     def mode(key, blurb, stat, cta, enabled=True):
-        action = button(cta, "quiz_bridge", "start", key, cls="primary") if enabled else '<span class="locked">Nothing to redo yet</span>'
-        return f'<div class="mode {key}"><div class="mode-icon"></div><h3>{MODES[key]}</h3><p>{blurb}</p><div class="mode-foot"><span>{stat}</span>{action}</div></div>'
+        action = button(cta, "quiz_bridge", "start", key, cls="quiet") if enabled else ""
+        return f'<div class="mode {key}"><h3>{MODES[key]}</h3><p>{blurb}</p><div class="mode-foot"><span>{stat}</span>{action}</div></div>'
 
+    daily_stat = f"Today: {round(daily[0]['score'] * 10)} of 10" if daily else "Not played today"
+    if open_round:
+        n = open_round["i"] + 1
+        at = f"Question {n}" if open_round["lives"] is not None else f'Question {n} of {len(open_round["questions"])}'
+        top = ("In progress", name_of(open_round["mode"]), f'{at}, {open_round["correct"]} right so far', button("Continue", "quiz_bridge", "resume", "", cls="primary"))
+    else:
+        top = ("Today's quiz", "Ten questions, one from every corner", daily_stat, button("Play again" if daily else "Play", "quiz_bridge", "start", "daily", cls="primary"))
+    pop = f'<div class="card pop"><div class="card-label">{top[0]}</div><h2>{e(top[1])}</h2><p>{e(top[2])}</p><div class="dash-acts">{top[3]}</div></div>'
     modes = (
-        mode("daily", "Ten questions from every area. A new set each day.", f"Today: {round(daily[0]['score'] * 10)}/10" if daily else "Not played today", "Play again" if daily else "Play")
-        + mode("survival", "Three lives. Keep answering until you run out. How far can you get?", f"Your best: {best:g}", "Play")
-        + mode("rematch", "The questions that beat you come back until you beat them.", f"{wrong} waiting", "Fight back", wrong > 0)
+        (mode("daily", "Ten questions from every area. A new set each day.", daily_stat, "Play again" if daily else "Play") if open_round and open_round["mode"] != "daily" else "")
+        + (mode("survival", "Three lives. Keep answering until you run out.", f"Your best: {best:g}", "Play") if not open_round or open_round["mode"] != "survival" else "")
+        + mode("rematch", "The questions that beat you come back until you beat them.", f"{wrong} waiting" if wrong else "Nothing to redo yet", "Fight back", wrong > 0)
     )
     rows = db.query("SELECT key, score FROM activity WHERE kind = 'answer'")
     seen = {}
@@ -143,9 +169,9 @@ def home_html() -> str:
         acc = round(100 * right / total) if total else 0
         note = f"{acc}% accuracy over {total}" if total else "Not tried yet"
         areas += (f'<div class="area {k}"><div class="area-top"><b>{e(plan.QUIZZES[k])}</b><span>{len(v)} questions</span></div>'
-                  f'<div class="track"><i style="width:{acc}%"></i></div><div class="area-foot"><span>{note}</span>{button("Start", "quiz_bridge", "start", k, cls="primary")}</div></div>')
-    return f'''<div class="page"><div class="page-head"><h1>Quiz</h1><p>Short rounds that keep concepts sharp. Climb from Intern to Principal Engineer.</p></div>
-      {rank_html()}<div class="modes">{modes}</div><h3 class="section">Practise one area</h3><div class="areas">{areas}</div></div>'''
+                  f'<div class="track"><i style="width:{acc}%"></i></div><div class="area-foot"><span>{note}</span>{button("Start", "quiz_bridge", "start", k, cls="quiet")}</div></div>')
+    return f'''<div class="page quiz-home"><div class="page-head"><h1>Quiz</h1><p>Short rounds that keep concepts sharp. Every right answer earns 10 XP.</p></div>
+      {pop}<div class="modes">{modes}</div><h2 class="section">One area at a time</h2><div class="areas">{areas}</div></div>'''
 
 
 def quiz_html(state) -> str:
@@ -158,17 +184,17 @@ def quiz_html(state) -> str:
         pct = round(100 * c / total)
         verdict = "Flawless." if pct == 100 else "Strong round." if pct >= 80 else "Getting there." if pct >= 60 else "That one bit back. The misses are waiting in Rematch."
         return (f'<div class="page"><div class="card result"><div class="eyebrow">{name}</div><div class="ring big-ring" style="--p:{pct}"><div><b>{c}/{total}</b><span>correct</span></div></div>'
-                f'<h2>{verdict}</h2><div class="result-stats"><div><b>+{c * 10}</b><span>XP earned</span></div><div><b>{state["best_combo"]}</b><span>best combo</span></div><div><b>{pct}%</b><span>accuracy</span></div></div>'
-                f'<div class="result-actions">{button("Play again", "quiz_bridge", "start", state["mode"], cls="primary")}{button("Back to quizzes", "quiz_bridge", "home", "", cls="ghost")}</div></div></div>')
+                f'<h2>{verdict}</h2><div class="result-stats"><div><b>+{c * 10}</b><span>XP earned</span></div><div><b>{state["best_combo"]}</b><span>best streak</span></div><div><b>{pct}%</b><span>accuracy</span></div></div>'
+                f'<div class="result-actions">{button("Back to quizzes", "quiz_bridge", "home", "", cls="quiet")}{button("Play again", "quiz_bridge", "start", state["mode"], cls="primary")}</div></div></div>')
     q = state["questions"][state["i"]]
     opts = []
     for j, text in enumerate(q["options"]):
         letter = "ABCD"[j]
         if state["chosen"] is None:
-            opts.append(f'<button type="button" class="opt" data-bridge="quiz_bridge" data-act="answer" data-key="{j}"><kbd>{letter}</kbd><span>{e(text)}</span></button>')
+            opts.append(f'<button type="button" class="opt" data-bridge="quiz_bridge" data-act="answer" data-key="{j}"><kbd>{letter}</kbd><span>{code(text)}</span></button>')
         else:
             cls, tag = ("is-right", "Correct answer") if j == q["answer"] else ("is-wrong", "Your answer") if j == state["chosen"] else ("is-dim", "")
-            opts.append(f'<div class="opt {cls}"><kbd>{letter}</kbd><span>{e(text)}</span>{f"<i>{tag}</i>" if tag else ""}</div>')
+            opts.append(f'<div class="opt {cls}"><kbd>{letter}</kbd><span>{code(text)}</span>{f"<i>{tag}</i>" if tag else ""}</div>')
     if state["lives"] is not None:
         hud = '<span class="hearts" aria-label="' + f'{state["lives"]} lives left">' + "".join(f'<i class="{"on" if x < state["lives"] else ""}"></i>' for x in range(LIVES)) + f'</span><span class="count">{state["correct"]} right</span>'
         bar = ""
@@ -180,13 +206,12 @@ def quiz_html(state) -> str:
     if state["chosen"] is not None:
         hit = state["chosen"] == q["answer"]
         last = state["i"] + 1 == n or state["lives"] == 0
-        after = (f'<div class="why {"good" if hit else "bad-note"}"><b>{"Nice. +10 XP" if hit else "Not this time"}</b><p>{e(q["why"])}</p></div>'
-                 f'<div class="quiz-next">{button("See result" if last else "Next question", "quiz_bridge", "next", "", cls="primary")}<span>or press Enter</span></div>')
+        after = (f'<div class="why {"good" if hit else "bad-note"}"><b>{"Nice. +10 XP" if hit else "Not this time"}</b><p>{code(q["why"])}</p></div>'
+                 f'<div class="quiz-next">{button("See result" if last else "Next question", "quiz_bridge", "next", "", cls="primary")}<span class="keys">or press Enter</span></div>')
     else:
-        after = '<div class="quiz-next"><span>Press 1 to 4 to answer</span></div>'
-    return (f'<div class="page"><div class="card quiz"><div class="quiz-head"><span class="eyebrow">{name} · {e(q["area"])}</span><div class="hud">{combo}{hud}</div></div>{bar}'
-            f'<h3>{e(q["q"])}</h3><div class="opts">{"".join(opts)}</div>{after}</div>'
-            f'<div class="quiz-foot">{button("Leave quiz", "quiz_bridge", "home", "", cls="ghost")}</div></div>')
+        after = '<div class="quiz-next"><span class="keys">Press 1 to 4 to answer</span></div>'
+    return (f'<div class="page"><div class="card quiz"><div class="quiz-head"><span class="eyebrow">{name if name == e(q["area"]) else name + ", " + e(q["area"])}</span><div class="hud">{combo}{hud}{button("Leave", "quiz_bridge", "home", "", cls="quiet")}</div></div>{bar}'
+            f'<h1>{code(q["q"])}</h1><div class="opts">{"".join(opts)}</div>{after}</div></div>')
 
 
 def get_quiz_ui() -> None:
@@ -197,7 +222,9 @@ def get_quiz_ui() -> None:
         go = gr.Button(elem_id="quiz_bridge_go", elem_classes=["offscreen"])
 
         def act(current, message):
-            new = step(current, message)
+            new = step(current or kept(), message)  # a page opened before a restart has no state of its own
+            if new is not None:
+                keep(new)
             return new, quiz_html(new)
 
         go.click(act, inputs=[state, bridge], outputs=[state, view])

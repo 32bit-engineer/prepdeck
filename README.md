@@ -4,9 +4,10 @@
 
 Solve problems in an in-browser editor with hidden tests, design systems with a diagram canvas, then get grilled and graded by an AI interviewer that does not hand you the answer.
 
-![A low-level design practice problem: the question, a code editor with tests, and the AI teaching panel](docs/images/workspace.jpg)
+![A voice interview: the interviewer asks about the approach while the candidate writes the solution](docs/images/interview.gif)
 
 - **Interviews, not only problems.** DSA, LLD, HLD, resume deep-dives, backend concepts and SQL, with a scored debrief at the end.
+- **Talk, do not type.** Speak with the interviewer or the AI teacher while you code. Choose a live speech model (OpenAI, Gemini, Grok or your own server), or a cheaper step-by-step voice that works with any chat model, and see the cost before you start.
 - **Your model, your data.** [Ollama](https://ollama.com) on your own machine, or your own key for OpenAI, Anthropic, Google Gemini, OpenRouter, Groq or DeepSeek.
 - **Practice with a teacher, or be interviewed.** Practice problems come with an optional AI teacher that explains the approach and why; interviews are graded and the interviewer never hands you the answer.
 - **Useful without AI.** Coding, LLD and HLD problems open, run and save with no key at all.
@@ -28,7 +29,12 @@ Details, and how to run it without Docker, are under [Quick start](#quick-start)
 - Mock interviews for DSA, LLD, HLD, resume deep-dives, backend concepts, SQL or any custom topic, with optional timed multi-problem loops. A finished interview gets a scored debrief: verdict, scores, every mistake, what to study next.
 - Practice and interviews are separate screens, each with only its own controls. A graded interview narrows to the problem, the **Interviewer** chat, the editor and the tests, with an **End the interview** button.
 - **AI teaching** (practice only, on or off with one switch, remembered per account). When it is on, the AI teacher explains how to approach the problem, why each decision is the right one, shows a small example, and says what a wrong choice would cause and what to do instead. It never writes the full solution. When it is off, the chat is disabled. Ask for **Get feedback** to get a written review of your session.
-- **LLD and HLD practice.** The **LLD & HLD** view in Problems lists 18 low-level and 20 high-level design questions, each opening as a practice session. A design counts as done when its AI review scores 4 out of 5 or better (this needs your own key).
+- **Voice**, in interviews and with the AI teacher. The interviewer follows your editor and test results, asks about what you wrote, and stops when you interrupt. See [Voice interviews](docs/configuration.md#voice-interviews).
+- **LLD and HLD practice.** The **Design** view in Problems lists 18 low-level and 20 high-level design questions, each opening as a practice session. A design counts as done when its AI review scores 4 out of 5 or better (this needs your own key).
+
+![Practising with the AI teacher: the learner asks out loud, and the teacher explains the next step](docs/images/teacher.gif)
+
+*Both recordings show the real app with scripted replies.*
 
 ### Code editor
 
@@ -48,6 +54,7 @@ Details, and how to run it without Docker, are under [Quick start](#quick-start)
 
 - Anyone can browse problems without an account; running and submitting code, sharing and AI features need one. Share your solutions with the community and see others'.
 - Sign-up with email and password, one private data set per account, light and dark themes, and a tablet layout on phones.
+- An admin account, set in `.env`, that sees every user and their activity and can edit or delete community solutions.
 - Per-user and site-wide daily limits on model calls, so a public site cannot run up your bill.
 
 ## Quick start
@@ -78,7 +85,7 @@ cd prepdeck
 
 Open <http://localhost:7860>. `./start.sh --dev` reloads when the code changes, `./stop.sh` stops it, and the log is `logs/app.log`. On Windows, use WSL, or run `pip install -r requirements.txt` and `python app.py` by hand.
 
-> In this mode the code you run in the editor runs on your own machine (inside the system sandbox on macOS). Use Docker if other people can reach the app.
+> In this mode the code you run in the editor runs on your own machine inside the macOS system sandbox. Linux and WSL have no such sandbox, so running code is off there: use Docker (or set `ALLOW_CODE_RUN=1` to run it unprotected). Use Docker if other people can reach the app.
 
 ### Connect a model
 
@@ -140,7 +147,7 @@ python -m pytest tests -q --ignore=tests/e2e --ignore=tests/test_simulation.py
 python -m pytest tests/e2e -q                                # sessions and security over HTTP (about a minute)
 ```
 
-A few tests need a running model or speech service and are skipped in CI (`test_models.py`).
+A few tests need a running model and are skipped in CI (`test_models.py`).
 
 ## Contributing
 

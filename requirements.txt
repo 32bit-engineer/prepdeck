@@ -1,4 +1,4 @@
-gradio==4.44.1
+gradio==6.34.0
 openai>=1.40,<2
 anthropic>=0.34
 python-dotenv>=1.0
@@ -7,12 +7,7 @@ pypdf>=4.0
 openpyxl>=3.1,<4        # plan export and import as an Excel sheet
 defusedxml>=0.7        # makes openpyxl safe against XML bombs in an uploaded sheet
 requests
-numpy<2.3
-pydantic<2.11
-fastapi==0.112.4
-huggingface_hub<0.26
-# Optional voice mode extras (not needed for text mode):
-# webrtcvad-wheels
-# transformers
+websockets>=15       # live voice: browser <-> this app <-> the provider
+pillow>=13          # decodes the pictures people upload
 pygments
 cryptography>=42

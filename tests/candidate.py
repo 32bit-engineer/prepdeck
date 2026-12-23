@@ -143,7 +143,7 @@ def complete_interview(
 
         # Fix: Iterate over all elements and keep the last one
         last_result = None
-        for result in send_request(code, previous_code, messages_interviewer, chat_display, llm, tts=None, silent=True):
+        for result in send_request(code, previous_code, messages_interviewer, chat_display, llm):
             last_result = result
 
         if last_result is not None:

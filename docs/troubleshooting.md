@@ -28,6 +28,7 @@ Where to look first: `logs/app.log` when you run without Docker, `docker compose
 | "No JDK found", "Node.js was not found" or "No C++ compiler found" | Without Docker, install that language's toolchain (a JDK 17+, Node.js, `clang`/`gcc`; on macOS `xcode-select --install`, on Debian or Ubuntu `sudo apt install build-essential`), check it works in the same terminal, and restart the app. Docker has them all. |
 | "The code runner is not reachable right now" | With Docker, the sandbox container is not running or its `SANDBOX_TOKEN` differs from the app's. Check `docker compose ps` and `docker compose logs sandbox`. |
 | "Running code is off because the app is exposed beyond localhost" | You run without Docker and set `GRADIO_SERVER_NAME` to something other than `127.0.0.1`. Use Docker, or set `ALLOW_CODE_RUN=1` only if you trust everyone who can open the app. |
+| "Running code is off because this system has no sandbox for it" | You run without Docker on Linux or WSL, where the code could read your keys and files. Use `./start.sh --docker`, or set `ALLOW_CODE_RUN=1` to run it unprotected on your own machine. |
 | Run tests or Submit says "available in Java, Python, JavaScript and C++" | The bank's hidden tests need typed values, which plain C functions cannot take. In C you can still Run, Compile, Debug and run your own scalar or string test cases; switch language to Submit. |
 
 ## Accounts

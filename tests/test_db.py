@@ -25,7 +25,7 @@ def test_parse_score():
 
 
 def test_history_roundtrip():
-    pid, aid = attempt()
+    aid = db.add_attempt(db.add_problem("coding", "Tries", "Medium", "## Tries problem\nbody", "", "m"), "m")
     history = [{"role": "system", "content": "s"}, {"role": "user", "content": "hi"}]
     db.save_messages(aid, history)
     db.save_messages(aid, history)  # idempotent
@@ -86,10 +86,21 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     import sqlite3
     path = str(tmp_path / "old.db")
     con = sqlite3.connect(path)
-    con.executescript(db.SCHEMA)
+    con.executescript(db.SCHEMA.replace(db.NEW_ID, db.OLD_ID))
+    con.execute("INSERT INTO saved (id, kind, key, title, created, page) VALUES (7, 'post', 'k', 'T', 1.5, x'00ff')")
+    con.commit()
     con.close()
     monkeypatch.setenv("DB_PATH", path)
     assert "verdict" in [r["name"] for r in db.query("PRAGMA table_info(submissions)")]
+    assert db.query("SELECT id, title, created, page FROM saved") == [{"id": 7, "title": "T", "created": 1.5, "page": b"\x00\xff"}]
+    assert db.query("SELECT name FROM sqlite_master WHERE name = 'idx_messages_attempt'")
+    db.execute("DELETE FROM saved")
+    assert db.execute("INSERT INTO saved (kind, key, title, created) VALUES ('post', 'k2', 'U', 2)") == 8  # 7 is never given out again
+
+
+def test_no_table_gives_a_deleted_rows_number_to_the_next_one():
+    for r in db.query("SELECT name, sql FROM sqlite_master WHERE type = 'table'"):
+        assert "id INTEGER PRIMARY KEY" not in r["sql"].replace(db.NEW_ID, ""), r["name"]
 
 
 def test_resolve_fixed_picks_untouched():
