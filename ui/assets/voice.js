@@ -357,12 +357,15 @@
     const timer = setInterval(() => {
       const now = Date.now(), v = c.muted ? 0 : level(c.in), loud = Math.max(0.012, c.floor * 3), busy = mouth.busy();
       c.floor = v < c.floor ? v * 0.2 + c.floor * 0.8 : Math.min(0.03, c.floor * 1.002);
-      over = v > loud * (busy ? 1.8 : 1) ? over + 1 : 0;
+      // shortcut: a fixed bar while it speaks, as browsers do not fully remove this page's own sound from the microphone; compare with the output level if quiet voices cannot interrupt
+      over = v > (busy ? Math.max(loud * 2, 0.06) : loud) ? over + 1 : 0;
+      // shortcut: you cannot talk over the browser's voice, the mic cannot tell it from yours; a speech service can be interrupted
+      if (busy && mouth.ownVoice) over = 0;
       if (busy || over >= 3) c.quiet = now;
       if (over >= 3) c.nudged = false;
-      if (busy && over >= 6) mouth.hush();  // about 300 ms of clear speech: you interrupted
+      if (busy && over >= 10) mouth.hush();  // about half a second of clear, close speech: you interrupted
       if (inBrowser) { if (heardText.trim() && !pending && now - quietSince > PAUSE) { queue.push(heardText.trim()); heardText = ""; } }
-      else if (!speaking && over >= (busy ? 6 : 3)) { speaking = now; quietSince = 0; record(); }
+      else if (!speaking && over >= (busy ? 10 : 3)) { speaking = now; quietSince = 0; record(); }
       else if (speaking) {
         if (over) quietSince = 0; else quietSince ||= now;
         if ((quietSince && now - quietSince > PAUSE) || now - speaking > LONGEST) finish(false);
@@ -395,15 +398,31 @@
   const readAloud = (text) => using("speak").provider !== "own" ? fetch("/voice/speak", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text }) })
     : direct("speech", { headers: { "Content-Type": "application/json" }, body: JSON.stringify({ model: using("speak").model || "tts-1", input: text, voice: "alloy", response_format: "mp3" }) });
 
+  // Voices for the browser's speech: the one you picked, else the best one installed here (the default can be robotic or break up).
+  const NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|eddy|flo|fred|good news|grandma|grandpa|hysterical|jester|junior|kathy|organ|pipe organ|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox)\b/i;  // joke and toy voices on Macs
+  const englishVoices = () => {
+    const rank = (v) => (/premium|enhanced|natural/i.test(v.name) ? 0 : /^samantha\b/i.test(v.name) ? 1 : /^(daniel|karen|alex)\b/i.test(v.name) ? 2 : v.localService ? 3 : 4);
+    return (window.speechSynthesis?.getVoices() || []).filter((v) => /^en\b/i.test(v.lang) && !NOVELTY.test(v.name)).sort((a, b) => rank(a) - rank(b) || a.name.localeCompare(b.name)).map((v) => Object.assign(v, { rank: rank(v) }));
+  };
+  const browserVoice = () => {
+    const all = englishVoices(), mine = localStorage.getItem("voice_name");
+    return all.find((v) => v.name === mine) || all.find((v) => v.rank < 3) || null;
+  };
+  window.speechSynthesis?.getVoices();  // the list loads on first asking
+  const sentences = (t) => t.split(/(?<=[.!?]["')\]]?)\s+/).filter(Boolean);
+  const BREATH = 350;  // the silence between two sentences in the browser's voice, which otherwise runs them together
+
   // Reads replies aloud. The reply is still being written while its first sentences are already spoken.
   function speaker(c, fallback) {
     const ready = [];           // sentences to say, each with its audio on the way
     let playing = null, id = JSON.parse(val("speech") || "{}").id, at = 0, asked = 0, done = true, run = 0, known = new Set();
     const errors = () => [...document.querySelectorAll(".toast-body.error .toast-message-text")];  // an error stays on screen until it is closed, so older ones are left out
     const node = analyser();
-    node.connect(context().destination);
+    const press = context().createDynamicsCompressor(), boost = context().createGain();  // speech services differ in loudness: even it out, then lift it
+    boost.gain.value = 1.6;
+    node.connect(press).connect(boost).connect(context().destination);
     c.out = node;
-    const plain = (t) => t.replace(/```[\s\S]*?(```|$)/g, " I've put an example in the chat. ").replace(/`([^`]*)`/g, "$1").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(#+|[-*+]|\d+[.)])\s+/gm, "").replace(/[*_~|>#]+/g, "").replace(/\s+/g, " ").trim();
+    const plain = (t) => t.replace(/```[\s\S]*?(```|$)/g, " I've put an example in the chat. ").replace(/`([^`]*)`/g, "$1").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(#+|[-*+]|\d+[.)])\s+/gm, "").replace(/[*_~|>#]+/g, "").replace(/([^.!?:;,\s])[ \t]*\n+/g, "$1. ").replace(/\s+/g, " ").trim();
     const fetchAudio = async (text) => {
       const r = await readAloud(text);
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || "The reply could not be read aloud.");
@@ -411,8 +430,8 @@
     };
     const inBrowser = using("speak").provider === "browser", piece = new RegExp(`[^]{1,${using("speak").limit}}(?=\\s|$)|[^]{1,${using("speak").limit}}`, "g");
     const say = (text) => {
-      // the browser's voice stops in the middle of long texts, so it gets one sentence at a time
-      const parts = inBrowser ? plain(text).match(/[^.!?]+[.!?]*\s*|[.!?]+/g) || [] : plain(text).match(piece) || [];
+      // the browser gets one sentence at a time, so that there is a breath between them; an online voice also stops in the middle of long texts
+      const parts = !inBrowser ? plain(text).match(piece) || [] : sentences(plain(text)).flatMap((x) => x.match(/[^]{1,200}(?=\s|$)|[^]{1,200}/g) || []);
       for (const part of parts) {
         const sound = inBrowser ? null : fetchAudio(part);
         sound?.catch(() => {});
@@ -425,10 +444,13 @@
       if (playing || !ready.length || call !== c) return;
       const mine = run, { part, sound } = ready.shift();
       playing = {};
-      const end = () => { if (mine === run) { playing = null; next(); } };
+      let ended = false;  // the safety timer below may fire after the voice has already said it is done
+      const end = () => { if (!ended && mine === run) { ended = true; playing = null; next(); } };
       if (inBrowser) {
         const u = playing.voice = new SpeechSynthesisUtterance(part);
-        u.lang = "en-US"; u.onend = u.onerror = end;
+        const voice = browserVoice();
+        if (voice) u.voice = voice;
+        u.lang = voice?.lang || "en-US"; u.rate = 0.95; u.onend = u.onerror = () => setTimeout(end, BREATH);
         speechSynthesis.speak(u);
         setTimeout(end, 4000 + part.length * 120);  // some browsers forget to say that they are done
         return;
@@ -451,7 +473,7 @@
       if (done) return;
       const rest = m.text.slice(at), open = (m.text.match(/```/g) || []).length % 2;
       let cut = rest.length;
-      if (!m.done) { const ends = open ? null : [...rest.matchAll(/[.!?:]["')*]*\s|\n\n/g)].pop(); cut = ends && ends.index > 20 ? ends.index + ends[0].length : 0; }
+      if (!m.done) { const ends = open ? null : [...rest.matchAll(/[.!?:]["')*]*\s|\n\n/g)].pop(); cut = ends && ends.index > (at ? 600 : 20) ? ends.index + ends[0].length : 0; }  // start soon, then speak in long pieces: each one is a break in the voice
       if (cut) { if (!hushed) say(rest.slice(0, cut)); at += cut; }
       if (m.done) { done = true; hushed = false; }
     }, 100);
@@ -459,7 +481,7 @@
     c.stops.push(() => clearInterval(timer));
     c.speaking = () => inBrowser && !!playing;  // a browser voice cannot be measured, so the bars are told
     return {
-      say, busy: () => !!playing || !!ready.length, writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = false; },
+      say, ownVoice: inBrowser, busy: () => !!playing || !!ready.length, writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = false; },
       hush: () => { run++; ready.length = 0; hushed = !done; if (inBrowser) speechSynthesis.cancel(); try { playing?.source?.stop(); } catch {} playing = null; },
     };
   }
@@ -550,11 +572,16 @@
     options = out;
   };
   const LABEL = { live: "Voice model", listen: "Turns your speech into text", speak: "Reads the answers aloud" };
+  const voicePicker = () => {
+    const all = englishVoices(), mine = browserVoice()?.name || "";
+    return all.length ? `<div class="vd-row"><select data-voice-name aria-label="Voice">${mine ? "" : '<option value="">Browser default</option>'}${all.map((v) => `<option value="${text(v.name)}"${v.name === mine ? " selected" : ""}>${text(v.name)} (${text(v.lang)}${v.localService ? "" : ", online"})</option>`).join("")}</select><button type="button" data-hear>Hear it</button></div><p class="vd-hint">These come from your computer and browser. Premium or enhanced voices sound the most natural; a speech service sounds better still.</p>` : "";
+  };
   // One part of a voice: who does it, with which model, and a place for the key when there is none yet.
   const part = (half) => {
     const u = options[half], o = offer(half), listed = ["browser", "own"].includes(u.provider) ? [] : o?.models || [];
     return `<div class="vd-part" data-half="${half}"><label for="vd_${half}">${LABEL[half]}</label><div class="vd-row"><select id="vd_${half}" data-provider>${u.offers.map((x) => `<option value="${x.id}"${x.id === u.provider ? " selected" : ""}>${text(x.name)}${x.key ? "" : " (needs a key)"}</option>`).join("")}</select>` +
       (["browser", "server"].includes(u.provider) ? "" : `<input data-model aria-label="Model name" list="vd_${half}_models" value="${text(u.model)}" placeholder="Model name" spellcheck="false" autocomplete="off"><datalist id="vd_${half}_models">${listed.map((m) => `<option value="${text(m)}"></option>`).join("")}</datalist>`) + "</div>" +
+      (u.provider === "browser" && half === "speak" ? voicePicker() : "") +
       (u.provider === "own" ? `<div class="vd-row"><input data-url type="url" aria-label="Address of your speech server" value="${text(own.url)}" placeholder="http://localhost:8000/v1" spellcheck="false"></div><p class="vd-hint">Any server with OpenAI-style /audio addresses. Your browser talks to it directly, so it has to allow this site (CORS).</p>` : "") +
       (o && !o.key ? (options.can_save ? `<form class="vd-row" data-key><input type="password" aria-label="${text(o.name)} API key" placeholder="Paste your ${text(o.name)} API key" autocomplete="off" required minlength="8"><button type="submit">Save key</button></form><p class="vd-hint">Stored encrypted, and also used for ${text(o.name)} chat models. You can remove it on the Models page.</p>` : `<p class="vd-hint">Set ${text(o.env)} in .env, then restart the app.</p>`)
         : u.no ? `<p class="vd-no" role="alert">${text(u.no)}</p>` : "") + "</div>";
@@ -582,11 +609,13 @@
       busy = false; draw(); if (at) document.getElementById(at)?.focus();
     };
     draw();
+    window.speechSynthesis?.addEventListener("voiceschanged", draw);  // some browsers list their voices late
     document.body.appendChild(d);
-    d.addEventListener("close", () => d.remove());
+    d.addEventListener("close", () => { window.speechSynthesis?.removeEventListener("voiceschanged", draw); window.speechSynthesis?.cancel(); d.remove(); });
     d.addEventListener("change", (e) => {
       const t = e.target, half = t.closest("[data-half]")?.dataset.half;
       if (t.name === "voice_now") { engine = t.value; wrong = ""; draw(); d.querySelector("input:checked").focus(); }
+      else if (t.matches("[data-voice-name]")) localStorage.setItem("voice_name", t.value);
       else if (t.matches("[data-provider]")) save("/voice/choose", { half, provider: t.value, model: "" });
       else if (t.matches("[data-model]")) save("/voice/choose", { half, provider: options[half].provider, model: t.value });
       else if (t.matches("[data-url]")) { own.url = /^https?:\/\/[^\s]+$/.test(t.value.trim()) ? t.value.trim() : ""; draw(); }
@@ -594,6 +623,12 @@
     d.addEventListener("submit", (e) => { e.preventDefault(); save("/voice/key", { provider: options[e.target.closest("[data-half]").dataset.half].provider, key: e.target.querySelector("input").value }); });
     d.addEventListener("click", async (e) => {
       if (e.target === d || e.target.closest("[data-close]")) return d.close();
+      if (e.target.closest("[data-hear]")) {
+        const u = new SpeechSynthesisUtterance("Good start. What is the time complexity of your approach?"), voice = browserVoice();
+        if (voice) u.voice = voice;
+        u.rate = 0.95; speechSynthesis.cancel(); speechSynthesis.speak(u);
+        return;
+      }
       if (!e.target.closest("[data-go]") || busy) return;
       choice = engine; localStorage.setItem("voice", engine);
       d.close();

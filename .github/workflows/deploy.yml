@@ -134,6 +134,7 @@ jobs:
       - name: Copy the compose file and the Caddy settings
         run: |
           ssh server "mkdir -p '$APP_DIR/data' '$APP_DIR/sessions' '$APP_DIR/resume'"
+          ssh server "cp '$APP_DIR/docker-compose.yml' '$APP_DIR/docker-compose.prev.yml' 2>/dev/null || true"  # for going back
           scp docker-compose.yml "server:$APP_DIR/docker-compose.yml"
           scp deploy/Caddyfile "server:$APP_DIR/Caddyfile"
 

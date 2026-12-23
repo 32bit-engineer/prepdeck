@@ -41,13 +41,15 @@ SPEECH = {
 VOICES = {"openai": "alloy", "gemini": "Kore", "xai": "eve", "groq": "troy"}
 SHORT = {"groq": 190}  # its text-to-speech takes 200 characters at a time
 LISTS = ("openai", "groq")  # their /models names the speech models too, so a key that may not use one is noticed before the call
-STYLE = "A courteous, professional interviewer on a call. Calm, clear, natural pace."
+STYLE = ("A friendly, attentive interviewer talking with someone, not reading a script. Warm and expressive: the voice lifts on a question, sounds pleased at a good idea "
+         "and thoughtful at a weak one. Unhurried, with natural pauses between ideas.")
 
 MANNERS = """
 
 VOICE CALL
 You are speaking with the candidate out loud, on a call, while they work in the editor next to it. Everything you say is heard, not read.
 - One or two short spoken sentences at a time, and one question at a time. Then stop and let them think: a quiet line means they are working. Do not fill silence, repeat yourself or rephrase the question unless the app asks you to check in.
+- Sound like a person in a real conversation: warm and expressive, never flat or recited, with natural pauses.
 - Never read code, symbols, markdown or lists aloud. Refer to code the way a person does: "the inner loop", "your base case".
 - React briefly and honestly to what they said before you ask the next thing: what holds up, what is vague, what does not follow.
 - Keep the decorum of the session: courteous, professional, unhurried. No small talk beyond a greeting. If they drift, bring them back.

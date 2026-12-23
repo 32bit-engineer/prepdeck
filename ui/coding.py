@@ -868,34 +868,36 @@ def get_problem_solving_ui(
             gr.HTML('<div id="resume_card" class="unfinished" hidden><p><b></b><span></span></p><a class="cta" href="#session"></a></div>')
             unfinished = gr.HTML(elem_id="unfinished")
 
-            with gr.Column(elem_id="iv_form"):
-                form_head("What do you want to practice?")
-                interview_type_select = gr.Radio(show_label=False, container=False, choices=TILES, value=db.RANDOM, elem_id="interview_type_select")
-                form_head("Difficulty")
-                difficulty_select = gr.Radio(show_label=False, container=False, choices=[RANDOM_CHOICE, "Easy", "Medium", "Hard"], value=db.RANDOM,
-                                             elem_id="difficulty_select", elem_classes=["segmented"])
-                form_head("Topics", "Pick one or several, or type your own")
-                topic_select = gr.Dropdown(show_label=False, container=False, choices=topic_choices(db.RANDOM), value=[db.RANDOM], multiselect=True, allow_custom_value=True, elem_id="topic_select")
-                with gr.Accordion("Your resume", open=False, elem_id="iv_resume"):
-                    resume_file = gr.File(label="PDF, MD or TXT", file_types=[".pdf", ".md", ".txt"], type="filepath", height=110)
-                with gr.Accordion("More options: notes, timed simulation", open=False, elem_id="iv_more"):
-                    requirements = gr.Textbox(label="Notes for the interviewer", placeholder="Extra requirements, a target company, or paste a job description.", lines=4, elem_id="requirements")
-                    timed = gr.Checkbox(label="Timed simulation", value=False, elem_id="timed", container=False, info="One clock for every problem. Time up means it is graded.")
-                    with gr.Row(equal_height=True, elem_id="timer_row"):
-                        minutes = gr.Slider(5, 180, value=45, step=5, label="Minutes", visible="hidden", elem_id="minutes", min_width=240)
-                        count_select = gr.Dropdown(
-                            label="Problems in this interview", choices=[("Random (1 to 3)", "random"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")],
-                            value="1", visible="hidden", elem_id="count_select", min_width=200, filterable=False,
+            with gr.Row(elem_id="iv_cols"):  # side by side on a wide screen (style.css)
+                with gr.Column(elem_id="iv_form"):
+                    form_head("What do you want to practice?")
+                    interview_type_select = gr.Radio(show_label=False, container=False, choices=TILES, value=db.RANDOM, elem_id="interview_type_select")
+                    form_head("Difficulty")
+                    difficulty_select = gr.Radio(show_label=False, container=False, choices=[RANDOM_CHOICE, "Easy", "Medium", "Hard"], value=db.RANDOM,
+                                                 elem_id="difficulty_select", elem_classes=["segmented"])
+                    form_head("Topics", "Pick one or several, or type your own")
+                    topic_select = gr.Dropdown(show_label=False, container=False, choices=topic_choices(db.RANDOM), value=[db.RANDOM], multiselect=True, allow_custom_value=True, elem_id="topic_select")
+                    with gr.Accordion("Your resume", open=False, elem_id="iv_resume"):
+                        resume_file = gr.File(label="PDF, MD or TXT", file_types=[".pdf", ".md", ".txt"], type="filepath", height=110)
+                    with gr.Accordion("More options: notes, timed simulation", open=False, elem_id="iv_more"):
+                        requirements = gr.Textbox(label="Notes for the interviewer", placeholder="Extra requirements, a target company, or paste a job description.", lines=4, elem_id="requirements")
+                        timed = gr.Checkbox(label="Timed simulation", value=False, elem_id="timed", container=False, info="One clock for every problem. Time up means it is graded.")
+                        with gr.Row(equal_height=True, elem_id="timer_row"):
+                            minutes = gr.Slider(5, 180, value=45, step=5, label="Minutes", visible="hidden", elem_id="minutes", min_width=240)
+                            count_select = gr.Dropdown(
+                                label="Problems in this interview", choices=[("Random (1 to 3)", "random"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")],
+                                value="1", visible="hidden", elem_id="count_select", min_width=200, filterable=False,
+                            )
+                        timed_note = gr.Markdown(
+                            "In a low-level design simulation the interviewer is replaced by a limited assistant: it explains the problem and shows small language examples, nothing more.",
+                            visible="hidden", elem_id="timed_note",
                         )
-                    timed_note = gr.Markdown(
-                        "In a low-level design simulation the interviewer is replaced by a limited assistant: it explains the problem and shows small language examples, nothing more.",
-                        visible="hidden", elem_id="timed_note",
-                    )
-                with gr.Row(elem_id="iv_bar"):
-                    gr.HTML('<b id="iv_summary"></b>', elem_id="iv_summary_host")  # layout.js writes what is chosen
-                    start_btn = gr.Button("Generate a problem", variant="primary", elem_id="start_btn", scale=0, min_width=0)
-                form_head("Ways to talk", "You choose once the interview is open")
-                gr.HTML('<div id="voice_pick"></div>')  # drawn by voice.js, which knows what this browser and this account can do
+                    with gr.Row(elem_id="iv_bar"):
+                        gr.HTML('<b id="iv_summary"></b>', elem_id="iv_summary_host")  # layout.js writes what is chosen
+                        start_btn = gr.Button("Generate a problem", variant="primary", elem_id="start_btn", scale=0, min_width=0)
+                with gr.Column(elem_id="iv_side", min_width=0):
+                    form_head("Ways to talk", "You choose once the interview is open")
+                    gr.HTML('<div id="voice_pick"></div>')  # drawn by voice.js, which knows what this browser and this account can do
 
         with gr.Column(elem_id="interview_session"):
             # Workspace: four panels in a grid. ui/assets/layout.js makes them resizable and movable.

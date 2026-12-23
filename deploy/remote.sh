@@ -50,11 +50,13 @@ prev="$(docker inspect -f '{{.Config.Image}}' prepdeck 2>/dev/null || true)"
 
 export IMAGE="$image"
 docker compose pull
-docker compose up -d --no-build --remove-orphans
+# `up` fails as soon as the app is unhealthy (Caddy waits for it). Go on, so that its log is shown and the old version comes back.
+docker compose up -d --no-build --remove-orphans || echo "docker compose up failed; checking the health of what it started." >&2
 
 healthy() { [ "$(docker inspect -f '{{.State.Health.Status}}' "$1" 2>/dev/null || echo none)" = healthy ]; }
 for _ in $(seq 1 45); do
   if healthy prepdeck && healthy prepdeck-sandbox; then
+    docker compose up -d --no-build  # starts Caddy if the app was slow and `up` had given up on it
     echo "Deployed $image"
     docker image prune -af --filter "until=168h" >/dev/null  # keeps whatever is in use, drops week-old builds so the disk does not fill
     exit 0
@@ -67,6 +69,8 @@ docker logs --tail 60 prepdeck >&2 || true
 docker logs --tail 30 prepdeck-sandbox >&2 || true
 if [ -n "$prev" ] && [ "$prev" != "$image" ]; then
   echo "Putting the previous version back: $prev" >&2
-  IMAGE="$prev" docker compose up -d --no-build
+  old=docker-compose.prev.yml  # the settings the previous image ran with (the workflow keeps them)
+  [ -f "$old" ] || old=docker-compose.yml
+  IMAGE="$prev" docker compose -f "$old" up -d --no-build
 fi
 exit 1
