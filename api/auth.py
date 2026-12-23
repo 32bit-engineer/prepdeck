@@ -8,6 +8,7 @@ import base64
 import hashlib
 import hmac
 import json
+import logging
 import os
 import re
 import secrets
@@ -416,6 +417,14 @@ def is_admin(user_id=None) -> bool:
 
 
 def ensure_admin() -> None:
+    """A wrong admin setting is logged, not fatal: the site must still start."""
+    try:
+        _ensure_admin()
+    except AuthError as e:
+        logging.error("No admin account was set up. Fix ADMIN_EMAIL / ADMIN_PASSWORD in .env: %s", e)
+
+
+def _ensure_admin() -> None:
     """At startup: create the account in ADMIN_EMAIL / ADMIN_PASSWORD, or bring its password in line with .env.
     A changed password signs out every device that used the old one."""
     email, password = admin_email(), os.getenv("ADMIN_PASSWORD", "")

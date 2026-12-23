@@ -161,9 +161,14 @@ COACH_REMINDER = (
     "or what they notice in the first example. Otherwise reply with ONE short question.]"
 )
 MODE_MARK = "\n\n[SESSION MODE: "
+ANSWER_FIRST = (
+    "First work out what they mean (a question about the problem, an idea they are trying out, or a request to look at their code) and answer that. "
+    "Never open by saying their editor or method is empty or unchanged: that is normal while they read, ask and plan. "
+    "Bring up the state of the code only when their message depends on it, such as asking you to check or run it, or saying it is finished or broken."
+)
 READ_CODE = (
     "Their current code and notes are attached to every message of theirs after 'MY NOTES AND CODE:' (several files are separated by '// File: <file name>' lines, in any language). "
-    "Read them before you reply, and never say you cannot see their code. If there is only the starter, or nothing, say they have not written anything yet."
+    "Read them before you reply, and never say you cannot see their code. " + ANSWER_FIRST
 )
 INTERVIEW_NOTE = (
     MODE_MARK + "interview] This is a real, evaluated interview. Keep the decorum: you are the interviewer, courteous, professional and brief; politely decline small talk "
@@ -184,11 +189,11 @@ PRACTICE_NOTE = (
     "answer, say you will not hand it over and give the next smallest hint. Reply in up to four short sentences, or a short list when pointing at several things. No emojis.]"
 )
 INTERVIEW_REMINDER = (
-    "\n\n[Reminder to interviewer: you are in a real interview; stay professional. Read their code above. If it brings in anything the problem did not ask for, or is more complex than it "
+    "\n\n[Reminder to interviewer: you are in a real interview; stay professional. " + ANSWER_FIRST + " If their code brings in anything the problem did not ask for, or is more complex than it "
     "needs to be, say so in one sentence and ask why. Do not give the answer, code or a fix. " + COACH_REMINDER.split("\n\n[Reminder to interviewer: ")[1]
 )
 PRACTICE_REMINDER = (
-    "\n\n[Reminder to coach: read their code above and answer what they asked. Point at the specific class, method or line that needs work and say why, then give the next smallest hint "
+    "\n\n[Reminder to coach: " + ANSWER_FIRST + " If it is about their code, point at the specific class, method or line that needs work and say why. Then give the next smallest hint "
     "that moves them forward; naming the technique or data structure is fine. Do not write the solution, a corrected version of their code or the final answer. "
     "Never say you cannot see their code. At most four short sentences.]"
 )
@@ -216,7 +221,7 @@ TEACH_NOTE = (
     "corrected version of their code; one-line fragments and snippets on an unrelated toy subject are fine. Up to about ten short sentences, or a short list. No emojis." + TEACH_END
 )
 TEACH_REMINDER = (
-    "\n\n[Reminder to coach: teach, do not just hint. Read their code above, then explain the next step, why it is the right call, a short example, and what a wrong choice here would "
+    "\n\n[Reminder to coach: teach, do not just hint. " + ANSWER_FIRST + " Then explain the next step, why it is the right call, a short example, and what a wrong choice here would "
     "cause and what to do instead. If they made a wrong choice, say so and show where it breaks. No complete solution or corrected code.]"
 )
 _TEACH = re.compile(re.escape(TEACH_START) + r".*?" + re.escape(TEACH_END), re.S)

@@ -324,7 +324,7 @@ def show(name: str):
     who = found["username"] if found else ""
     own = bool(who) and who == me
     return (who, *render(who or name or me), gr.update(visible=visible_if(own)), gr.update(visible=visible_if(bool(who) and not own), value="Unfollow" if follows(who) else "Follow"),
-            gr.update(visible=visible_if(bool(who))), box(True), box())
+            gr.update(visible=visible_if(bool(who))), box(True), box(), gr.update(visible=visible_if(own)))
 
 
 def get_profile_ui() -> None:
@@ -338,6 +338,15 @@ def get_profile_ui() -> None:
                         follow_btn = gr.Button("Follow", size="sm", variant="primary", visible="hidden")
                         share_btn = gr.Button("Share", size="sm", visible="hidden")
                 main = gr.HTML(FAILED)
+                with gr.Column(elem_id="profile_reset", visible="hidden") as reset_box:  # your own page only
+                    gr.HTML('<h2>Reset progress</h2><p class="muted">Delete what you have done here and start again. Your account and this profile stay.</p>')
+                    reset_open = gr.Button("Choose what to reset", size="sm", variant="stop", scale=0, min_width=180)
+                    with gr.Column(elem_classes=["off"]) as reset_panel:
+                        picks = gr.CheckboxGroup(show_label=False, container=False, elem_id="reset_choices")
+                        gr.HTML(f'<p class="muted">{RESET_NOTE}</p>')
+                        with gr.Row(elem_classes=["button-row"]):
+                            reset_go = gr.Button("Delete for good", size="sm", variant="stop", elem_classes=["confirm"], scale=0, min_width=150, interactive=False)
+                            reset_cancel = gr.Button("Cancel", size="sm", scale=0, min_width=90)
             with gr.Column(elem_classes=["off"], elem_id="profile_form") as form:
                 gr.HTML('<div class="page-head"><h1>Edit profile</h1><p>Everyone who uses this site can see this.</p></div>')
                 with gr.Row(elem_id="profile_picture", elem_classes=["button-row"]):
@@ -361,20 +370,11 @@ def get_profile_ui() -> None:
                 with gr.Row(elem_classes=["button-row"], elem_id="profile_save"):
                     save_btn = gr.Button("Save changes", size="sm", variant="primary", scale=0, min_width=140)
                     cancel_btn = gr.Button("Cancel", size="sm", scale=0, min_width=90, elem_id="profile_cancel")  # bridge.js asks first when something would be lost
-                with gr.Column(elem_id="profile_reset"):
-                    gr.HTML('<h2>Reset progress</h2><p class="muted">Delete what you have done here and start again. Your account and this profile stay.</p>')
-                    reset_open = gr.Button("Choose what to reset", size="sm", variant="stop", scale=0, min_width=180)
-                    with gr.Column(elem_classes=["off"]) as reset_panel:
-                        picks = gr.CheckboxGroup(show_label=False, container=False, elem_id="reset_choices")
-                        gr.HTML(f'<p class="muted">{RESET_NOTE}</p>')
-                        with gr.Row(elem_classes=["button-row"]):
-                            reset_go = gr.Button("Delete for good", size="sm", variant="stop", elem_classes=["confirm"], scale=0, min_width=150, interactive=False)
-                            reset_cancel = gr.Button("Cancel", size="sm", scale=0, min_width=90)
             shown = gr.Textbox("", show_label=False, container=False, elem_id="profile_shown", elem_classes=["offscreen"])  # whose page this is
             bridge = gr.Textbox("", show_label=False, container=False, elem_id="profile_bridge", elem_classes=["offscreen"])  # another person, asked for by a link (ui/assets/bridge.js)
             go = gr.Button(elem_id="profile_bridge_go", elem_classes=["offscreen"])
 
-        outputs = [shown, head, main, edit_btn, follow_btn, share_btn, sheet, form]
+        outputs = [shown, head, main, edit_btn, follow_btn, share_btn, sheet, form, reset_box]
         boxes = [name_box, about_box, display, work, location, school, github, linkedin, skills]
 
         def hints(wrong: dict) -> list:
@@ -428,4 +428,4 @@ def get_profile_ui() -> None:
         reset_open.click(open_reset, outputs=[reset_panel, picks, reset_go])
         reset_cancel.click(lambda: box(), outputs=[reset_panel], queue=False)
         picks.input(lambda v: gr.update(interactive=bool(v)), inputs=[picks], outputs=[reset_go], show_progress="hidden")
-        reset_go.click(do_reset, inputs=[picks], outputs=[reset_panel, picks, reset_go])
+        reset_go.click(do_reset, inputs=[picks], outputs=[reset_panel, picks, reset_go]).then(lambda: show(""), outputs=outputs).then(fn=None, js="() => window.refreshAccount?.()")

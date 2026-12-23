@@ -1250,7 +1250,7 @@ html[data-theme=light] .gradio-container pre.hl { --hl-kw: #9b1a8f; --hl-type: #
 #post_editor.previewing > #share_notes, #post_editor.previewing > #post_monaco_host { display: none !important; }
 #post_foot { align-items: center; gap: 0.5rem !important; padding: 0.625rem 1rem !important; border-top: 1px solid var(--line); }
 #post_foot #post_note { flex: 1 1 12rem; color: var(--muted); font-size: 0.8125rem; }
-@media (max-width: 640px) { .gradio-container #post_editor:not(.off) { inset: 0; border-radius: 0; } }
+@media (max-width: 640px) { #post_editor:not(.off) { inset: 0; border-radius: 0; } }
 
 /* reading one */
 .post img { max-width: 100%; height: auto; border-radius: var(--r-chip); }
@@ -1304,7 +1304,7 @@ body:not([data-practice]) :is(#review_btn, #exit_btn), body:not([data-interview]
 
 /* ---- character: display type for headings, softer cards, pill buttons ---- */
 .gradio-container :is(.big, .donut > b) { font-family: var(--display) !important; letter-spacing: -0.02em; }
-@media (prefers-reduced-motion: reduce) { .gradio-container *, .side * { transition: none !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }
+@media (prefers-reduced-motion: reduce) { *, .side * { transition: none !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; } }
 
 /* the plain-text view of the test cases */
 #tests_text:not(.open) { display: none !important; }
@@ -1671,6 +1671,14 @@ dialog.ask form { display: flex; justify-content: flex-end; flex-wrap: wrap; gap
 /* ---- New interview: one column, and the button always in reach ---- */
 .gradio-container #interview_home { max-width: 60rem; gap: 0.75rem !important; } #interview_home .block:not(#iv_more *, #iv_resume *, #iv_more, #iv_resume), #iv_form .form { background: none !important; border: 0 !important; box-shadow: none !important; }
 .gradio-container #iv_form { gap: 0.75rem !important; overflow: visible !important; }
+.gradio-container #iv_cols { flex-direction: column !important; flex-wrap: nowrap !important; align-items: stretch; gap: 0.75rem !important; overflow: visible !important; }
+/* Gradio puts its own .gradio-container in front of every selector inside @media, so writing it here again matches nothing. */
+@media (min-width: 1400px) {
+  #interview_home:has(#iv_cols) { max-width: 102rem; }
+  #iv_cols { flex-direction: row !important; align-items: flex-start; gap: 2rem !important; }
+  #iv_cols > #iv_form { flex: 1 1 0 !important; max-width: 60rem; }
+  #iv_cols > #iv_side { flex: 0 0 clamp(25rem, 30vw, 40rem) !important; gap: 0.75rem !important; }
+}
 .gradio-container .form-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin: 0.75rem 0 0 !important; font: 600 0.875rem/1.25rem var(--font) !important; color: var(--text); } .form-head small { font: var(--t-small); color: var(--muted); }
 #iv_form .block:has(> .html-container .form-head), #iv_form .block:has(.form-head) { padding: 0 !important; overflow: visible !important; }
 .gradio-container #interview_type_select .wrap { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem !important; }
@@ -1864,6 +1872,16 @@ html[data-phone] #profile_save { position: sticky; z-index: 5; bottom: calc(3.5r
 #achievements_page:has(#achievements_side label:last-of-type.selected) #side_you, #achievements_page:not(:has(#achievements_side label:last-of-type.selected)) #side_people { display: none !important; }
 #side_people { gap: 1rem !important; } 
 .people .rank-n { order: -2; width: 1.5rem; text-align: right; font-variant-numeric: tabular-nums; } .people .avatar { order: -1; width: 2rem; height: 2rem; font-size: 0.875rem; }
+/* after the narrow widths above, which these replace */
+@media (min-width: 1400px) {
+  #profile_page, #achievements_page { max-width: 96.875rem; }
+  .achievements.page { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .achievements.page > section { grid-column: 1 / -1; }
+  .achievements.page, .profile.page { max-width: none; }  /* line up with the heading */
+  .profile.page { display: block; columns: 2; column-gap: 0.75rem; }
+  .profile.page > * { break-inside: avoid; margin-bottom: 0.75rem; }
+}
+
 .people .person { flex: 1; min-width: 0; } .gradio-container .people .person small { overflow: hidden; text-overflow: ellipsis; }
 .gradio-container .people li > :last-child { width: 5.5rem; justify-content: center; } .people li > .badge:last-child { background: none; }
 

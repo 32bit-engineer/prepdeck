@@ -145,12 +145,12 @@ def test_an_admin_sees_activity_and_moderates_posts(posts, monkeypatch):
     assert [r["id"] for r in community.admin_posts("")] == [2]
 
 
-def test_the_admin_account_comes_from_the_settings(posts, monkeypatch):
+def test_the_admin_account_comes_from_the_settings(posts, monkeypatch, caplog):
     auth.ensure_admin()  # nothing set: nothing happens
     monkeypatch.setenv("ADMIN_EMAIL", "Boss@x.co")
     monkeypatch.setenv("ADMIN_PASSWORD", "too short")
-    with pytest.raises(auth.AuthError, match="12"):
-        auth.ensure_admin()
+    auth.ensure_admin()  # logged, never fatal: the site still starts
+    assert "12 characters" in caplog.text and not db.query("SELECT * FROM users WHERE email = 'boss@x.co'", shared=True)
     monkeypatch.setenv("ADMIN_PASSWORD", "Quite-a-long-one-1")
     auth.ensure_admin(), auth.ensure_admin()
     row, = db.query("SELECT * FROM users WHERE email = 'boss@x.co'", shared=True)
