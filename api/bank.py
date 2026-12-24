@@ -621,7 +621,9 @@ def open_problem(slug: str, topic: str = "") -> int:
         return rows[0]["id"]
     if not topic:
         topic = next((l["name"] for l in LADDERS for k in ("warmup", "build", "disguised") if slug in l[k]), "") or (json.loads(p["tags"]) or ["Problem bank"])[0]
-    with db.connect() as con:
+    with db.transaction() as con:  # looked up again inside: two tabs can open it for the first time at once
+        if row := con.execute("SELECT id FROM problems WHERE bank_slug = ?", (slug,)).fetchone():
+            return row["id"]
         return con.execute(
             "INSERT INTO problems (created_at, type, topic, difficulty, title, statement, starter_code, model, tests, bank_slug) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (time.time(), "coding", topic, p["difficulty"], p["title"], p["statement"], p["starter"], "problem-bank", visible_tests(p), slug),

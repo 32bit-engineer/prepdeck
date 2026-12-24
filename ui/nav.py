@@ -4,9 +4,9 @@ import gradio as gr
 GROUPS = (
     ("", ("Dashboard",)),
     ("Practice", ("Interview", "Problems", "Quiz")),
-    ("Learn", ("Plan", "Learn", "Saved")),
+    ("Study", ("Plan", "Learn", "Saved")),
     ("Track", ("Progress", "History", "Achievements")),
-    ("You", ("Profile", "Models", "Workspaces")),
+    ("Account", ("Profile", "Models")),  # billing or a team page is one more name here and one more page in app.py
 )
 ADMIN = "Admin"  # shown by auth.js when the server says this account is the admin; the page itself checks again
 TABBAR = (("Dashboard", "Home"), ("Problems", "Problems"), ("Interview", "Interview"), ("Learn", "Learn"))
@@ -16,6 +16,10 @@ OUT = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-
 CLOSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>'
 
 
+FIND = ('<button type="button" class="find" aria-haspopup="dialog" aria-keyshortcuts="Meta+K Control+K"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>'
+        '<span>Search problems, topics and pages</span><kbd aria-hidden="true"></kbd></button>')  # ui/assets/palette.js
+
+
 def link(page: str, label: str = "", extra: str = "") -> str:
     slug = page.lower()
     return f'<a href="#{slug}" data-page="{slug}" title="{page}"{extra}><i aria-hidden="true"></i><span>{label or page}</span></a>'
@@ -23,7 +27,7 @@ def link(page: str, label: str = "", extra: str = "") -> str:
 
 def groups_html() -> str:
     return "".join(
-        f'<div class="side-group">{f"<h2>{title}</h2>" if title else ""}{"".join(map(link, pages))}{link(ADMIN, extra=" hidden") if title == "You" else ""}</div>'
+        f'<div class="side-group">{f"<h2>{title}</h2>" if title else ""}{"".join(map(link, pages))}{link(ADMIN, extra=" hidden") if title == "Account" else ""}</div>'
         for title, pages in GROUPS)
 
 
@@ -38,8 +42,9 @@ def nav_html() -> str:
     return (f'<a class="skip" href="#main_tabs">Skip to content</a>'
             '<nav class="side" aria-label="Pages"><a class="brand" href="#dashboard" aria-label="Prepdeck, go to the dashboard"><b aria-hidden="true"><i></i><i></i><i></i></b><span>Prepdeck</span></a>'
             f'<div class="side-pages">{groups_html()}</div>{you_html()}</nav>'
+            f'<header class="top"><p class="crumb"><span></span><b></b></p>{FIND}<a class="top-new" href="#interview">New interview</a></header>'
             f'<nav class="tabbar" aria-label="Main">{"".join(link(page, label) for page, label in TABBAR)}<button type="button" class="nav-menu" aria-haspopup="dialog"><i aria-hidden="true"></i><span>Menu</span></button></nav>'
-            f'<dialog class="drawer" aria-label="Menu"><div class="drawer-head"><span>Menu</span><button type="button" class="icon-btn drawer-close" aria-label="Close menu">{CLOSE}</button></div>{groups_html()}{you_html()}</dialog>')
+            f'<dialog class="drawer" aria-label="Menu"><div class="drawer-head"><span>Menu</span><button type="button" class="icon-btn drawer-close" aria-label="Close menu">{CLOSE}</button></div>{FIND}{groups_html()}{you_html()}</dialog>')
 
 
 def sidebar() -> None:

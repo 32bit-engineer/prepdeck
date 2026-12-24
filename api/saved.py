@@ -3,14 +3,16 @@
 import contextvars
 import logging
 import time
+import zlib
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, Dict, List, Optional, Set
+from typing import Any, Dict, List, Optional, Set, Tuple
 
-from api import archive, db, learn, users
+from api import archive, db, learn, reading, users
 
 log = logging.getLogger(__name__)
 _downloads = ThreadPoolExecutor(4, thread_name_prefix="save-post")  # a page with its pictures can take half a minute
-_fetching: Set[tuple] = set()  # (user, url) while the text is on its way; after a restart such a post keeps its link only
+_fetching: Set[tuple] = set()  # (user, url) while the text is on its way
+_tried: Set[tuple] = set()  # asked for since the app started
 
 
 def keys(kind: str) -> Set[str]:
@@ -18,7 +20,22 @@ def keys(kind: str) -> Set[str]:
 
 
 def listing(kind: str) -> List[Dict[str, Any]]:
-    return db.query("SELECT id, key, title, url, created, length(page) AS size FROM saved WHERE kind = ? ORDER BY id DESC", kind)
+    """What is saved, newest first. words and excerpt are of a post's text."""
+    rows = db.query("SELECT id, key, title, url, created, length(page) AS size, words, excerpt FROM saved WHERE kind = ? ORDER BY id DESC", kind)
+    for r in [r for r in rows if r["size"] and r["words"] is None][:20]:  # kept before these were noted: a few on every visit, until all are
+        r["words"], r["excerpt"] = _measure(get(r["id"])["page"], r["title"])
+        db.execute("UPDATE saved SET words = ?, excerpt = ? WHERE id = ?", r["words"], r["excerpt"], r["id"])
+    return rows
+
+
+def _measure(page: bytes, title: str) -> Tuple[int, str]:
+    """How many words a kept page has, and the first of them."""
+    try:
+        text = archive.unpack(page)
+    except (OSError, EOFError, ValueError, zlib.error):  # a damaged copy
+        return 0, ""
+    found = reading.article(text, title, whole=archive.READER_CSS in text)
+    return found["words"], found["excerpt"]
 
 
 def get(saved_id) -> Optional[Dict[str, Any]]:
@@ -35,7 +52,7 @@ def fetching(url: str) -> bool:
 
 
 def _add(kind: str, key: str, title: str, url: str = "", page: Optional[bytes] = None) -> None:
-    db.execute("INSERT OR IGNORE INTO saved (kind, key, title, url, created, page) VALUES (?,?,?,?,?,?)", kind, key, title, url, time.time(), page)
+    db.execute("INSERT INTO saved (kind, key, title, url, created, page) VALUES (?,?,?,?,?,?) ON CONFLICT DO NOTHING", kind, key, title, url, time.time(), page)
 
 
 def add_post(url: str) -> str:
@@ -48,15 +65,27 @@ def add_post(url: str) -> str:
     cached = db.query("SELECT page FROM feed_pages WHERE url = ?", url, shared=True)
     _add("post", url, rows[0]["title"], url, cached[0]["page"] if cached else None)
     if not cached:
-        _fetching.add((users.current.get(), url))
-        _downloads.submit(contextvars.copy_context().run, _fetch_text, url)  # the context carries whose database this is
+        _fetch(url)
     return "Saved."
+
+
+def _fetch(url: str) -> None:
+    _tried.add((users.current.get(), url))
+    _fetching.add((users.current.get(), url))
+    _downloads.submit(contextvars.copy_context().run, _fetch_text, url)  # the context carries whose database this is
+
+
+def fetch_again(url: str) -> bool:
+    """For a post without text: get it now, unless that failed since the app started. A restart cuts off what was on its way."""
+    if (users.current.get(), url) not in _tried:
+        _fetch(url)
+    return fetching(url)
 
 
 def _fetch_text(url: str) -> None:
     try:
         page = archive.pack(archive.capture(url))
-        db.execute("INSERT OR REPLACE INTO feed_pages (url, page) VALUES (?, ?)", url, page, shared=True)  # the next person to save it skips the download
+        db.upsert("feed_pages", "url", url=url, page=page, shared=True)  # the next person to save it skips the download
         db.execute("UPDATE saved SET page = ? WHERE kind = 'post' AND key = ?", page, url)
     except archive.ArchiveError:
         pass  # the link stays, and the page says so

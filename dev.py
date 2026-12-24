@@ -13,7 +13,7 @@ root = Path(__file__).resolve().parent
 def snapshot():
     files = [root / "app.py", root / ".env"]
     for d in ("api", "ui", "utils", "resources"):
-        files += [f for f in (root / d).rglob("*") if f.suffix in {".py", ".css", ".js"}]
+        files += [f for f in (root / d).rglob("*") if f.suffix in {".py", ".css", ".js", ".html"}]
     return {f: f.stat().st_mtime for f in files if f.exists()}
 
 

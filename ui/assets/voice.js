@@ -13,6 +13,7 @@
   };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const clock = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const MAY_DIFFER = "Prices are estimates. What you actually pay may differ: your provider sets the price and bills you.";
   const money = (d) => (d < 0.01 ? "under $0.01" : `about $${d.toFixed(2)}`);
   const practice = () => val("session_mode") === "practice";
   const who = () => (practice() ? "Your teacher" : "Interviewer");
@@ -72,7 +73,7 @@
       budget: [["Feels like", "A call with a delay"], ["Speaks with", names("speak")], ["You pay for", c ? `About $${(c + e).toFixed(2)} to $${(d + f).toFixed(2)} for 45 minutes, plus your chat model` : "Speech by the minute, and your chat model"]],
       premium: [["Feels like", "A real call"], ["Runs on", names("live")], ["You pay for", a ? `About $${a.toFixed(2)} to $${b.toFixed(2)} for 45 minutes, plus your chat model when it checks your code` : "The speech model, by the minute"]],
     };
-    root.innerHTML = `<div class="vp">${Object.keys(KINDS).map((id) => `<div class="vp-card" data-engine="${ENGINE[id] || id}">${face(id)}<span class="vp-rows">${rows[id].map(([k, v]) => `<span><u>${k}</u> ${text(v)}</span>`).join("")}</span></div>`).join("")}</div><p class="vp-note">Prices are estimates from the providers' public lists. Prepdeck never stores your audio, only the words, in the chat.</p>`;
+    root.innerHTML = `<div class="vp">${Object.keys(KINDS).map((id) => `<div class="vp-card" data-engine="${ENGINE[id] || id}">${face(id)}<span class="vp-rows">${rows[id].map(([k, v]) => `<span><u>${k}</u> ${text(v)}</span>`).join("")}</span></div>`).join("")}</div><p class="vp-note">${MAY_DIFFER} Prepdeck never stores your audio, only the words, in the chat.</p>`;
   };
 
   // ---------- one request at a time to Python ----------
@@ -347,7 +348,9 @@
   }
 
   // ---------- step by step ----------
-  const PAUSE = 1600, LONGEST = 240000;  // how long a silence ends your turn; a turn that never pauses is sent anyway
+  const PAUSE = 1600, LONGEST = 240000;  // a silence this long sends what you said to be turned into text; so does a recording this long
+  // How long a silence ends your turn, once the words are known: a pause to think is not the end, least of all after "and" or "um".
+  const patience = (text) => (/(,|\.\.\.|…|\b(and|or|but|so|because|then|if|when|while|where|which|the|an?|to|of|for|with|from|by|is|are|was|um+|uh+m?|hmm+|er+m?|like|well|wait|hold on|let me (think|see)|i|we|my|i'll|we'll|i'm))[\s.…,?!-]*$/i.test(text) ? 5000 : 2500);
   async function steps(c) {
     await load();
     const inBrowser = using("listen").provider === "browser";
@@ -361,7 +364,7 @@
     };
     const mouth = speaker(c, fallback);
     const queue = [];
-    let speaking = 0, quietSince = 0, over = 0, heardText = "";
+    let speaking = 0, quietSince = 0, ended = 0, over = 0, heardText = "";
     // The microphone, 400 ms late: recording starts when speech is noticed, and still catches its first syllable.
     const late = context().createDelay(1), tap = context().createMediaStreamDestination();
     late.delayTime.value = 0.4;
@@ -374,20 +377,19 @@
       r.onstop = async () => {
         if (call !== c || r.dropped) return;
         const seconds = (Date.now() - from) / 1000;
-        c.thinking = (c.thinking || 0) + 1;
         try {
           const res = await listenTo(new Blob(parts, { type: mime.split(";")[0] }));
           const out = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(out.error || "Your speech could not be turned into text.");
           c.heard += seconds;
           c.note = "";
-          if (/[\p{L}\p{N}]/u.test(out.text)) { queue.push(out.text); c.caption = out.text; }
+          if (/[\p{L}\p{N}]/u.test(out.text)) { queue.push(out.text); c.caption = out.text; mouth.hush(); }  // a reply to less than this is out of date
           else c.note = "That was not clear. Could you say it again?";
         } catch (e) { fallback(e.message); } finally { c.thinking--; }
       };
       r.start();
     };
-    const finish = (drop) => { if (recorder?.state === "recording") { recorder.dropped = drop; recorder.stop(); } recorder = null; speaking = quietSince = 0; };
+    const finish = (drop) => { if (recorder?.state === "recording") { recorder.dropped = drop; if (!drop) c.thinking = (c.thinking || 0) + 1; recorder.stop(); } recorder = null; ended = quietSince || Date.now(); speaking = quietSince = 0; };
     c.onmute = () => finish(false);
     let rec = null, pending = false, failed = 0;
     if (inBrowser) {
@@ -417,13 +419,14 @@
       if (busy || over >= 3) c.quiet = now;
       if (over >= 3) c.nudged = false;
       if (busy && over >= 10) mouth.hush();  // about half a second of clear, close speech: you interrupted
-      if (inBrowser) { if (heardText.trim() && !pending && now - quietSince > PAUSE) { queue.push(heardText.trim()); heardText = ""; } }
+      if (inBrowser) { if (heardText.trim() && !pending && now - quietSince > PAUSE) { queue.push(heardText.trim()); heardText = ""; ended = quietSince; mouth.hush(); } }
       else if (!speaking && over >= (busy ? 10 : 3)) { speaking = now; quietSince = 0; record(); }
       else if (speaking) {
         if (over) quietSince = 0; else quietSince ||= now;
         if ((quietSince && now - quietSince > PAUSE) || now - speaking > LONGEST) finish(false);
       }
-      if (queue.length && !mouth.writing() && !speaking && !$("send_btn")?.disabled) {  // what you added while it was thinking goes out together
+      c.talking = !!speaking || !!c.thinking || pending || !!heardText.trim();  // still being said, or being turned into text: no reply starts now
+      if (queue.length && !mouth.writing() && !c.talking && now - ended > patience(queue.at(-1)) && !$("send_btn")?.disabled) {  // what you added while it was thinking goes out together
         const text = queue.splice(0).join(" ");
         mouth.expect(); c.quiet = now;
         put("msg", text);
@@ -510,6 +513,7 @@
       }
       try {
         const buffer = await sound;
+        while (c.talking && mine === run && call === c) await wait(50);  // you went on: let you finish first
         if (mine !== run || call !== c) return;
         const src = playing.source = context().createBufferSource();
         src.buffer = buffer; src.connect(node); src.onended = end; src.start();
@@ -534,8 +538,8 @@
     c.stops.push(() => clearInterval(timer));
     c.speaking = () => inBrowser && !!playing;  // a browser voice cannot be measured, so the bars are told
     return {
-      say, ownVoice: inBrowser, busy: () => !!playing || !!ready.length, writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = false; },
-      hush: () => { run++; ready.length = 0; hushed = !done; if (inBrowser) speechSynthesis.cancel(); try { playing?.source?.stop(); } catch {} playing = null; },
+      say, ownVoice: inBrowser, busy: () => !!(playing?.source || playing?.voice), writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = false; },
+      hush: () => { run++; ready.length = 0; hushed = !!asked || !done; if (inBrowser) speechSynthesis.cancel(); try { playing?.source?.stop(); } catch {} playing = null; },
     };
   }
 
@@ -564,7 +568,7 @@
     const loud = c.speaking?.() ? 0.07 + 0.05 * Math.abs(Math.sin(t / 170) * Math.sin(t / 430)) : level(c.out), mic = c.muted ? 0 : level(c.in);
     ai += (loud - ai) * (loud > ai ? 0.5 : 0.08);
     me += (mic - me) * (mic > me ? 0.5 : 0.08);
-    const state = !c.ready ? "connecting" : ai > 0.006 ? "speaking" : c.muted ? "muted" : me > Math.max(0.012, c.floor * 3) ? "hearing" : c.thinking || (c.engine === "steps" && replying()) ? "thinking" : c.asleep ? "resting" : "listening";
+    const state = !c.ready ? "connecting" : ai > 0.006 ? "speaking" : c.muted ? "muted" : me > Math.max(0.012, c.floor * 3) ? "hearing" : (c.engine === "steps" ? replying() : c.thinking) ? "thinking" : c.asleep ? "resting" : "listening";
     if (state !== c.state || !stage.dataset.set) {
       if (state !== "listening" || !c.since || t - c.since > 350) { c.state = stage.dataset.state = state; stage.dataset.set = 1; stage.querySelector("b").textContent = WORDS[state](); c.since = 0; } else c.since ||= t;
     }
@@ -576,17 +580,18 @@
       c.tick = t;
       const s = c.ready ? (Date.now() - c.began) / 1000 : 0;
       const spent = c.engine === "live" ? c.spent || 0 : c.heard / 60 * minute("listen") + c.spoken / 900 * minute("speak");
+      stage.querySelector(".vs-cost").title = MAY_DIFFER;
       stage.querySelector(".vs-cost").textContent = `${clock(s)} · ${(c.engine === "live" ? minute("live") : minute("listen") + minute("speak")) ? money(spent) : "voice is free"}`;
       const note = stage.querySelector(".vs-note");
       note.hidden = !c.note; note.textContent = c.note;
       const said = stage.querySelector(".vs-said");  // what was understood, so you can tell that you are being heard
       said.hidden = !c.caption; said.textContent = c.caption ? `You: ${c.caption.slice(-160)}` : "";
     }
-    // drawing: tall citron bars while the AI speaks, flowing coral waves while you do
+    // drawing: tall accent bars while the AI speaks, flowing ink waves while you do
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio || 1, g = canvas.getContext("2d");
     // the transcript changes the canvas height too: resize on either, or old frames stay in what is not cleared
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
-    if (!tone || t - toned > 1000) { tone = { ai: tint("--accent"), me: tint("--coral"), rest: tint("--line-hover") }; toned = t; }
+    if (!tone || t - toned > 1000) { tone = { ai: tint("--accent"), me: tint("--mark"), rest: tint("--line-hover") }; toned = t; }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const mid = h / 2, time = calm.matches ? 0 : t / 1000;
@@ -638,15 +643,16 @@
     const total = speech + (chat || 0), plus = chat == null ? ", plus your chat model" : "";
     return total < 0.005 ? (plus ? "Speech is free, you pay for your chat model only" : "$0") : `About $${Math.max(0.01, total).toFixed(2)} for 45 minutes${plus || ", chat model included"}`;
   };
+  let rekey = "";  // the part whose saved key is being replaced
   // One part of a voice: who does it, with which model, and a place for the key when there is none yet.
   const part = (half) => {
     const u = options[half], o = offer(half), offers = u.offers, listed = ["browser", "own"].includes(u.provider) ? [] : o?.models || [];
     return `<div class="vd-part" data-half="${half}"><label for="vd_${half}">${LABEL[half]}</label><div class="vd-row"><select id="vd_${half}" data-provider>${offers.map((x) => `<option value="${x.id}"${x.id === u.provider ? " selected" : ""}>${text(x.name)}${x.key ? "" : " (needs a key)"}</option>`).join("")}</select>` +
       (["browser", "server"].includes(u.provider) ? "" : `<input id="vd_${half}_model" data-model aria-label="Model" value="${text(u.model || listed[0] || "")}" placeholder="Model name"${listed.length ? ` list="vd_${half}_list"` : ""} spellcheck="false" autocomplete="off">` +
-        (listed.length ? `<datalist id="vd_${half}_list">${listed.map((m) => `<option value="${text(m)}"></option>`).join("")}</datalist>` : "")) + "</div>" +
+        (listed.length ? `<datalist id="vd_${half}_list">${listed.map((m) => `<option value="${text(m)}"></option>`).join("")}</datalist>` : "")) + (options.can_save && o?.key && o.env ? `<button type="button" data-rekey aria-expanded="${rekey === half}">${rekey === half ? "Keep key" : "Change key"}</button>` : "") + "</div>" +
       (u.provider === "browser" && half === "speak" ? voicePicker() : "") +
       (u.provider === "own" ? `<div class="vd-row"><input data-url type="url" aria-label="Address of your speech server" value="${text(own.url)}" placeholder="http://localhost:8000/v1" spellcheck="false"></div><p class="vd-hint">Any server with OpenAI-style /audio addresses. Your browser talks to it directly, so it has to allow this site (CORS).</p>` : "") +
-      (o && !o.key ? keyForm(o)
+      (o && (!o.key || rekey === half) ? keyForm(o)
         : u.no ? `<p class="vd-no" role="alert">${text(u.no)}</p>` : "") + "</div>";
   };
   const chooser = async () => {
@@ -655,6 +661,7 @@
     const d = document.createElement("dialog"), them = practice() ? "teacher" : "interviewer";
     const before = tier;
     let busy = false, wrong = "", going = false;
+    rekey = "";
     d.className = "voice-dialog list-dialog";
     d.setAttribute("aria-label", `Talk to your ${them}`);
     let shown = "";  // what the dialog shows now: drawing the same thing again must not touch the page
@@ -663,8 +670,9 @@
       const engine = ENGINE[tier], no = why(engine), google = engine === "steps" && using("listen").provider === "browser" && Recognition;
       const next = `<h3>Talk to your ${them}</h3><p class="vd-lead">While you talk, the chat is closed: it is just the two of you. Stop voice at any time to type again.</p>` +
         `<fieldset class="vp"><legend class="vp-legend">Ways to talk</legend>${Object.keys(ENGINE).map((id) => `<label class="vp-card" data-engine="${ENGINE[id]}"><input type="radio" name="voice_now" value="${id}"${id === tier ? " checked" : ""}>${face(id)}</label>`).join("")}</fieldset>` +
+        (options.mute ? `<p class="vd-note">${text(options.brain.split(" · ").pop())} thinks and writes the replies, but it cannot listen or speak. Choose who does that below.</p>` : "") +
         `<div class="vd-parts">${engine === "live" ? part("live") : part("listen") + part("speak")}${`<p class="vd-hint">${engine === "live" ? `When it needs to check your code it asks your chat model: ${text(options.brain)}. While you work in silence the voice is paused, so you pay little or nothing for it.${using("live").provider === "gemini" ? ` ${PRIVATE}` : ""}` : `The answers come from your chat model: ${text(options.brain)}.${["listen", "speak"].some((h) => using(h).provider === "gemini") ? ` ${PRIVATE}` : ""}`} ${practice() ? "" : "Change it on the Models page."}</p>`}</div>` +
-        `<p class="vd-cost">${estimate()}<span>An estimate from public prices. Your audio is never stored.${google ? " In Chrome, the browser sends your speech to Google to turn it into text." : ""}</span></p>` +
+        `<p class="vd-cost">${estimate()}<span>${MAY_DIFFER} Your audio is never stored.${google ? " In Chrome, the browser sends your speech to Google to turn it into text." : ""}</span></p>` +
         `<label class="vd-keep"><input type="checkbox" data-keep${keeping() ? " checked" : ""}${options.keep ? " disabled" : ""}><span>Use this for the whole interview<small>${options.keep ? "Always on: change it on the Models page." : "If you stop the call, Talk starts again without asking."}</small></span></label>` +
         `${wrong ? `<p class="vd-no" role="alert">${text(wrong)}</p>` : ""}<div class="vd-acts"><button type="button" data-close>Cancel</button><button type="button" class="go" data-go>Start talking</button></div>`;
       if (next !== shown) { shown = next; d.innerHTML = next; }
@@ -678,7 +686,7 @@
         const u = options[body.half], o = u.offers.find((x) => x.id === body.provider);
         if (o) Object.assign(u, { provider: o.id, model: body.model || o.models[0] || "", no: "" });
       }
-      busy = true; wrong = ""; draw(); if (at) document.getElementById(at)?.focus();
+      busy = true; wrong = ""; rekey = ""; draw(); if (at) document.getElementById(at)?.focus();
       try { await post(path, body); } catch (e) { wrong = e.message; await load(); }  // the server refused: show what it really has
       busy = false; draw(); if (at) document.getElementById(at)?.focus();
     };
@@ -714,6 +722,11 @@
     d.addEventListener("submit", (e) => { e.preventDefault(); save("/voice/key", { provider: e.target.dataset.key, key: e.target.querySelector("input").value }); });
     d.addEventListener("click", async (e) => {
       if (e.target === d || e.target.closest("[data-close]")) return d.close();
+      if (e.target.closest("[data-rekey]")) {
+        const half = e.target.closest("[data-half]").dataset.half;
+        rekey = rekey === half ? "" : half; draw();
+        return d.querySelector(`[data-half=${half}] ${rekey ? "[data-key] input" : "[data-rekey]"}`).focus();
+      }
       if (e.target.closest("[data-hear]")) {
         const u = new SpeechSynthesisUtterance("Good start. What is the time complexity of your approach?"), voice = browserVoice();
         if (voice) u.voice = voice;

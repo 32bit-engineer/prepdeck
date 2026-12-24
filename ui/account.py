@@ -5,19 +5,20 @@ The JWT and the refresh token travel as HttpOnly cookies (so the pages just work
 for Gradio events, which run later on another task, hook_gradio() copies it from the request that started the event.
 """
 
+import asyncio
 import functools
 import inspect
-import json
 import logging
 import os
 import re
 import secrets
-import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
 import gradio as gr
 from gradio import processing_utils
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware import Middleware
 from starlette.middleware.gzip import GZipMiddleware
 from starlette.requests import Request
@@ -108,13 +109,13 @@ GUEST_EVENTS = {
     "ui.progress": "render",
     "ui.achievements": "page_html",
     "ui.learn": "show refresh",
-    "ui.saved": "refresh act",
-    "ui.models": "load",
+    "ui.saved": "visit refresh act",
+    "ui.models": "<lambda> load has_key",
     "ui.roadmap": "html_page",
     "utils.ui": "f",
 }
 # the pages and files a visitor's browser needs; uploads, Gradio's file and proxy routes and the other APIs are not here
-GUEST_GET = re.compile(r"/(|config|theme\.css|manifest\.json|game/state|lists|gradio_api/(info|app_id|queue/data|heartbeat/.*)|(assets|static|svelte|problem|saved|roadmap/sim|community/image)/.*)")
+GUEST_GET = re.compile(r"/(|config|theme\.css|manifest\.json|game/state|lists|search|gradio_api/(info|app_id|queue/data|heartbeat/.*)|(assets|static|svelte|problem|saved|roadmap/sim|community/image)/.*)")
 GUEST_POST = {"/gradio_api/queue/join", "/gradio_api/run/predict", "/gradio_api/reset"}  # all of them end in hook_gradio, which checks the event
 # The parts of Gradio's API this app uses. The rest (its proxy, code editing, profiling, run history ...) is closed to everyone.
 # app_id is how the page finds out that a lost server is back: without it the page stays dead until it is reloaded by hand.
@@ -167,6 +168,14 @@ def _endpoint(fn):
     return handler
 
 
+_desk = ThreadPoolExecutor(1)  # one after the other: the limits on guessing in api/auth.py count on it
+
+
+async def _at_desk(fn, *args):
+    """Off the event loop, where everybody would wait for the database, bcrypt and the mail server."""
+    return await asyncio.get_running_loop().run_in_executor(_desk, fn, *args)
+
+
 def _where(request: Request) -> str:
     """The visitor's address. Behind our own reverse proxy (TRUSTED_PROXY=1) that is the last X-Forwarded-For entry, the one the proxy
     added itself; without it every visitor would share the proxy's address and one bot could lock everyone out of signing in."""
@@ -200,16 +209,16 @@ def bring_work(token: str, user_id: int) -> str:
             if r is rows[0]:
                 address = f"/?resume={attempt}#interview"
         return address
-    except (ValueError, sqlite3.Error):  # never a reason to refuse the sign-in
+    except (ValueError, db.Error):  # never a reason to refuse the sign-in
         log.exception("could not bring a visitor's work along")
         return ""
     finally:
         users.current.reset(before)
 
 
-def _signed_in(request: Request, tokens: dict) -> JSONResponse:
+async def _signed_in(request: Request, tokens: dict) -> JSONResponse:
     visitor = _cookie(_headers(request.scope), guest_cookie(_port(request)))
-    problem = bring_work(visitor, int(auth.read_jwt(tokens["access_token"])["sub"])) if visitor else ""
+    problem = await run_in_threadpool(bring_work, visitor, int(auth.read_jwt(tokens["access_token"])["sub"])) if visitor else ""
     response = _cookies(JSONResponse({**tokens, "problem": problem}), _secure(request), _port(request), tokens)
     response.delete_cookie(guest_cookie(_port(request)), path="/")  # or an expired session would carry on quietly as a visitor
     return response
@@ -217,18 +226,18 @@ def _signed_in(request: Request, tokens: dict) -> JSONResponse:
 
 async def register(request):
     data = await _body(request)
-    auth.register(str(data.get("email", "")), str(data.get("password", "")), str(data.get("username") or ""), _where(request))
+    await _at_desk(auth.register, str(data.get("email", "")), str(data.get("password", "")), str(data.get("username") or ""), _where(request))
     return JSONResponse({"ok": True})
 
 
 async def verify(request):
     data = await _body(request)
-    return _signed_in(request, auth.verify(str(data.get("email", "")), str(data.get("code", ""))))
+    return await _signed_in(request, await _at_desk(auth.verify, str(data.get("email", "")), str(data.get("code", ""))))
 
 
 async def login(request):
     data = await _body(request)
-    return _signed_in(request, auth.login(str(data.get("email", "")), str(data.get("password", "")), _where(request)))
+    return await _signed_in(request, await _at_desk(auth.login, str(data.get("email", "")), str(data.get("password", "")), _where(request)))
 
 
 async def refresh(request):
@@ -238,12 +247,12 @@ async def refresh(request):
     except auth.AuthError:
         pass  # the browser sends no body: its refresh token is in the cookie
     token = data.get("refresh_token") or _cookie(_headers(request.scope), cookie_names(_port(request))[1]) or _cookie(_headers(request.scope), LEGACY[1])
-    return _signed_in(request, auth.refresh(str(token)))
+    return await _signed_in(request, await run_in_threadpool(auth.refresh, str(token)))
 
 
 async def logout(request):
     cookies = _headers(request.scope)
-    auth.logout(_cookie(cookies, cookie_names(_port(request))[1]))
+    await run_in_threadpool(auth.logout, _cookie(cookies, cookie_names(_port(request))[1]))
     response = _cookies(JSONResponse({"ok": True}), _secure(request), _port(request))
     for old in LEGACY:
         response.delete_cookie(old, path="/")
@@ -251,45 +260,47 @@ async def logout(request):
 
 
 async def resend(request):
-    auth.resend(str((await _body(request)).get("email", "")))
+    await _at_desk(auth.resend, str((await _body(request)).get("email", "")))
     return JSONResponse({"ok": True})
 
 
 async def forgot(request):
-    auth.forgot(str((await _body(request)).get("email", "")))
+    await _at_desk(auth.forgot, str((await _body(request)).get("email", "")))
     return JSONResponse({"ok": True})
 
 
 async def reset(request):
     data = await _body(request)
-    auth.reset(str(data.get("email", "")), str(data.get("code", "")), str(data.get("password", "")))
+    await _at_desk(auth.reset, str(data.get("email", "")), str(data.get("code", "")), str(data.get("password", "")))
     return JSONResponse({"ok": True})
 
 
 async def me(request):
     headers = _headers(request.scope)
     uid = _identify(headers, _port(request))
-    user = auth.user_by_id(uid) if uid else None
+    user = await run_in_threadpool(auth.user_by_id, uid) if uid else None
     if not user:
         return JSONResponse({"error": "Not signed in."}, status_code=401)
     token = headers.get("authorization", "")[7:] or _cookie(headers, cookie_names(_port(request))[0])
-    return JSONResponse({"email": user["email"], "username": user["username"], "admin": auth.is_admin(uid), "exp": auth.read_jwt(token)["exp"]})
+    return JSONResponse({"email": user["email"], "username": user["username"], "admin": await run_in_threadpool(auth.is_admin, uid), "exp": auth.read_jwt(token)["exp"]})
 
 
 async def username(request):
     uid = _identify(_headers(request.scope), _port(request))  # /auth/* is outside the gate
-    if not uid or not auth.user_by_id(uid):
+    if not uid or not await run_in_threadpool(auth.user_by_id, uid):
         raise auth.AuthError("Not signed in.", 401)
     data = await _body(request)  # JSON only, so another site's form cannot post here
-    return JSONResponse({"username": auth.set_username(uid, str(data.get("username") or ""))})
+    return JSONResponse({"username": await run_in_threadpool(auth.set_username, uid, str(data.get("username") or ""))})
 
 
+TOKENS = (ASSETS / "tokens.css").read_text()  # the colours, type and corners of the app, for the two pages outside it
 NOT_FOUND = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found · Prepdeck</title>
-<style>html{background:#0f100d;color:#f3f2ea;font:15px/1.6 Inter,system-ui,sans-serif}html[data-theme=light]{background:#f4f2ea;color:#1b1c16}body{display:grid;place-content:center;min-height:100vh;margin:0;padding:1rem;text-align:center}
-h1{margin:0;font-size:1.75rem}a{display:inline-block;margin-top:.5rem;padding:.5rem 1.25rem;border-radius:99px;background:#b4c76b;color:#15170c;font-weight:600;text-decoration:none}a:hover{background:#c3d47f}
-[data-theme=light] a{background:#55691f;color:#fdfdf6}[data-theme=light] a:hover{background:#465818}a:focus-visible{outline:2px solid;outline-offset:3px}
-b{display:flex;gap:.3rem;align-items:center;justify-content:center;height:2rem;margin-bottom:1.25rem}i{width:.35rem;height:60%;border-radius:9px;background:#bccf74}i:nth-child(2){height:100%}i:nth-child(3){height:45%;background:#ef8e6f}[data-theme=light] i:not(:nth-child(3)){background:#55691f}</style><script>try{document.documentElement.dataset.theme=localStorage.getItem("theme")==="light"?"light":"dark"}catch{}</script></head>
-<body><b aria-hidden="true"><i></i><i></i><i></i></b><h1>This page does not exist</h1><p>The address may be old or have a typo.</p><p><a href="/#dashboard">Go to the dashboard</a></p></body></html>"""
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>/*tokens*/
+html{background:var(--frame);color:var(--text);font:var(--t-body)}body{display:grid;place-content:center;min-height:100vh;margin:0;padding:1rem;text-align:center;font-family:var(--font)}
+h1{margin:0;font:var(--t-title)}p{color:var(--muted)}a{display:inline-flex;align-items:center;height:var(--ctl);padding:0 1rem;border-radius:var(--r-btn);background:var(--primary);color:var(--on-primary);font-weight:500;text-decoration:none}a:hover{background:var(--primary-hover)}a:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+b{display:flex;gap:.25rem;align-items:center;justify-content:center;height:1.75rem;margin-bottom:1.25rem}i{width:.3rem;height:45%;border-radius:9px;background:var(--accent)}i:nth-child(2){height:100%}i:nth-child(3){height:65%;background:var(--mark)}</style><script>try{document.documentElement.dataset.theme=localStorage.getItem("theme")==="light"?"light":"dark"}catch{}</script></head>
+<body><b aria-hidden="true"><i></i><i></i><i></i></b><h1>This page does not exist</h1><p>The address may be old or have a typo.</p><p><a href="/#dashboard">Go to the dashboard</a></p></body></html>""".replace("/*tokens*/", TOKENS)
 
 
 async def not_found(request, error):
@@ -303,7 +314,7 @@ async def login_page(request):
     # with a page to go to, login.html refreshes the session and goes there itself: only it checks that `next` is on this site
     if not request.query_params.get("next") and _identify(_headers(request.scope), _port(request)):
         return RedirectResponse("/")
-    return HTMLResponse((ASSETS / "login.html").read_text(), headers={"Cache-Control": "no-store"})
+    return HTMLResponse((ASSETS / "login.html").read_text().replace("/*tokens*/", TOKENS), headers={"Cache-Control": "no-store"})
 
 
 routes = [Route("/login", login_page)] + [Route(f"/auth/{name}", _endpoint(fn), methods=["POST"]) for name, fn in
@@ -330,11 +341,11 @@ class AuthGate:
             # the JWT lapsed but the one-day refresh token is still good: re-issue the JWT here, on whatever request this is
             # (a page load, the event stream, an upload), and only force a sign-in once the refresh token has expired too
             try:
-                fresh = auth.refresh(refresh_token)
+                fresh = await run_in_threadpool(auth.refresh, refresh_token)
                 uid = int(auth.read_jwt(fresh["access_token"])["sub"])
             except (auth.AuthError, ValueError):
                 fresh = None
-            except sqlite3.Error:  # the database is busy or briefly unavailable: that is not a sign-out, so do not send anyone to /login
+            except db.Error:  # the database is busy or briefly unavailable: that is not a sign-out, so do not send anyone to /login
                 return await JSONResponse({"detail": "Temporarily unavailable. Try again."}, status_code=503, headers={"Retry-After": "2"})(scope, receive, send)
         new_guest = ""
         if uid is None and not refresh_token and "authorization" not in headers:  # someone whose session ran out is sent to sign in, not shown an empty app

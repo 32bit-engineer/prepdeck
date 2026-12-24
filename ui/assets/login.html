@@ -4,34 +4,34 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Sign in · Prepdeck</title>
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23121415'/%3E%3Crect x='8' y='16.9' width='4' height='8.1' rx='2' fill='%236cbcd1'/%3E%3Crect x='14' y='7' width='4' height='18' rx='2' fill='%236cbcd1'/%3E%3Crect x='20' y='13.3' width='4' height='11.7' rx='2' fill='%23f1f4f4'/%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700&family=Inter:wght@400;500&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <script>try { document.documentElement.dataset.theme = localStorage.getItem("theme") === "light" ? "light" : "dark"; } catch {}</script>
 <style>
-  :root { --bg: #0f100d; --card: #1d1f1a; --field: #161713; --hover: #2b2d26; --line: #2c2e28; --field-line: #6b6f60; --text: #f3f2ea; --muted: #a5a699; --accent: #bccf74; --primary: #b4c76b; --primary-hover: #c3d47f; --on-primary: #15170c; --coral: #e88f73; --red-text: #f07a76; --green: #3dbb7e; color-scheme: dark; }
-  html[data-theme=light] { --bg: #f4f2ea; --card: #f8f6ef; --field: #fffefa; --hover: #eae7db; --line: #dfdbcd; --field-line: #8b8d80; --text: #1b1c16; --muted: #62645a; --accent: #55691f; --primary: #55691f; --primary-hover: #465818; --on-primary: #fdfdf6; --coral: #c2553a; --red-text: #a92e29; --green: #17703f; color-scheme: light; }
+  /*tokens*/
   * { box-sizing: border-box; }
-  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem 1rem; background: var(--bg); color: var(--text); font: 400 0.875rem/1.375rem Inter, -apple-system, "Segoe UI", sans-serif; }
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1.5rem 1rem; background: var(--frame); color: var(--text); font: var(--t-body); }
   main { width: 100%; max-width: 25rem; }
   [hidden] { display: none !important; }
-  .brand { display: flex; align-items: center; justify-content: center; gap: 0.625rem; margin-bottom: 1.5rem; font: 700 1.125rem "Bricolage Grotesque", Inter, sans-serif; letter-spacing: -0.02em; }
-  .bars { display: flex; align-items: center; gap: 3px; height: 1.25rem; } .bars i { width: 4px; height: 45%; border-radius: 1rem; background: var(--accent); } .bars i:nth-child(2) { height: 100%; } .bars i:nth-child(3) { height: 65%; background: var(--coral); }
+  .brand { display: flex; align-items: center; justify-content: center; gap: 0.625rem; margin-bottom: 1.5rem; font: 600 1rem var(--font); letter-spacing: -0.01em; }
+  .bars { display: flex; align-items: center; gap: 3px; height: 1.25rem; } .bars i { width: 4px; height: 45%; border-radius: 1rem; background: var(--accent); } .bars i:nth-child(2) { height: 100%; } .bars i:nth-child(3) { height: 65%; background: var(--mark); }
   .checking .bars i { transform-origin: center; animation: bars .9s ease-in-out infinite alternate; } .checking .bars i:nth-child(2) { animation-delay: .15s; } .checking .bars i:nth-child(3) { animation-delay: .3s; }
   @keyframes bars { from { transform: scaleY(.5); } }
   @media (prefers-reduced-motion: reduce) { .checking .bars i { animation: none; } }
-  .card { padding: 2rem; background: var(--card); border: 1px solid var(--line); border-radius: 16px; }
-  h1 { margin: 0; font: 700 1.75rem/2.125rem "Bricolage Grotesque", Inter, sans-serif; letter-spacing: -0.02em; }
+  .card { padding: 2rem; background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sheet); }
+  h1 { margin: 0; font: var(--t-title); letter-spacing: -0.01em; }
   .sub { margin: 0.25rem 0 1.5rem; color: var(--muted); overflow-wrap: anywhere; }
   label { display: block; margin-bottom: 1rem; font-size: 0.8125rem; font-weight: 500; }
   label small { display: block; margin-top: 0.375rem; font-size: 0.75rem; font-weight: 400; line-height: 1rem; color: var(--muted); }
-  input { display: block; width: 100%; height: 2.75rem; margin-top: 0.375rem; padding: 0 0.75rem; border: 1px solid var(--field-line); border-radius: 10px; background: var(--field); color: var(--text); font: 400 0.875rem Inter, sans-serif; }
+  input { display: block; width: 100%; height: 2.75rem; margin-top: 0.375rem; padding: 0 0.75rem; border: 1px solid var(--field-line); border-radius: var(--r-in); background: var(--surface); color: var(--text); font: 400 0.875rem var(--font); }
   .secret { position: relative; display: block; } .secret input { padding-right: 3.5rem; }
-  .secret button { position: absolute; right: 0; top: 0; height: 2.75rem; min-width: 2.75rem; padding: 0 0.75rem; border: 0; background: none; color: var(--accent); font: 500 0.8125rem Inter, sans-serif; cursor: pointer; }
+  .secret button { position: absolute; right: 0; top: 0; height: 2.75rem; min-width: 2.75rem; padding: 0 0.75rem; border: 0; background: none; color: var(--accent); font: 500 0.8125rem var(--font); cursor: pointer; }
   input.code { font-family: ui-monospace, Menlo, monospace; font-size: 1.25rem; letter-spacing: 0.4em; text-align: center; }
-  button.primary { width: 100%; height: 2.75rem; border: 0; border-radius: 999px; background: var(--primary); color: var(--on-primary); font: 500 0.875rem Inter, sans-serif; cursor: pointer; }
+  button.primary { width: 100%; height: 2.75rem; border: 0; border-radius: var(--r-btn); background: var(--primary); color: var(--on-primary); font: 500 0.875rem var(--font); cursor: pointer; }
   button.primary:hover { background: var(--primary-hover); }
   button.primary:disabled { opacity: 0.6; cursor: default; }
-  .link { display: inline-flex; align-items: center; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--accent); font: 500 0.875rem Inter, sans-serif; cursor: pointer; text-decoration: none; } .link:hover { text-decoration: underline; }
+  .link { display: inline-flex; align-items: center; min-height: 2rem; padding: 0; border: 0; background: none; color: var(--accent); font: 500 0.875rem var(--font); cursor: pointer; text-decoration: none; } .link:hover { text-decoration: underline; }
   :is(button, a, input):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .row { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 1rem; margin-top: 0.75rem; }
   .foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1rem; margin-top: 1rem; color: var(--muted); }

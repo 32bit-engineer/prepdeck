@@ -1,0 +1,73 @@
+/* The look of the whole product: colour, type, corners and sizes, dark and light. The app, the sign-in page and the "not found" page
+   all read this file (app.py look(), ui/account.py), so a new brand colour or typeface is changed here and nowhere else.
+   docs/design-system.md says which token does what. */
+
+/* the fonts are set on html AND body: Gradio's own rules set them on :root and .dark, and an equal-strength rule that loads later wins, so one font would show in dark and another in light */
+:root, html[data-theme], html[data-theme] body {
+  --font: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --display: var(--font);
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+
+/* ---- dark ---- */
+:root, .dark, html[data-theme] {  /* html[data-theme] too: without it Gradio's own :root values win whenever body is not .dark, which made light mode look different */
+  color-scheme: dark;
+  /* grounds: the frame (sidebar, top bar), the sheet the work sits on, a field, a card, a raised or chosen thing */
+  --frame: #0b0c0d; --bg: #121415; --surface: #0f1112; --surface-2: #171a1b; --surface-3: #24292a; --hover: #1d2122;
+  --panel: var(--frame);
+  /* lines, light to strong: cards, a line under the pointer, dividers that must be seen, the edge of a field */
+  --line: #262b2c; --line-hover: #4d5557; --line-strong: #394041; --field-line: #4a5254;
+  --text: #f1f4f4; --muted: #a3acae;
+  /* one brand hue, for data, focus, links and the chosen tab; the main button is ink */
+  --accent: #6cbcd1; --accent-hover: #8acee0; --pop: #15323a; --on-pop: #bfe4ee; --mark: #f1f4f4;
+  --primary: #f1f4f4; --primary-hover: #ffffff; --on-primary: #121415;
+  /* status only: good, caution, bad; the rest tell kinds apart */
+  --green: #45c088; --amber: #e3b04a; --red: #ea6a66; --teal: #45c088; --blue: #6cbcd1; --violet: #a3acae;
+  --green-bg: #15291f; --amber-bg: #2f2613; --red-bg: #361d1e; --teal-bg: #15291f; --blue-bg: #15323a; --violet-bg: #24292a;
+  --red-text: #f08a86; --ok-text: #6fcf9f; --bad-text: #f08a86; --warn-text: #e0b55c;
+  --amber-line: #4a3d1f; --red-line: #54302f; --blue-line: #24505c; --green-line: #25493a;
+  --rm-edge: #566062; --rm-border: #394041; --rm-sub: #a3acae;
+  --scroll: #333a3b; --scroll-hover: #4a5354; --off: #394041; --on-danger: #1f0b0a;
+  --input-placeholder-color: #8c9698; --link-text-color: var(--accent); --link-text-color-hover: var(--accent-hover); --link-text-color-visited: var(--accent); --link-text-color-active: var(--accent-hover);
+  --color-accent-soft: #15323a; --button-secondary-background-fill-hover: #2b3132; --table-odd-background-fill: transparent;
+  --button-cancel-background-fill: #361d1e; --button-cancel-background-fill-hover: #452627; --button-cancel-text-color: #f08a86; --button-cancel-text-color-hover: #f5a5a2;
+  --green-tint: 111 174 138; --amber-tint: 201 162 79; --red-tint: 229 96 93;  /* the same three as a wash over any ground: rgb(var(--green-tint) / .1) */
+  --on-green: #14221b; --cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round'%3E%3Cpath d='M6.5 6.5l11 11M17.5 6.5l-11 11'/%3E%3C/svg%3E"); --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23121415' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");  /* the tick of a checkbox, on --accent */
+  /* code in feedback, solutions and posts */
+  --hl-kw: #c586c0; --hl-type: #4ec9b0; --hl-str: #ce9178; --hl-num: #b5cea8; --hl-com: #6a9955; --hl-fn: #dcdcaa; --hl-name: #9cdcfe;
+  /* what floats, and the page behind it; paper is for a drawing that brings its own black ink */
+  --shadow: 0 8px 28px rgb(0 0 0 / .5); --scrim: rgb(0 0 0 / .55); --paper: #ffffff;
+}
+
+/* ---- light: the same names ---- theme.js sets data-theme on <html> */
+html[data-theme=light], html[data-theme=light] .dark {
+  color-scheme: light;
+  --frame: #f3f6f7; --bg: #ffffff; --surface: #ffffff; --surface-2: #ffffff; --surface-3: #ebeff0; --hover: #f6f8f9;
+  --line: #e4e9ea; --line-hover: #b4bdc0; --line-strong: #d0d7d9; --field-line: #c1c9cc;
+  --text: #14191b; --muted: #59646a;
+  --accent: #1b6c80; --accent-hover: #145465; --pop: #e4f0f3; --on-pop: #0e4554; --mark: #14191b;
+  --primary: #171c1e; --primary-hover: #30383b; --on-primary: #ffffff;
+  --green: #1c7549; --amber: #8a5a0a; --red: #c2383a; --teal: #1c7549; --blue: #1b6c80; --violet: #59646a;
+  --green-bg: #dff5e8; --amber-bg: #fbf0d6; --red-bg: #fde9e7; --teal-bg: #dff5e8; --blue-bg: #e4f0f3; --violet-bg: #ebeff0;
+  --red-text: #ab2c2e; --ok-text: #1c7549; --bad-text: #ab2c2e; --warn-text: #8a5a0a;
+  --amber-line: #ecd9a4; --red-line: #f1c4c1; --blue-line: #b9d8e0; --green-line: #b2dfc6;
+  --rm-edge: #93a0a4; --rm-border: #d0d7d9; --rm-sub: #59646a;
+  --scroll: #cdd4d6; --scroll-hover: #aab4b7; --off: #c1c9cc; --on-danger: #ffffff;
+  --input-placeholder-color: #6a7579; --color-accent-soft: #e4f0f3; --button-secondary-background-fill-hover: #f3f6f7;
+  --button-cancel-background-fill: #fde9e7; --button-cancel-background-fill-hover: #fad7d4; --button-cancel-text-color: #ab2c2e; --button-cancel-text-color-hover: #8f2325;
+  --on-green: #ffffff; --cross: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round'%3E%3Cpath d='M6.5 6.5l11 11M17.5 6.5l-11 11'/%3E%3C/svg%3E"); --tick: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='white' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+  --hl-kw: #9b1a8f; --hl-type: #0b6e8a; --hl-str: #a31515; --hl-num: #076b45; --hl-com: #4f7a28; --hl-fn: #7a5200; --hl-name: #0a3d8f;
+  --shadow: 0 8px 28px rgb(20 40 45 / .14); --scrim: rgb(0 0 0 / .4); --paper: #ffffff;
+}
+
+/* ---- sizes ---- on html only. Gradio copies every rule for the page wrapper, so a size set on .dark would be set again there and hide the value from html */
+html {
+  --sidebar: 14.25rem; --topbar: 3rem; --inset: 0.5rem; --tabbar: 0px;
+  --t-title: 600 1.375rem/1.75rem var(--display); --t-num: 400 1.75rem/2rem var(--display); --t-h2: 600 1rem/1.5rem var(--display); --t-h3: 600 0.875rem/1.25rem var(--font);
+  --t-body: 400 0.875rem/1.375rem var(--font); --t-small: 400 0.8125rem/1.25rem var(--font); --t-tiny: 500 0.75rem/1rem var(--font);
+  --r-sheet: 16px; --r-card: 8px; --r-in: 6px; --r-btn: 6px; --r-chip: 4px;
+  --ctl: 2.25rem; --ctl-sm: 2rem;  /* the height of a field or a button, and of one inside a row */
+  --ease: cubic-bezier(.22, 1, .36, 1); --fast: .14s; --slow: .22s;
+}
+html[data-nav-collapsed], html[data-narrow] { --sidebar: 3.5rem; }
+html[data-phone] { --sidebar: 0rem; --topbar: 0px; --inset: 0px; --tabbar: calc(3.5rem + env(safe-area-inset-bottom)); }

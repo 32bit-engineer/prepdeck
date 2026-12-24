@@ -28,13 +28,13 @@ def test_reset_interviews_empties_history_and_what_points_to_it(tmp_path, monkey
     seed()
     pid = db.query("SELECT id FROM problems")[0]["id"]
     db.execute("INSERT INTO lists (name, created) VALUES ('mine', 0)")
-    db.execute("INSERT INTO list_items VALUES (1, ?, 0)", f"problem:{pid}")
-    db.execute("INSERT INTO list_items VALUES (1, 'bank:two-sum', 0)")
+    db.execute("INSERT INTO list_items (list_id, ref, added) VALUES (1, ?, 0)", f"problem:{pid}")
+    db.execute("INSERT INTO list_items (list_id, ref, added) VALUES (1, 'bank:two-sum', 0)")
     db.execute("INSERT INTO saved (kind, key, title, created) VALUES ('problem', ?, 'T', 0)", str(pid))
     db.execute("INSERT INTO saved (kind, key, title, created) VALUES ('topic', 'solid/x', 'X', 0)")
     for kind, status, title in (("practice", "done", "Solve"), ("practice", "todo", "Revise - Solve"), ("read", "done", "Read")):
         db.execute("INSERT INTO plan_tasks (pos, day, created, kind, title, minutes, data, status, done_day, ref) VALUES (1, '2026-01-01', 0, ?, ?, 10, '{}', ?, '2026-01-02', 'attempt:1')", kind, title, status)
-    db.execute("INSERT INTO sprint_reviews VALUES (1, 0, 1, '{}')")
+    db.execute("INSERT INTO sprint_reviews (n, created, finished, data) VALUES (1, 0, 1, '{}')")
 
     reset.reset(["interviews", "quiz", "nonsense"])
 

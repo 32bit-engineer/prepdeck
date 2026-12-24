@@ -1,12 +1,14 @@
-"""Learn tab: an accordion of topics on the left and the reader on the right."""
+"""Learn tab: every topic by section, with the one to read next on top. A topic opens in the list's place (ui/reader.py)."""
 
 import html
 import json
 
 import gradio as gr
 
-from api import archive, db, learn, plan, saved
-from utils.ui import FAILED, box, empty
+from api import archive, db, learn, plan, reading, saved
+from ui import reader
+from ui.history import highlight
+from utils.ui import FAILED
 
 e = html.escape
 BLURBS = {
@@ -18,78 +20,82 @@ BLURBS = {
     "architecture": "How whole services and systems are organized.",
     "system-design": "Full designs worked through, from requirements to scaling.",
 }
-
-
-def _button(key: str, title: str, cls: str, current: bool = False) -> str:
-    here = ' aria-current="true"' if current else ""
-    return f'<button type="button" class="{cls}"{here} data-bridge="learn_bridge" data-act="open" data-key="{e(key)}">{e(title)}</button>'
+TOPICS = [(f"{cat}/{slug}", title, label) for cat, label, _, topics in learn.CATALOG for slug, title in topics]
 
 
 def read_keys() -> set:
     return {r["key"] for r in db.query("SELECT DISTINCT key FROM activity WHERE kind = 'read'")}
 
 
-def head_html() -> str:
+def home_html() -> str:
+    """The next unread topic, and under it every section with all of its topics."""
     read = read_keys()
-    keys = [f"{cat}/{s}" for cat, _, _, topics in learn.CATALOG for s, _ in topics]
-    return f'<div class="page"><div class="page-head"><h1>Learn</h1><p>{len(keys)} short reads for your interviews. {sum(k in read for k in keys)} read.</p></div></div>'
-
-
-def intro_html() -> str:
-    """Shown beside the topic menu until a topic is open: the next unread one, and what each group is about."""
-    read = read_keys()
-    topics = [(f"{cat}/{s}", title, label) for cat, label, _, group in learn.CATALOG for s, title in group]
-    nxt = next((t for t in topics if t[0] not in read), None)
-    if not nxt:
-        return '<div class="page"><section class="card learn-next"><div><h2>You have read everything</h2><p>Open any topic to read it again.</p></div></section></div>'
-    return (f'<div class="page"><section class="card learn-next"><div><small>{"Continue" if read else "Start here"}</small><h2>{e(nxt[1])}</h2><p>{e(nxt[2])}</p></div>'
-            f'<button type="button" class="primary" data-bridge="learn_bridge" data-act="open" data-key="{nxt[0]}">Read</button></section></div>')
-
-
-def menu_html(selected: str = "") -> str:
-    """Every category is an accordion of its topics; the open topic's category stays open."""
-    read = read_keys()
-    out = ['<nav class="learn-menu" aria-label="Topics">']
+    done = sum(key in read for key, _, _ in TOPICS)
+    nxt = next((t for t in TOPICS if t[0] not in read), None)
+    what = (f'<div><small>{"Continue" if done else "Start here"}</small><h2>{e(nxt[1])}</h2><p>{e(nxt[2])}</p></div>' if nxt
+            else "<div><h2>You have read everything</h2><p>Open any topic to read it again.</p></div>")
+    lead = (f'<section class="card lead">{what}<div class="lead-side"><p>{done} of {len(TOPICS)} read</p><div class="track"><i style="width:{100 * done // len(TOPICS)}%"></i></div></div>'
+            + (f'<a class="primary" href="#learn/{nxt[0]}">Read</a>' if nxt else "") + "</section>")
+    sections = ""
     for cat, label, _, topics in learn.CATALOG:
-        done = sum(f"{cat}/{s}" in read for s, _ in topics)
-        items = "".join(_button(f"{cat}/{s}", t, "read" if f"{cat}/{s}" in read else "", f"{cat}/{s}" == selected) for s, t in topics)
-        out.append(f'<details{" open" if selected.startswith(cat + "/") else ""}><summary><span>{e(label)}<small>{e(BLURBS.get(cat, ""))}</small></span><i>{done}/{len(topics)}</i></summary>{items}</details>')
-    return "".join(out) + '<p class="none" hidden>No topic with that name.</p></nav>'
+        rows = "".join(f'<li><a href="#learn/{cat}/{slug}">{reader.tick(f"{cat}/{slug}" in read)}<b>{e(title)}</b></a></li>' for slug, title in topics)
+        sections += (f'<section class="card"><div class="card-top"><h2>{e(label)}</h2><small>{sum(f"{cat}/{slug}" in read for slug, _ in topics)} of {len(topics)}</small></div>'
+                     f'<p>{e(BLURBS.get(cat, ""))}</p><ul>{rows}</ul></section>')
+    return f'<div class="page learn-home">{lead}<div class="syllabus">{sections}</div><p class="none" hidden>No topic with that name.</p></div>'
+
+
+def topic_html(key: str) -> str:
+    """The page one topic is read on."""
+    at = next(i for i, t in enumerate(TOPICS) if t[0] == key)
+    _, title, label = TOPICS[at]
+    group = [t for t in TOPICS if t[2] == label]
+    a = {"html": "", "outline": (), "words": 0}
+    try:
+        a = reading.article(learn.page(key), title, whole=True, code=highlight)
+        body = a["html"]
+        plan.log("read", key)
+    except archive.ArchiveError as err:
+        body = reader.nothing("That did not load", str(err), '<button type="button" class="primary" data-ask-again>Try again</button>')
+    save_ = (f'<div class="read-acts"><button type="button" class="quiet topic-save" data-bridge="topic_save" data-act="save" data-key="{e(key)}"><span>Save topic</span><span>Remove from Saved</span></button></div>')
+    link, read = lambda t: (f"#learn/{t[0]}", t[1]), read_keys()
+    return reader.page(key, ("#learn", "Learn"), title, body, source=f"{label}, {group.index(TOPICS[at]) + 1} of {len(group)}", line=reader.minutes(a["words"]) if a["words"] else "", outline=a["outline"], acts=save_,
+                       others=(label, [(*link(t), t[0] in read) for t in group]), before=link(TOPICS[at - 1]) if at else None, after=link(TOPICS[at + 1]) if at + 1 < len(TOPICS) else None)
 
 
 def show(message: str):
-    """Outputs: current key, page head, menu, reader, the buttons above it, save button."""
+    """Outputs: current key, the list, what is read, the mark of a saved topic."""
     try:
-        m = json.loads(message)
-        key = str(m["key"])
+        key = str(json.loads(message)["key"])
     except (ValueError, KeyError, TypeError):
-        return [gr.update()] * 6
-    if m.get("act") == "home":
-        return "", head_html(), menu_html(), intro_html(), box(), gr.update()
-    try:
-        body = archive.reader(learn.page(key))
-        plan.log("read", key)
-    except archive.ArchiveError as err:
-        body = empty("That did not load", str(err), _button(key, "Try again", "secondary"))
-    return key, head_html(), menu_html(key), f'<div class="topic-open" data-topic="{e(key)}">{body}</div>', box(True), save_label(key)
+        key = ""
+    if not learn.title_of(key):
+        gr.Info("That topic does not exist.", duration=4)
+        return "", gr.skip(), reader.gone(), ""
+    view = topic_html(key)
+    return key, home_html(), view, saved_mark(key)
 
 
-def save_label(key: str):
-    return gr.update(value="Remove from Saved" if key in saved.keys("topic") else "Save topic")
+def saved_mark(key: str) -> str:
+    """Whether the open topic is in Saved. The words on its button follow from it (style.css), so the article is not drawn again."""
+    return "<i data-saved></i>" if key in saved.keys("topic") else ""
 
 
-def save(key: str):
+def save(message: str) -> str:
     """Save the open topic, or take it out again."""
+    try:
+        key = str(json.loads(message)["key"])
+    except (ValueError, KeyError, TypeError):
+        return gr.skip()
     row = next((r for r in saved.listing("topic") if r["key"] == key), None)
     if row:
         saved.remove(row["id"])
     gr.Info("Removed from Saved." if row else saved.add_topic(key), duration=4)
-    return save_label(key)
+    return saved_mark(key)
 
 
 def refresh(key: str):
-    """Coming back to the tab: the read counts may have changed, and with no topic open the next one is on show."""
-    return head_html(), menu_html(key), gr.update() if key else intro_html(), save_label(key)
+    """Coming back to the tab: a quiz or the plan may have changed what counts as read, and Saved what is saved."""
+    return home_html(), saved_mark(key)
 
 
 def get_learn_ui() -> None:
@@ -97,16 +103,13 @@ def get_learn_ui() -> None:
         current = gr.State("")
         bridge = gr.Textbox(show_label=False, container=False, elem_id="learn_bridge", elem_classes=["offscreen"])
         go = gr.Button(elem_id="learn_bridge_go", elem_classes=["offscreen"])
-        head = gr.HTML('<div class="page"><div class="page-head"><h1>Learn</h1><p>Short reads for your interviews.</p></div></div>')
-        gr.HTML('<label class="field" id="learn_search"><span>Find a topic</span><input type="search" placeholder="Strategy, web crawler ..." autocomplete="off"></label>')
-        with gr.Row(elem_id="learn_cols"):
-            with gr.Column(scale=0, min_width=0):
-                menu = gr.HTML()
-            with gr.Column(scale=1, min_width=0):
-                with gr.Row(elem_id="topic_bar", elem_classes=["off"]) as actions:
-                    gr.HTML('<button type="button" class="back" data-bridge="learn_bridge" data-act="home" data-key="">Back to topics</button>')
-                    save_btn = gr.Button("Save topic", size="sm", scale=0, min_width=0)
-                view = gr.HTML(FAILED)
-        go.click(show, inputs=[bridge], outputs=[current, head, menu, view, actions, save_btn])
-        tab.select(refresh, inputs=[current], outputs=[head, menu, view, save_btn])
-        save_btn.click(save, inputs=[current], outputs=[save_btn])
+        save_bridge = gr.Textbox(show_label=False, container=False, elem_id="topic_save", elem_classes=["offscreen"])
+        save_go = gr.Button(elem_id="topic_save_go", elem_classes=["offscreen"])
+        mark = gr.HTML(elem_id="topic_mark", elem_classes=["offscreen"])
+        gr.HTML('<div class="page"><div class="page-head"><h1>Learn</h1><p>Short reads for your interviews, from the first five minutes to whole system designs.</p>'
+                '<div class="page-acts"><label class="field" id="learn_search"><input type="search" placeholder="Find a topic" aria-label="Find a topic" autocomplete="off"></label></div></div></div>')
+        home = gr.HTML(FAILED, apply_default_css=False)
+        view = reader.slot("learn", "Learn")
+        go.click(show, inputs=[bridge], outputs=[current, home, view, mark])
+        tab.select(refresh, inputs=[current], outputs=[home, mark])
+        save_go.click(save, inputs=[save_bridge], outputs=[mark])

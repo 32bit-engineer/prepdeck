@@ -101,10 +101,10 @@ Prepdeck is a standard container image, so it runs anywhere containers do. This 
 | **Two workloads** | The app (port 7860, health check `GET /login`) and the sandbox (port 9000, health check `GET /health`). |
 | **One shared secret** | Give both the same `SANDBOX_TOKEN`. Set `SANDBOX_URL` on the app to the sandbox's address, for example `http://sandbox:9000`. When both share a host, a socket file on a shared volume is safer, because the sandbox then needs no network: `SANDBOX_SOCKET=/run/sandbox/sandbox.sock` on the sandbox and `SANDBOX_URL=unix:/run/sandbox/sandbox.sock` on the app. |
 | **An isolated sandbox** | The sandbox runs untrusted code, so deny it all egress except traffic from the app, give it a read-only root filesystem, writable in-memory volumes at `/work` (with `exec`) and `/tmp`, and CPU, memory and process limits. It needs root and the capabilities `CHOWN, DAC_OVERRIDE, KILL, SETUID, SETGID` to give each run its own user id; drop everything else and set `no-new-privileges`. Mirror the `sandbox` service in `docker-compose.yml`. It must not mount the app's volumes or secrets. |
-| **Persistent storage** | Mount a volume at `/app/data` (accounts, history, problem bank), and optionally `/app/sessions` and `/app/resume`. The container user must be able to write to it (`APP_USER`, user 1000 by default). |
+| **Persistent storage** | Mount a volume at `/app/data` (accounts, history, problem bank; with [`DATABASE_URL`](configuration.md#database) only the problem bank and visitors' work), and optionally `/app/sessions` and `/app/resume`. The container user must be able to write to it (`APP_USER`, user 1000 by default). |
 | **Settings** | Pass them as environment variables or mount a `.env` at `/app/.env`. The app reads `.env` itself and lets it win over the container's environment. |
 | **HTTPS** | Terminate TLS at your ingress or load balancer and forward to port 7860 with streaming responses unbuffered (the interviewer's replies stream). Allow WebSocket upgrades on `/voice/live`, or live voice cannot connect. Set `COOKIE_SECURE=1` and `TRUSTED_PROXY=1`, and make sure your proxy appends the real client address to `X-Forwarded-For`. |
-| **One replica** | Data is stored in SQLite files, so run exactly one app replica per data volume. Do not scale the app horizontally. |
+| **One replica** | Run exactly one app replica, with SQLite files and with a database server. Sign-in limits, running interviews and visitors' work are kept in the app's memory and on its disk. Do not scale the app horizontally. |
 
 ## Security
 

@@ -9,12 +9,12 @@ from urllib.parse import quote
 
 import gradio as gr
 
-from starlette.responses import RedirectResponse
+from starlette.responses import JSONResponse, RedirectResponse
 from starlette.routing import Route
 
 from resources import questions
 
-from api import bank, db, design, lists
+from api import bank, db, design, learn, lists
 from utils.ui import box, empty
 
 e = html.escape
@@ -47,7 +47,7 @@ def problem_id(key: str) -> int:
     return pid
 
 
-async def open_route(request):
+def open_route(request):
     """/problem/<key>: the same page as clicking Solve, for a new tab or a bookmark."""
     try:
         pid = problem_id(request.path_params["key"])
@@ -57,7 +57,15 @@ async def open_route(request):
     return RedirectResponse(f"/?retry={pid}" + ("&fresh=1" if request.query_params.get("fresh") else "") + (f"&back={quote(back, safe='')}" if back else "") + "#interview")
 
 
-routes = [Route("/problem/{key}", open_route)]
+def search_route(request):
+    """/search?q=: the problems and the Learn topics for the search in the top bar (ui/assets/palette.js)."""
+    text = " ".join(request.query_params.get("q", "").split())[:80]
+    rows = bank.search(text, "All", "All", 0, 7)[0] if text else []
+    topics = [{"key": f"{cat}/{slug}", "title": title, "group": group} for cat, group, _, items in learn.CATALOG for slug, title in items if text and text.lower() in f"{title} {group}".lower()]
+    return JSONResponse({"problems": [{k: r[k] for k in ("slug", "num", "title", "difficulty")} for r in rows], "topics": topics[:5]})
+
+
+routes = [Route("/problem/{key}", open_route), Route("/search", search_route)]
 
 
 def badge(difficulty: str) -> str:
@@ -76,8 +84,8 @@ def home_html() -> str:
                   f'<span class="ladder-top"><b>{e(l["name"])}</b><em>{pct}%</em></span><span class="ladder-spot">{e(l["spot"])}</span>'
                   f'<span class="ladder-dots">{dots}<u>{l["done"]} of {l["total"]} steps</u></span></button>')
     done = sum(l["done"] == l["total"] for l in ladders)
-    return f'''<div class="page"><div class="mystery"><div><div class="eyebrow">Mystery problem</div><h3>Can you tell which pattern it needs?</h3>
-      <p>A random unsolved problem from the ladders. In a real interview nobody tells you it's sliding window.</p></div>{link("Give me one", "mystery")}</div>
+    return f'''<div class="page"><section class="card lead"><div><small>Mystery problem</small><h2>Can you tell which pattern it needs?</h2>
+      <p>A random unsolved problem from the ladders. In a real interview nobody tells you it's sliding window.</p></div>{link("Give me one", "mystery")}</section>
       <div class="ladder-head"><h3 class="section">Pattern ladders</h3><span>{solved} problem{"s" if solved != 1 else ""} solved · {done} of {len(ladders)} ladders complete</span></div>
       <div class="ladder-grid">{"".join(cards)}</div></div>'''
 
@@ -86,16 +94,22 @@ XP = '<u class="xp">+40 XP</u>'
 
 
 def guide_html(name: str) -> str:
-    """What the pattern is, how to spot it in a question, and a few worked examples."""
+    """What the pattern is and how to spot it in a question."""
     g = GUIDE.get(name)
     if not g:
         return ""
     signs = "".join(f"<li>{e(t)}</li>" for t in g["signs"])
-    examples = "".join(f'<li><b>{e(x["title"])}</b><span>{e(x["why"])}</span></li>' for x in g["examples"])
     return (f'<div class="guide"><div class="guide-what"><div class="eyebrow">What is {e(name)}?</div><p>{e(g["what"])}</p></div>'
             f'<div class="guide-spot"><div class="eyebrow">How to recognize it</div><ul>{signs}</ul>'
-            f'<p class="remember"><b>To remember</b>{e(g["remember"])}</p></div>'
-            f'<div class="guide-examples"><div class="eyebrow">Examples</div><ul>{examples}</ul></div></div>')
+            f'<p class="remember"><b>To remember</b>{e(g["remember"])}</p></div></div>')
+
+
+def examples_html(name: str) -> str:
+    """A few worked examples of the pattern."""
+    if name not in GUIDE:
+        return ""
+    examples = "".join(f'<li><b>{e(x["title"])}</b><span>{e(x["why"])}</span></li>' for x in GUIDE[name]["examples"])
+    return f'<section class="card examples"><h2>Examples</h2><ul>{examples}</ul></section>'
 
 
 def ladder_html(name: str, now: float = None) -> str:
@@ -127,11 +141,12 @@ def ladder_html(name: str, now: float = None) -> str:
         rows += (f'<li class="step{" done" if r["solved"] else ""}"><span class="step-n">{len(l["steps"]) + 1}</span>'
                  f'<div class="step-main"><div class="eyebrow">Revisit</div><div class="step-title">A week later</div><p>{note}</p></div>{action}</li>')
     quiz = f'<a class="ghost-link" href="#quiz" data-bridge="quiz_bridge" data-act="start" data-key="{e("pq:" + name)}" data-go="quiz" data-first="1">Quiz me on {e(name.split(" (")[0])}</a>'
-    return f'''<div class="page ladder"><div class="ladder-nav">{button("All ladders", "home", cls="ghost back")}{quiz}</div>
+    guide, examples = guide_html(l["name"]), examples_html(l["name"])
+    return f'''<div class="page"><div class="ladder-nav">{button("All ladders", "home", cls="ghost back")}{quiz}</div>
       <div class="page-head"><h1>{e(l["name"])}</h1><p>{e(l["spot"])}</p></div>
       <div class="ladder-cols"><ol class="steps">{rows}</ol>
         <aside class="ladder-side"><div class="concept"><div><div class="eyebrow">The idea</div><p>{e(l["idea"])}</p></div><div class="trap"><div class="eyebrow">Where people slip</div><p>{e(l["trap"])}</p></div></div>
-        {guide_html(l["name"])}</aside></div></div>'''
+        {guide}</aside></div>{examples}</div>'''
 
 
 def design_html() -> str:
@@ -146,9 +161,9 @@ def design_html() -> str:
             rows += (f'<li class="bank-row design{" done" if ok else ""}"><span class="bank-check" title="{"Done" if ok else "Not done yet"}"></span>'
                      f'<span class="bank-title">{e(topic)}</span><span class="row-actions">{link("Practice again" if ok else "Practice", "design", key, "ghost" if ok else "primary")}</span></li>')
         count = sum(f"{kind}:{t}" in finished for t in questions.topics(kind))
-        sections += f'<div class="ladder-head"><h3 class="section">{name}</h3><span>{count} of {len(questions.topics(kind))} done</span></div><ul class="bank-list">{rows}</ul>'
+        sections += f'<section><div class="ladder-head"><h3 class="section">{name}</h3><span>{count} of {len(questions.topics(kind))} done</span></div><ul class="bank-list">{rows}</ul></section>'
     return (f'<div class="page"><p class="muted">Each question opens as practice with a coach. Ask for feedback when you are ready: a review that scores {design.BAR} of 5 or better marks it done. '
-            f'The review needs your own AI key; without one you can still work through the questions.</p>{sections}</div>')
+            f'The review needs your own AI key; without one you can still work through the questions.</p><div class="design-cols">{sections}</div></div>')
 
 
 def results_html(text: str, difficulty: str, tag: str, page: int):
@@ -165,9 +180,9 @@ def results_html(text: str, difficulty: str, tag: str, page: int):
                   f'<span class="bank-title"><b>{r["num"]}. {e(r["title"])}</b><small>{e(r["difficulty"])}{", " + e(first) if first else ""}</small></span><span class="bank-tags">{tags}</span>{badge(r["difficulty"])}'
                   f'<span class="row-actions">{lists.button_html("bank:" + r["slug"], r["title"])}{link("Solve again" if done else "Solve", "solve", r["slug"], "ghost" if done else "primary")}</span></li>')
     pages = -(-total // 15)
-    pager = (f'<div class="bank-pager" data-page-now="{page}">{button("Previous", "page", page - 1, "ghost") if page else "<span></span>"}'
+    pager = (f'<div class="bank-pager" data-page-now="{page}">{button("Previous", "page", page - 1, "secondary") if page else "<span></span>"}'
              f'<span>Page {page + 1} of {pages} · {total} problem{"s" if total != 1 else ""}</span>'
-             f'{button("Next", "page", page + 1, "ghost") if page + 1 < pages else "<span></span>"}</div>')
+             f'{button("Next", "page", page + 1, "secondary") if page + 1 < pages else "<span></span>"}</div>')
     return f'<div class="page"><ul class="bank-list">{items}</ul>{pager}</div>', page
 
 
@@ -178,7 +193,7 @@ def lists_html(list_id: int = 0) -> str:
     if not current:
         cards = "".join(f'<button type="button" class="list-card" data-bridge="problems_bridge" data-act="list_open" data-key="{l["id"]}">'
                         f'<b>{e(l["name"])}</b><span>{l["count"]} problem{"s" if l["count"] != 1 else ""}</span></button>' for l in every)
-        body = f'<div class="list-grid">{cards}</div>' if every else '<p class="empty">No lists yet. Create one above, then use <b>Add to list</b> on any problem.</p>'
+        body = f'<div class="list-grid">{cards}</div>' if every else empty("No lists yet", "Name one above, then use Add to list on any problem.")
         return f'''<div class="page">{refresh}<div class="list-new"><input type="text" maxlength="60" placeholder="New list, e.g. Revise before Friday" aria-label="New list name">
           <button type="button" class="primary" data-bridge="problems_bridge" data-act="list_create" data-key="">Create list</button></div>{body}</div>'''
     found = lists.items(list_id)
@@ -188,8 +203,8 @@ def lists_html(list_id: int = 0) -> str:
                  f'<span class="bank-title">{e(p["title"])}</span>{badge(p["difficulty"])}<span class="row-actions">'
                  f'{button("Remove", "list_remove", p["ref"], "ghost")}{link("Solve again" if p["solved"] else "Solve", p["act"], p["key"])}</span></li>')
     done = sum(p["solved"] for p in found)
-    body = f'<ul class="bank-list">{rows}</ul>' if found else '<p class="empty">This list is empty. Use <b>Add to list</b> on any problem in All problems, a pattern ladder, History or the interview page.</p>'
-    drop = f'<button type="button" class="danger" data-bridge="problems_bridge" data-act="list_delete" data-key="{list_id}" data-confirm="1">Delete list</button>'
+    body = f'<ul class="bank-list">{rows}</ul>' if found else empty("This list is empty", "Use Add to list on any problem in All problems, a pattern ladder, History or the interview page.")
+    drop = f'<button type="button" class="danger" data-bridge="problems_bridge" data-act="list_delete" data-key="{list_id}" data-confirm="Click again to delete">Delete list</button>'
     return (f'<div class="page">{refresh}{button("All lists", "list_home", cls="quiet back")}<div class="page-head"><h2>{e(current["name"])}</h2>'
             f'<p>{done} of {len(found)} solved</p><div class="page-acts">{drop}</div></div>{body}</div>')
 
@@ -228,7 +243,7 @@ def get_problems_ui() -> None:
         gr.HTML('''<div class="page"><div class="page-head"><h1>Problems</h1><p>Learn a pattern, solve it, then solve it when it is disguised. Every problem comes with hidden test cases.</p></div></div>''')
         bridge = gr.Textbox(show_label=False, container=False, elem_id="problems_bridge", elem_classes=["offscreen"])
         go = gr.Button(elem_id="problems_bridge_go", elem_classes=["offscreen"])
-        notice = gr.HTML(bank_notice())
+        notice = gr.HTML(bank_notice(), elem_id="problems_notice")
         timer = gr.Timer(2, active=False)  # polls while the bank is being built
 
         opened = gr.State("")
@@ -273,7 +288,7 @@ def get_problems_ui() -> None:
             else:
                 content = {"Roadmap": roadmap_page, "Patterns": lambda: ladder_html(current) if current else home_html(), "Design": design_html, "Lists": lambda: lists_html(list_id)}[v]()
             if note and v not in ("Design", "Lists"):
-                content = ""
+                content = f'<div class="page">{empty("No problems yet", "This fills in once the problem bank is ready. Design and Lists work without it.")}</div>'
             out = {view: v, opened: current, page: at, opened_list: list_id, notice: note, timer: gr.Timer(active=bool(note) and bank.status["state"] == "working"),
                    **{column: box(name == v) for name, (column, _) in parts.items()}}
             if not note and not before.get("tags"):

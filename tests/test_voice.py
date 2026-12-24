@@ -1,5 +1,6 @@
 """Voice calls: which services are used, whose key pays, what reaches the page, and how speech lands in the graded conversation."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -48,6 +49,18 @@ def test_without_a_key_only_the_browser_can_be_used(net):
     assert (out["listen"]["provider"], out["speak"]["provider"]) == ("browser", "browser") and "API key" in out["live"]["no"]
     with pytest.raises(APIError, match="API key"):
         voice.live_session([{"role": "system", "content": "s"}], "", "interview", "v=0")
+
+
+def test_a_claude_chat_model_cannot_talk_until_someone_who_can_speak_is_ready(net, monkeypatch):
+    monkeypatch.setattr(voice.models, "assigned", lambda type_: "anthropic:claude-sonnet-5-6")
+    out = voice.options()
+    assert out["mute"] and all(out[half]["provider"] == "gemini" and "API key" in out[half]["no"] for half in ("listen", "speak"))
+    voice.choose("listen", "browser", "")
+    assert voice.options()["listen"]["no"] == ""  # their own choice is kept
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
+    assert by("speak") == "openai" and voice.options()["speak"]["no"] == ""
+    monkeypatch.setattr(voice.models, "assigned", lambda type_: "openai:gpt-6-luna")
+    assert not voice.options()["mute"]
 
 
 def test_a_local_speech_server_comes_before_the_key(net, monkeypatch):
@@ -295,3 +308,8 @@ def test_the_models_a_key_has_are_offered_next_to_ours(net, monkeypatch):
     assert offers["listen"] == ["gpt-transcribe", "gpt-4o-transcribe"] and offers["speak"] == ["gpt-4o-mini-tts", "tts-1"]
     voice.choose("live", "openai", "gpt-live-1.1")  # a name that is typed or picked is kept as it is
     assert voice.pick("live") == ("openai", "gpt-live-1.1")
+
+
+def test_every_price_on_screen_says_the_bill_may_differ():
+    js = (Path(__file__).parent.parent / "ui" / "assets" / "voice.js").read_text()
+    assert "What you actually pay may differ" in js and js.count("MAY_DIFFER") == 4  # the choice of voice, the call's settings and the running total

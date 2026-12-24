@@ -18,7 +18,7 @@ from utils.errors import APIError
 # provider -> (label, LLM_TYPE, url, key env var, suggested models)
 CLOUD = {
     "openai": ("OpenAI", "OPENAI_API", "https://api.openai.com/v1", "OPENAI_API_KEY", ["gpt-6.1-terra", "gpt-6-luna", "gpt-6.2-sol"]),
-    "anthropic": ("Anthropic", "ANTHROPIC_API", "https://api.anthropic.com", "ANTHROPIC_API_KEY", ["claude-sonnet-5-5", "claude-haiku-5-5", "claude-opus-5-5"]),
+    "anthropic": ("Anthropic", "ANTHROPIC_API", "https://api.anthropic.com", "ANTHROPIC_API_KEY", ["claude-sonnet-5-6", "claude-haiku-5-5", "claude-opus-5-6"]),
     "gemini": ("Gemini", "OPENAI_API", "https://generativelanguage.googleapis.com/v1beta/openai/", "GEMINI_API_KEY", ["gemini-3.5-flash-lite", "gemini-3.8-flash"]),
     "xai": ("Grok", "OPENAI_API", "https://api.grok.com/v1", "XAI_API_KEY", ["grok-4.7", "grok-4.3"]),
     "openrouter": ("OpenRouter", "OPENAI_API", "https://openrouter.ai/api/v1", "OPENROUTER_API_KEY", ["deepseek/deepseek-v4.1-flash"]),

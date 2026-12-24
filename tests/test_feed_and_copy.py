@@ -75,6 +75,17 @@ def test_search(archive):
     assert [x["title"] for x in feed.load("flipkart")["experiences"]] == ["Flipkart SDE2"]
 
 
+def test_both_feeds_sort_by_date_and_by_best(archive):
+    feed.store("experiences", [post(1, quality=5), post(2, quality=9), post(3, quality=1)])
+    feed.store("blogs", [post(11, points=90), post(12, points=500), post(13, points=80)])
+    order = lambda kind, sort, **more: [x["created"] for x in feed.page(kind, sort=sort, **more)[0]]
+    assert order("experiences", "Newest first") == [3, 2, 1] and order("blogs", "Newest first") == [13, 12, 11]
+    assert order("experiences", "Oldest first") == [1, 2, 3] and order("blogs", "Oldest first") == [11, 12, 13]
+    assert order("experiences", "Best first") == [2, 1, 3] and order("blogs", "Best first") == [12, 11, 13]
+    assert order("blogs", "Oldest first", number=1, size=2) == [13]  # the order holds across pages
+    assert order("blogs", "url; DROP TABLE feed_items") == [12, 11, 13]  # an unknown sort is never put into the query
+
+
 def test_a_page_is_read_and_filtered_in_the_database(archive):
     feed.store("experiences", [post(n, areas=["DSA"] if n % 2 else ["HLD"], quality=n) for n in range(45)])
     items, total = feed.page("experiences", number=1, size=20)

@@ -11,3 +11,5 @@ websockets>=15       # live voice: browser <-> this app <-> the provider
 pillow>=13          # decodes the pictures people upload
 pygments
 cryptography>=42
+psycopg[binary]>=3.2,<4  # PostgreSQL and Supabase; only used when DATABASE_URL names one
+PyMySQL>=1.1,<2        # the same for MySQL and MariaDB

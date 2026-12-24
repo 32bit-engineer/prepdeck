@@ -1,5 +1,6 @@
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from starlette.applications import Starlette
@@ -72,6 +73,13 @@ def test_wrong_codes_lock_the_code_after_five_tries(client, mails):
     for _ in range(5):
         assert client.post("/auth/verify", json={"email": "a@b.co", "code": wrong}).json()["error"] == "That code is not right."
     assert client.post("/auth/verify", json={"email": "a@b.co", "code": code}).status_code == 429
+
+
+def test_guesses_sent_at_the_same_time_are_counted_one_by_one(client, monkeypatch):
+    monkeypatch.setattr(auth.bcrypt, "checkpw", lambda *a: time.sleep(0.01))
+    guess = lambda _: client.post("/auth/login", json={"email": "a@b.co", "password": "wrong horse"}).status_code
+    with ThreadPoolExecutor(20) as pool:
+        assert sorted(pool.map(guess, range(20))) == [401] * 8 + [429] * 12
 
 
 def test_a_new_code_cannot_be_requested_every_second(client, mails):
@@ -231,7 +239,7 @@ def test_each_account_gets_its_own_database_and_the_first_inherits_the_old_one(t
         assert db.query("SELECT id FROM problems") == []
     finally:
         users.current.reset(token)
-    assert len(db.query("SELECT id FROM problems", shared=True)) == 1 and (tmp_path / "users" / "2.db").exists()
+    assert len(db.query("SELECT id FROM problems", shared=True)) == 1 and (db.server() or (tmp_path / "users" / "2.db").exists())
     db.set_setting("x", "shared", shared=True)
     token = users.current.set(2)
     try:
@@ -299,6 +307,7 @@ def test_the_secret_is_created_once_and_kept(client, monkeypatch):
     assert auth.secret() == first == db.get_setting("jwt.secret", "", shared=True).encode()
 
 
+@pytest.mark.sqlite
 def test_a_token_carries_the_installation_and_other_installations_are_refused(client, mails, monkeypatch):
     tokens = sign_in(client, mails)
     assert auth.read_jwt(tokens["access_token"])["iss"] == auth.instance()
@@ -316,10 +325,9 @@ def test_cookies_are_named_after_the_port_and_secure_on_request(client, mails, m
 
 
 def test_a_busy_database_is_not_a_sign_out(client, mails, monkeypatch):
-    import sqlite3
     sign_in(client, mails)
     client.cookies.delete("li_access_80")
-    monkeypatch.setattr(auth, "refresh", lambda token: (_ for _ in ()).throw(sqlite3.OperationalError("database is locked")))
+    monkeypatch.setattr(auth, "refresh", lambda token: (_ for _ in ()).throw(db.Error("database is locked")))
     r = client.get("/who", headers={"accept": "text/html"})
     assert r.status_code == 503 and "location" not in r.headers  # try again, not /login
 

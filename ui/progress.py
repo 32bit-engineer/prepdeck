@@ -51,10 +51,10 @@ def render(kind: str):
     if rest:
         out += f'<details class="rest"><summary><span>Not started ({len(rest)})</span></summary>{"".join(map(group_html, rest))}</details>'
     unlocked = sum(s["mastery"] is not None for s in shown)
-    head = f"""<div class="page"><div class="grid-3">
-      <div class="card"><div class="card-label">Topics started</div><div class="big">{len(started)}<small> / {len(shown)}</small></div></div>
-      <div class="card"><div class="card-label">Grades unlocked</div><div class="big">{unlocked}</div></div>
-      <div class="card"><div class="card-label">Problems graded</div><div class="big">{sum(s["solved"] for s in shown)}</div></div>
+    head = f"""<div class="page"><div class="strip">
+      <div><span>Topics started</span><b>{len(started)}</b><small>of {len(shown)}</small></div>
+      <div><span>Grades unlocked</span><b>{unlocked}</b><small>of {len(shown)}</small></div>
+      <div><span>Problems graded</span><b>{sum(s["solved"] for s in shown)}</b><small>each counts once</small></div>
     </div><div class="topics">{out}</div></div>"""
     return head, "\n".join(f"- {s}" for s in db.suggestions(shown))
 

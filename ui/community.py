@@ -9,6 +9,7 @@ import time
 
 from markdown_it import MarkdownIt
 from PIL import Image, ImageOps
+from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
@@ -101,7 +102,7 @@ def save_image(user_id: int, raw: bytes) -> str:
     if db.query("SELECT COUNT(*) AS n FROM community_images WHERE user_id = ?", user_id, shared=True)[0]["n"] >= MAX_IMAGES:
         raise ValueError(f"You have reached the limit of {MAX_IMAGES} pictures.")
     name = secrets.token_hex(16)
-    db.execute("INSERT INTO community_images VALUES (?,?,?,?,?)", name, user_id, time.time(), f"image/{kind.lower()}", out.getvalue(), shared=True)
+    db.execute("INSERT INTO community_images (id, user_id, created, mime, data) VALUES (?,?,?,?,?)", name, user_id, time.time(), f"image/{kind.lower()}", out.getvalue(), shared=True)
     return IMAGE_PATH + name
 
 
@@ -113,19 +114,19 @@ def load_image(name: str):
 def _drop_unused(user_id: int, older_than: float = 0) -> None:
     db.execute("""DELETE FROM community_images WHERE user_id = ? AND created <= ?
                   AND NOT EXISTS (SELECT 1 FROM users WHERE users.avatar = community_images.id) AND NOT EXISTS
-                  (SELECT 1 FROM community_solutions s WHERE instr(s.notes, community_images.id))""", user_id, time.time() - older_than, shared=True)
+                  (SELECT 1 FROM community_solutions s WHERE instr(s.notes, community_images.id) > 0)""", user_id, time.time() - older_than, shared=True)
 
 
 async def _upload(request: Request):
     if not request.headers.get("content-type", "").startswith("image/"):  # a form on another site cannot send this type
         return JSONResponse({"error": "Send a picture."}, status_code=415)
     try:
-        return JSONResponse({"url": save_image(request.state.user, await request.body())})
+        return JSONResponse({"url": await run_in_threadpool(save_image, request.state.user, await request.body())})
     except ValueError as e:
         return JSONResponse({"error": str(e)}, status_code=400)
 
 
-async def _picture(request: Request):
+def _picture(request: Request):
     found = load_image(request.path_params["name"])
     if not found:
         return Response(status_code=404)
@@ -209,7 +210,7 @@ def _remove(post: dict) -> None:
     db.execute("DELETE FROM community_solutions WHERE id = ?", post["id"], shared=True)
     for name in re.findall(re.escape(IMAGE_PATH) + r"([0-9a-f]{32})", post["notes"]):
         db.execute("""DELETE FROM community_images WHERE id = ? AND user_id = ? AND NOT EXISTS
-                      (SELECT 1 FROM community_solutions WHERE instr(notes, ?))""", name, post["user_id"], name, shared=True)
+                      (SELECT 1 FROM community_solutions WHERE instr(notes, ?) > 0)""", name, post["user_id"], name, shared=True)
 
 
 def delete(ctx, lang: str) -> str:
@@ -236,7 +237,7 @@ def admin_posts(search: str) -> list:
     if number:
         where, args = "WHERE s.id = ?", [number]
     elif search:
-        where = "WHERE instr(lower(s.title), ?) OR instr(lower(COALESCE(u.username, '')), ?) OR instr(s.slug, ?)"
+        where = "WHERE instr(lower(s.title), ?) > 0 OR instr(lower(COALESCE(u.username, '')), ?) > 0 OR instr(s.slug, ?) > 0"
         args = [search.lower()] * 3
     return db.query(f"SELECT s.*, u.username FROM community_solutions s LEFT JOIN users u ON u.id = s.user_id {where} ORDER BY s.id DESC LIMIT {ADMIN_PAGE}", *args, shared=True)
 

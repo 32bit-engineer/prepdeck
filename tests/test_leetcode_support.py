@@ -2,7 +2,7 @@ import shutil
 
 import pytest
 
-from api import runner, workspace
+from api import runner
 
 needs_java = pytest.mark.skipif(bool(runner.unavailable()), reason="no JDK")
 
@@ -73,23 +73,6 @@ def test_user_defined_treenode_wins():
 @needs_java
 def test_debug_can_use_listnode():
     assert "3" in runner.debug("class Solution {}", "System.out.println(new ListNode(3).val);")
-
-
-def test_delete_only_touches_listed_workspaces(tmp_path, monkeypatch):
-    root = tmp_path / "workspaces"
-    keep = root / "problem-2-attempt-2-java"
-    gone = root / "problem-1-attempt-1-express"
-    other = root / "my-own-folder"
-    outside = tmp_path / "outside"
-    for d in (keep, gone, other, outside):
-        d.mkdir(parents=True)
-        (d / "f.txt").write_text("x" * 100)
-    (root / "problem-3-attempt-3-java").symlink_to(outside)
-    monkeypatch.setenv("WORKSPACES_DIR", str(root))
-    assert {w["name"] for w in workspace.list_workspaces()} == {keep.name, gone.name}
-    deleted = workspace.delete_workspaces([gone.name, "my-own-folder", "../outside", "problem-3-attempt-3-java"])
-    assert deleted == [gone.name]
-    assert keep.exists() and other.exists() and (outside / "f.txt").exists() and not gone.exists()
 
 
 @needs_java

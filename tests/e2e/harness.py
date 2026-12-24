@@ -29,6 +29,7 @@ class Server:
         self.env_file = tmp / "empty.env"
         self.log = self.data / "server.log"
         self.port, self.proc = free_port(), None
+        self.database = os.getenv("TEST_DATABASE_URL", "").replace("{worker}", name)  # as in tests/conftest.py, but one for each server: prepdeck_a, _b, _c, _d
 
     @property
     def url(self) -> str:
@@ -37,14 +38,14 @@ class Server:
     def env(self) -> dict:
         env = {"PATH": os.environ["PATH"], "HOME": str(self.data), "ENV_FILE": str(self.env_file), "DATA_DIR": str(self.data), "PORT": str(self.port),
                "ACCESS_TTL_SECONDS": str(self.access), "REFRESH_TTL_SECONDS": str(self.refresh), "SKIP_LLM_TEST": "1", "BANK_AUTO_DOWNLOAD": "0",
-               "GRADIO_ANALYTICS_ENABLED": "False", "WORKSPACES_DIR": str(self.data / "ws"), "BANK_DB": str(self.data / "bank.db"), "PYTHONDONTWRITEBYTECODE": "1"}
+               "GRADIO_ANALYTICS_ENABLED": "False", "BANK_DB": str(self.data / "bank.db"), "PYTHONDONTWRITEBYTECODE": "1", "DATABASE_URL": self.database}
         if self.secret:
             env["JWT_SECRET"] = self.secret
         return env
 
     def add_user(self, email: str) -> None:
         code = ("import time\nfrom api import db, auth\n"
-                f"db.execute('INSERT OR IGNORE INTO users(email,pw_hash,verified,created) VALUES(?,?,1,?)', {email!r}, auth.hash_password({PASSWORD!r}), time.time(), shared=True)\n"
+                f"db.execute('INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,1,?) ON CONFLICT DO NOTHING', {email!r}, auth.hash_password({PASSWORD!r}), time.time(), shared=True)\n"
                 "auth.start_space(db.query('SELECT id FROM users WHERE email = ?', " + repr(email) + ", shared=True)[0]['id'], inherit=False)")
         subprocess.run([sys.executable, "-c", code], cwd=REPO, env=self.env(), check=True, capture_output=True)
 

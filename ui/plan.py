@@ -9,7 +9,7 @@ import gradio as gr
 from api import bank, models, plan, sprints
 from ui.problems import link
 from utils.errors import APIError
-from utils.ui import FAILED, visible_if, box
+from utils.ui import FAILED, box, empty, five
 
 e = html.escape
 
@@ -24,127 +24,103 @@ def button(label: str, bridge: str, act: str, key, go: str = "", cls: str = "", 
     return f'<button type="button" class="{cls}" data-bridge="{bridge}" data-act="{act}" data-key="{e(str(key))}"{extra}>{e(label)}</button>'
 
 
-def task_html(t, actions: bool, today: str = "") -> str:
+def tasks_word(n: int) -> str:
+    return f"{n} task{'s' if n != 1 else ''}"
+
+
+def task_html(t, first: bool = False, today: str = "") -> str:
+    """One line: tick, title, kind and minutes, then what to do. `first` gives it the page's one main button."""
     d = t["data"]
     kind = {"practice": "Practice", "read": "Read", "quiz": "Quiz"}[t["kind"]]
-    check, right = '<span class="check"></span>', ""
-    by_hand = actions and t["ref"] == "manual"  # what the app ticked for work it saw cannot be taken back
+    by_hand = t["ref"] == "manual"  # what the app ticked for work it saw cannot be taken back
 
     def tick(cls, says):
         return (f'<button type="button" class="check {cls}" title="{says}. Click to take it back" aria-label="Take back: {e(t["title"])}" data-bridge="plan_bridge" data-act="undo" data-key="{t["id"]}"></button>'
                 if by_hand else f'<span class="check {cls}" title="{says}"></span>')
 
-    points = {"read": 25, "quiz": 100}.get(t["kind"]) or (40 if d["type"] == "coding" else 100)
-    reward = f'<u class="xp">{"up to " if t["kind"] == "quiz" else ""}+{points} XP</u>' if t["status"] == "todo" else ""
-    if t["status"] == "done":
-        check, right = tick("on", "Done"), '<span class="badge green">Done</span>'
-    elif t["status"] == "struggled":
-        check, right = tick("again", "Needs revision"), '<span class="badge amber">Needs revision</span>'
-    elif actions:
+    note, right = "", ""
+    if t["status"] == "todo":
+        points = {"read": 25, "quiz": 100}.get(t["kind"]) or (40 if d["type"] == "coding" else 100)
+        note = f'<small>{"up to " if t["kind"] == "quiz" else ""}+{points} XP</small>'
         check = f'<button type="button" class="check" title="Mark as done" aria-label="Mark as done: {e(t["title"])}" data-bridge="plan_bridge" data-act="done" data-key="{t["id"]}"></button>'
+        cls = "primary" if first else "secondary"
         if t["kind"] == "practice" and d.get("slug"):
-            open_ = link("Start", "solve", d["slug"])
+            open_ = link("Start", "solve", d["slug"], cls)
         elif t["kind"] == "practice":
-            open_ = button("Start", "pick_bridge", "pick", json.dumps([d["type"], d["difficulty"], d["topic"]]), "#interview", "primary")
+            open_ = button("Start", "pick_bridge", "pick", json.dumps([d["type"], d["difficulty"], d["topic"]]), "#interview", cls)
         elif t["kind"] == "read":
-            open_ = button("Read", "learn_bridge", "open", d["key"], "#learn", "primary")
+            open_ = button("Read", "learn_bridge", "open", d["key"], "#learn", cls)
         else:
-            open_ = button("Take quiz", "quiz_bridge", "start", d["category"], "#quiz", "primary")
-        right = button("I'm stuck", "plan_bridge", "struggled", t["id"], cls="ghost") + open_
+            open_ = button("Take quiz", "quiz_bridge", "start", d["category"], "#quiz", cls)
+        stuck = button("I'm stuck", "plan_bridge", "struggled", t["id"], cls="ghost stuck")
+        right = f'<div class="task-actions">{stuck}{open_}</div>'
+    else:
+        check = tick("on", "Done") if t["status"] == "done" else tick("again", "Needs revision")
+        note = ('<small class="again">Needs revision</small>' if t["status"] == "struggled" else "") + (f'<small>{nice(t["done_day"])}</small>' if t["done_day"] not in ("", today) else "")
     if t["kind"] == "practice" and d.get("slug"):
         title = link(t["title"], "solve", d["slug"], cls="task-link")  # a problem's name opens it in the coding canvas
     elif t["kind"] == "practice" and d["type"] == "coding":  # not tied to one problem yet: the next unsolved one for this pattern is picked when you click
         title = f'<a class="task-link" href="#plan" data-bridge="plan_bridge" data-act="open" data-key="{t["id"]}" data-guard="Leaves your running interview. Click again">{e(t["title"])}</a>'
     else:
         title = e(t["title"])
-    when = ""
-    if today and t["status"] == "todo":
-        when = f'<b class="when{" late" if t["day"] < today else " now" if t["day"] == today else ""}">{"Today" if t["day"] == today else nice(t["day"])}</b>'
-    elif t["done_day"]:
-        when = f'<b class="when">Finished {"today" if t["done_day"] == today else nice(t["done_day"])}</b>'
-    return (f'<div class="task {t["status"]}">{check}<div class="task-main"><span>{title}</span>'
-            f'<i><b class="kind k-{t["kind"]}">{kind}</b>{when}{t["minutes"]} min{reward}</i></div><div class="task-actions">{right}</div></div>')
+    return f'<li class="task {t["status"]}">{check}<div class="task-main"><span>{title}</span><small>{kind}, {t["minutes"]} min</small>{note}</div>{right}</li>'
 
 
-LABELS = {"submissions": ("submission", "submissions"), "interviews": ("interview", "interviews"), "read": ("article", "articles"), "quiz": ("quiz", "quizzes")}
+def tasks_html(tasks, first: bool = False, today: str = "") -> str:
+    return '<ul class="task-list">' + "".join(task_html(t, first and n == 0, today) for n, t in enumerate(tasks)) + "</ul>"
 
 
-def describe(counts) -> str:
-    return ", ".join(f"{n} {LABELS[k][n != 1]}" for k, n in counts.items() if k in LABELS)
-
-
-def longest_streak(days) -> int:
-    best = run = 0
-    previous = None
-    for d in sorted(dt.date.fromisoformat(k) for k in days):
-        run = run + 1 if previous and (d - previous).days == 1 else 1
-        best, previous = max(best, run), d
-    return best
-
-
-def heatmap(days, today: dt.date, title: str = "Your year") -> str:
-    """The last 53 weeks, one square per day, with what was done that day on hover."""
-    start = today - dt.timedelta(today.weekday() + 7 * 52)
-    cells, months, last_month, last_label = [], [], None, -9
-    totals = dict.fromkeys(LABELS, 0)
-    active = {}
-    for n in range((today - start).days + 1):
-        d = start + dt.timedelta(n)
-        week, row = divmod(n, 7)
-        if row == 0 and d.month != last_month:
-            if week - last_label >= 3 and week < 51:
-                months.append(f'<span style="grid-column:{week + 2} / span 3">{d:%b}</span>')
-                last_label = week
-            last_month = d.month
-        counts = days.get(d.isoformat(), {})
-        total = sum(counts.values())
-        if total:
-            active[d.isoformat()] = counts
-            for k, v in counts.items():
-                totals[k] = totals.get(k, 0) + v
-        level = 0 if not total else 1 if total < 3 else 2 if total < 6 else 3 if total < 10 else 4
-        tip = f"{nice(d.isoformat())} {d.year}: " + (describe(counts) or "no activity")
-        side = " left" if week > 38 else ""
-        cells.append(f'<i class="l{level}{side}{" now" if d == today else ""}" style="grid-column:{week + 2};grid-row:{row + 2}" data-tip="{e(tip)}"></i>')
-    week_days = "".join(f'<em style="grid-row:{r + 2}">{n}</em>' for r, n in ((0, "Mon"), (2, "Wed"), (4, "Fri")))
-    count = sum(sum(c.values()) for c in active.values())
-    stats = [(count, "activities this year"), (len(active), "active days"), (plan.streak(days, today), "current streak"), (longest_streak(active), "longest streak")]
-    tiles = "".join(f"<div><b>{v}</b><span>{label}</span></div>" for v, label in stats)
-    mix = "".join(f'<span class="mix"><b>{totals[k]}</b> {LABELS[k][totals[k] != 1]}</span>' for k in LABELS)
-    t = days.get(today.isoformat(), {})
-    return f'''<div class="card activity"><div class="activity-head"><div><h3>{e(title)}</h3><p>Today: {e(describe(t) or "nothing yet")}</p></div>
-      <div class="legend">Less<i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>More</div></div>
-      <div class="year-scroll" dir="rtl"><div class="year" dir="ltr" role="img" aria-label="{count} activities on {len(active)} days in the last year">{"".join(months)}{week_days}{"".join(cells)}</div></div>
-      <div class="activity-stats">{tiles}</div><div class="activity-mix">{mix}</div></div>'''
-
-
-def outline_html(p, every) -> str:
+def route_html(p, every) -> str:
+    """The plan from start to finish: one bar per phase, as wide as its share of the tasks and filled as far as it is done."""
     outline = json.loads(p["outline"]) if p.get("outline") else None
-    if not outline:
-        return ""
-    rows = ""
-    for n, phase in enumerate(outline["phases"]):
-        mine = [t for t in every if t["data"].get("phase") == n]
+    finished = sum(t["status"] != "todo" for t in every)
+    phases = [(x["title"], x["goal"], [t for t in every if t["data"].get("phase") == n]) for n, x in enumerate(outline["phases"])] if outline else [("The whole plan", "", every)]
+    parts = ""
+    for title, goal, mine in phases:
         done = sum(t["status"] != "todo" for t in mine)
         pct = 100 * done // len(mine) if mine else 0
-        rows += (f'<li class="phase{" done" if mine and done == len(mine) else ""}"><span class="phase-n">{n + 1}</span><div><b>{e(phase["title"])}</b><p>{e(phase["goal"])}</p>'
-                 f'<div class="phase-bar"><div class="track"><i class="blue" style="width:{pct}%"></i></div><u>{done} of {len(mine)} tasks</u></div></div></li>')
-    summary = f'<p class="approach">{e(outline["summary"])}</p>' if outline.get("summary") else ""
-    return f'<div class="card phases"><h3>How this plan gets you there</h3>{summary}<ol>{rows}</ol></div>'
+        parts += (f'<li style="flex-grow:{max(1, len(mine))}"><div class="track"><i style="width:{pct}%"></i></div>'
+                  f'<div class="route-name"><b>{e(title)}</b><span>{done} of {len(mine)}</span></div><p>{e(goal)}</p></li>')
+    return (f'<section class="card route" aria-label="Your progress through the plan"><ol>{parts}</ol>'
+            f'<div class="route-total"><b>{100 * finished // len(every) if every else 0}%</b><span>{finished} of {len(every)} tasks</span></div></section>')
 
 
-def revision_html() -> str:
+def week_html(p, every, today: dt.date) -> str:
+    """Monday to Sunday: how much was planned for each day, and how much of it is finished."""
+    monday = today - dt.timedelta(today.weekday())
+    days = []
+    for n in range(7):
+        d = monday + dt.timedelta(n)
+        mine = [t for t in every if (t["done_day"] or t["day"]) == d.isoformat()]
+        days.append((d, sum(t["minutes"] for t in mine), sum(t["minutes"] for t in mine if t["status"] != "todo")))
+    top = max([p["minutes"], *(planned for _, planned, _ in days)])
+    bars = "".join(f'<li{" class=now" if d == today else ""} title="{nice(d.isoformat())}: {done} of {planned} min"><span><i style="--h:{100 * planned // top}%;--f:{100 * done // planned if planned else 0}%"></i></span><small>{d:%a}</small></li>'
+                   for d, planned, done in days)
+    streak = plan.streak(plan.daily(), today)
+    total, done = sum(x[1] for x in days), sum(x[2] for x in days)
+    return (f'<section class="card"><div class="card-top"><h2>This week</h2><span class="muted small">{streak} day streak</span></div>'
+            f'<ul class="week">{bars}</ul><p class="muted small">{done} of {total} min finished</p></section>')
+
+
+def revision_html(limit: int = 5) -> str:
+    """Solved problems that are due another go, and unsolved ones like those solved last. At most `limit` of each."""
+    def rows(items):
+        return '<ul class="rows">' + "".join(f'<li><div><b>{e(title)}</b><small>{e(note)}</small></div>{action}</li>' for title, note, action in items) + "</ul>"
+
     out = ""
-    due = plan.due_for_revision()
+    due = plan.due_for_revision(limit=limit)
     if due:
-        rows = "".join(f'<div class="task"><div class="task-main"><span>{e(d["title"])}</span><i>{e(d["topic"])} · last solved {d["days"]} days ago</i></div>'
-                       f'<div class="task-actions">{link("Solve again", "retry", d["id"])}</div></div>' for d in due)
-        out += f'<div class="card tasks"><h3>Due for revision</h3>{rows}</div>'
-    for group in bank.similar():
-        rows = "".join(f'<div class="task"><div class="task-main"><span>{e(s["title"])}</span><i>{e(s["difficulty"])}</i></div>'
-                       f'<div class="task-actions">{link("Solve", "solve", s["slug"])}</div></div>' for s in group["problems"])
-        out += f'<div class="card tasks"><h3>More {e(group["pattern"])}<small>because you solved {e(group["because"])}</small></h3>{rows}</div>'
-    return out
+        out += f'<section class="card"><div class="card-top"><h2>Due for revision</h2></div>{rows((d["title"], "Last solved %d days ago" % d["days"], link("Solve again", "retry", d["id"], "quiet")) for d in due)}</section>'
+    for group in bank.similar(limit=1, each=limit):
+        out += (f'<section class="card"><div class="card-top"><h2>More {e(group["pattern"])}</h2></div><p class="muted small">Because you solved {e(group["because"])}</p>'
+                f'{rows((s["title"], s["difficulty"], link("Solve", "solve", s["slug"], "quiet")) for s in group["problems"][:limit])}</section>')
+    return f'<div class="plan-again">{out}</div>' if out else ""
+
+
+def days_label(weekdays) -> str:
+    """Mon to Sat, or each day when they are not in a row."""
+    names, days = plan.WEEKDAYS, sorted(weekdays)
+    return f"{names[days[0]]} to {names[days[-1]]}" if len(days) > 2 and days[-1] - days[0] == len(days) - 1 else ", ".join(names[i] for i in days)
 
 
 def adjust_html(p) -> str:
@@ -154,117 +130,127 @@ def adjust_html(p) -> str:
     options = sorted(set(MINUTE_CHOICES + [p["minutes"]]))
     minutes = "".join(choice("radio", "new-minutes", m, minutes_label(m), m == p["minutes"]) for m in options)
     week = "".join(choice("checkbox", "weekday", d, d, i in p["weekdays"], "pf-day") for i, d in enumerate(plan.WEEKDAYS))
-    return f'''<details class="card adjust"><summary>Adjust this plan</summary><div class="plan-adjust" data-plan="{p["id"]}">
+    return f'''<section class="card adjust" id="plan_adjust" aria-label="Adjust this plan" hidden><div class="plan-adjust" data-plan="{p["id"]}">
       <div class="adjust-col"><label class="pf-label">Plan name<input class="pf-text" type="text" name="name" maxlength="80" value="{e(p["goal"])}"></label>
         <div class="pf-label">Time on a study day</div><div class="pf-chips">{minutes}</div>
         <div class="pf-label">Study days</div><div class="pf-week">{week}</div>
         <div><button type="button" class="primary pa-save" data-bridge="plan_bridge" data-act="update" data-key="">Save changes</button></div></div>
       <div class="adjust-col"><label class="pf-label">Or tell the AI what to change<textarea class="pf-text" name="change" maxlength="1500" placeholder="My interview moved to next month. Skip low-level design, and give me more graphs and dynamic programming."></textarea></label>
-        <div><button type="button" class="primary pa-ai" data-bridge="plan_bridge" data-act="adjust" data-key="">Rewrite the rest of my plan</button></div>
-        <p class="pf-hint">Tasks you have finished stay as they are.</p></div></div></details>'''
+        <div><button type="button" class="secondary pa-ai" data-bridge="plan_bridge" data-act="adjust" data-key="">Rewrite the rest of my plan</button></div>
+        <p class="pf-hint">Tasks you have finished stay as they are.</p></div></div></section>'''
 
 
-def stars(value: float) -> str:
-    """Five stars filled to the given value (drawn in CSS, so the half star is exact)."""
-    return f'<span class="stars" style="--v:{value / 5 * 100:g}%" role="img" aria-label="{value:g} out of 5"></span>'
+def rating_html(r) -> str:
+    return f'<span class="rating" role="img" aria-label="{r["stars"]:g} out of 5">{five(r["stars"])}<b>{r["stars"]:g}</b></span>'
 
 
-def rating_html(r, perf) -> str:
-    note = "" if r["reviewed"] else '<span class="muted small">from your problems only, not reviewed yet</span>'
-    return f'<div class="sprint-rating">{stars(r["stars"])}<u>{r["stars"]:g} / 5</u><span>{e(r["label"])}</span>{note}</div>'
-
-
-def review_html(n: int, s, perf, saved) -> str:
-    """The two reviewers, or the button that asks for them."""
+def review_ask(n: int, s, perf, saved) -> str:
+    """The button that asks the two reviewers, or says why it is not there. Nothing once their review is up to date."""
     if not perf["finished"]:
-        return '<p class="muted small sprint-hint">Finish a task and you can ask the Product Owner and the Engineering Lead to review this sprint.</p>'
-    done = sprints.state(s, dt.date.today()) == "done"
+        return '<p class="muted small">Finish a task and you can ask the Product Owner and the Engineering Lead to review this sprint.</p>'
     if not saved:
-        label = "Get the sprint review" if done else "Review my progress so far"
-        return (f'<div class="sprint-ask"><div>{button(label, "plan_bridge", "review", n, cls="primary")}</div>'
+        label = "Get the sprint review" if sprints.state(s, dt.date.today()) == "done" else "Review my progress so far"
+        return (f'<div class="sprint-ask">{button(label, "plan_bridge", "review", n, cls="secondary")}'
                 '<p class="muted small">An AI Product Owner and an AI Engineering Lead read what you did and rate the sprint. It takes about half a minute.</p></div>')
+    if saved["finished"] != perf["finished"]:
+        return f'<div class="sprint-ask">{button("Update the review", "plan_bridge", "review", n, cls="secondary")}<p class="muted small">You have done more since this review.</p></div>'
+    return ""
+
+
+def review_html(saved) -> str:
+    """What the two reviewers wrote."""
     cols = ""
     for key, (name, _) in sprints.REVIEWERS.items():
         r = saved["reviews"][key]
         block = "".join(
             f'<h5>{title}</h5><ul>{"".join(f"<li>{e(x)}</li>" for x in r[field])}</ul>'
             for title, field in (("What went well", "went_well"), ("What went wrong", "went_wrong"), ("How to improve", "improve")) if r[field])
-        cols += (f'<div class="reviewer"><div class="reviewer-head"><b>{e(name)}</b><span class="badge {"green" if r["score"] >= 4 else "amber" if r["score"] >= 2.5 else "red"}">{r["score"]:g} / 5</span></div>'
-                 f'<p class="reviewer-say">{e(r["summary"])}</p>{block}</div>')
-    stale = ""
-    if saved["finished"] != perf["finished"]:
-        stale = f'<p class="plan-note">You have done more since this review. {button("Update the review", "plan_bridge", "review", n, cls="ghost")}</p>'
-    return f'<div class="reviews">{cols}</div>{stale}'
+        cols += f'<div class="reviewer"><div class="reviewer-head"><b>{e(name)}</b><span>{r["score"]:g} out of 5</span></div><p class="reviewer-say">{e(r["summary"])}</p>{block}</div>'
+    return f'<div class="reviews">{cols}</div>'
 
 
-def sprint_html(s, saved, today: dt.date, now: bool) -> str:
-    """One sprint: its rating, counts, tasks and review. The one being worked on is open, the others fold away."""
+def now_html(s, saved) -> str:
+    """The sprint being worked on, in the side column: its dates, counts, rating and the way to a review."""
     perf = sprints.performance(s)
     r = sprints.rating(perf, saved["reviews"] if saved else None)
-    iso = today.isoformat()
-    state = sprints.state(s, today)
-    head = "Current sprint" if now else "Completed" if state == "done" else "Coming up"
-    facts = (f'<span><b>{perf["finished"]}</b> of {perf["tasks"]} tasks</span><span><b>{perf["solved"]}</b> of {perf["problems"]} problems solved</span>'
-             + (f'<span><b>{perf["struggled"]}</b> need revision</span>' if perf["struggled"] else "") + f'<span>{s["minutes"]} min</span>')
-    when = f'{nice(s["start"])} to {nice(s["end"])}'
-    body = (f'<div class="sprint-facts">{facts}</div>'
-            + "".join(task_html(t, True, iso) for t in s["tasks"])
-            + (review_html(s["n"], s, perf, saved) if state != "open" or now or perf["finished"] else ""))
-    top = (f'<div class="sprint-head"><div><div class="eyebrow">Sprint {s["n"]} · {head}</div><div class="sprint-title">{when}</div></div>'
-           f'{rating_html(r, perf) if perf["finished"] or state == "done" else ""}</div>')
-    if now:
-        return f'<div class="card sprint now tasks">{top}{body}</div>'
-    summary = (f'<summary><span><b>Sprint {s["n"]}</b> · {when}</span><i>{perf["finished"]} of {perf["tasks"]} tasks'
-               + (f' · {stars(r["stars"])} {r["stars"]:g}' if perf["finished"] else "") + "</i></summary>")
-    return f'<details class="card sprint tasks{" past" if state == "done" else ""}">{summary}{body}</details>'
+    facts = [("Tasks", f'{perf["finished"]} of {perf["tasks"]}'), ("Problems solved", f'{perf["solved"]} of {perf["problems"]}'), ("Need revision", perf["struggled"])]
+    if saved:
+        facts += [(sprints.REVIEWERS[k][0], f'{saved["reviews"][k]["score"]:g} out of 5') for k in sprints.REVIEWERS]
+    rated = f'<div class="sprint-rate">{rating_html(r)}<span class="muted small">{e(r["label"])}{"" if r["reviewed"] else ", from your problems only"}</span></div>' if perf["finished"] else ""
+    return (f'<section class="card sprint-now"><div class="card-top"><h2>Sprint {s["n"]}</h2><span class="muted small">Current sprint</span></div><p class="muted small">{nice(s["start"])} to {nice(s["end"])}</p>'
+            f'<dl>{"".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in facts)}</dl>{rated}{review_ask(s["n"], s, perf, saved)}</section>')
 
 
-def sheet_html(import_label: str, export: bool) -> str:
-    """Export the plan to an Excel sheet, or make one the plan (see api/sheet.py). The file is sent by ui/assets/bridge.js."""
-    down = '<a class="btn ghost" href="/plan/export.xlsx" download>Export to Excel</a>' if export else ""
-    return f'{down}<label class="btn ghost plan-import">{e(import_label)}<input type="file" accept=".xlsx" data-plan-import hidden></label>'
+def sprint_html(s, saved, today: dt.date) -> str:
+    """A finished or a coming sprint: one row of the list, which opens on its tasks and review."""
+    perf = sprints.performance(s)
+    r = sprints.rating(perf, saved["reviews"] if saved else None)
+    said = f'{rating_html(r)}<span>{e(r["label"])}{", reviewed" if r["reviewed"] else ""}</span>' if perf["finished"] else f'<span>{s["minutes"]} min planned</span>'
+    counts = f'{perf["solved"]} of {perf["problems"]} problems solved' + (f', {perf["struggled"]} need{"s" if perf["struggled"] == 1 else ""} revision' if perf["struggled"] else "") + f', {s["minutes"]} min'
+    return (f'<details class="sprint"><summary><b>Sprint {s["n"]}</b><span>{nice(s["start"])} to {nice(s["end"])}</span><span>{perf["finished"]} of {perf["tasks"]}</span><span class="sprint-said">{said}</span></summary>'
+            f'<div class="sprint-body"><p class="muted small">{counts}</p>{tasks_html(s["tasks"])}'
+            f'{review_ask(s["n"], s, perf, saved) if perf["finished"] or sprints.state(s, today) != "open" else ""}{review_html(saved) if saved else ""}</div></details>')
+
+
+def import_html() -> str:
+    """Make an Excel sheet the plan (see api/sheet.py). The file is sent by ui/assets/bridge.js."""
+    return '<label class="plan-import">Import from Excel<input type="file" accept=".xlsx" data-plan-import></label>'
+
+
+def today_html(every, now, today: dt.date) -> str:
+    """What to do now: today's open tasks and the ones finished today, then the rest of the sprint by day, then what was finished in it before today."""
+    iso, tomorrow = today.isoformat(), (today + dt.timedelta(1)).isoformat()
+    todo = [t for t in every if t["status"] == "todo"]
+    if not todo:
+        return f'<section class="card">{empty("You finished every task in this plan", "Adjust it to add more, or import a new one.")}</section>'
+    due, done = [t for t in todo if t["day"] <= iso], [t for t in every if t["status"] != "todo" and t["done_day"] == iso]
+    later = [t for t in now["tasks"] if t["status"] == "todo" and t["day"] > iso]
+    if due:
+        out = f'<div class="card-top"><h2>Today</h2><span class="muted small">{len(due)} left, {sum(t["minutes"] for t in due)} min</span></div>{tasks_html(due + done, True, iso)}'
+    else:
+        day = min(t["day"] for t in todo)
+        up, later = [t for t in todo if t["day"] == day], [t for t in later if t["day"] != day]
+        out = (f'<div class="card-top"><h2>Today</h2><span class="muted small">{"All done" if done else "Nothing planned"}</span></div>{tasks_html(done, today=iso) if done else ""}'
+               f'<h3>Next up, {"tomorrow" if day == tomorrow else nice(day)}</h3>{tasks_html(up, True)}')
+    for day in sorted({t["day"] for t in later}):
+        out += f'<h3>{"Tomorrow" if day == tomorrow else nice(day)}</h3>{tasks_html([t for t in later if t["day"] == day])}'
+    before = [t for t in now["tasks"] if t["status"] != "todo" and t["done_day"] != iso]
+    if before:
+        out += f'<details class="finished"><summary>{len(before)} finished earlier in this sprint</summary>{tasks_html(before)}</details>'
+    return f'<section class="card today">{out}</section>'
 
 
 def plan_html(today: dt.date, moved: int = 0) -> str:
     p = plan.current()
-    head = '<div class="page-head"><h1>Plan</h1><p>Your study plan, run as weekly sprints. Each sprint is rated on how you solved its problems and reviewed by an AI Product Owner and an AI Engineering Lead.</p></div>'
     if not p:
-        head = '<div class="page-head"><h1>Plan</h1><p>Weekly sprints with a review after each one.</p></div>'
-        return f'<div class="page">{head}<p class="plan-import-row">Already have a plan sheet? {sheet_html("Import from Excel", False)}</p></div>'
+        return f'<div class="page"><div class="page-head"><h1>Plan</h1><p>Weekly sprints with a review after each one.</p><div class="page-acts">{import_html()}</div></div></div>'
     every = plan.tasks()
-    iso = today.isoformat()
-    finished = sum(t["status"] != "todo" for t in every)
-    todo = [t for t in every if t["status"] == "todo"]
     end = max([t["day"] for t in every], default=p["target"])
     late = (dt.date.fromisoformat(end) - dt.date.fromisoformat(p["target"])).days
-    finish_note = f'<span class="badge amber">{late} day{"s" if late != 1 else ""} past your target date</span>' if late > 0 else '<span class="badge green">On track</span>'
-    streak = plan.streak(plan.daily(), today)
-    pct = 100 * finished // len(every) if every else 0
-    out = [head]
+    status = f'<span class="badge amber">{late} day{"s" if late != 1 else ""} past your target</span>' if late > 0 else '<span class="badge green">On track</span>'
+    role = json.loads(p["brief"]).get("role") if p.get("brief") else ""
+    finish = dt.date.fromisoformat(end)
+    line = ([e(role)] if role and role != p["goal"] else []) + [f'{minutes_label(p["minutes"])} a day, {days_label(p["weekdays"])}', f"finishes {finish.day} {finish:%b %Y}"]
+    menu = (f'<details class="plan-more"><summary>More</summary><div class="plan-menu"><a href="/plan/export.xlsx" download>Export to Excel</a>{import_html()}<small>An import replaces this plan.</small>'
+            f'{button("Delete this plan", "plan_bridge", "delete", p["id"], cls="danger", confirm="Click again to delete the plan")}</div></details>')
+    out = [f'<div class="page-head"><h1>{e(p["goal"])}</h1><p class="plan-line">{status}<span>{", ".join(line)}</span></p>'
+           f'<div class="page-acts"><button type="button" class="secondary" data-toggle="plan_adjust" aria-controls="plan_adjust" aria-expanded="false">Adjust</button>{menu}</div></div>']
     if moved:
-        out.append(f'<p class="plan-note">{moved} task{"s were" if moved != 1 else " was"} left from earlier days. I moved {"them" if moved != 1 else "it"} to today and shifted the rest of the plan.</p>')
-    out.append(f'''<div class="card hero"><div class="ring" style="--p:{pct}"><div><b>{pct}%</b><span>complete</span></div></div>
-      <div class="hero-main"><div class="eyebrow">Your plan</div><div class="hero-title">{e(p["goal"])}</div>
-        <div class="hero-meta">{finish_note}<span>{finished} of {len(every)} tasks</span><span>Finishes {nice(end)}</span><span>{p["minutes"]} min a day · {", ".join(plan.WEEKDAYS[i] for i in p["weekdays"])}</span></div></div>
-      <div class="hero-streak"><b>{streak}</b><span>day streak</span></div></div>''')
-    made = sprints.build(p, every)
-    saved = sprints.reviews()
-    now = next((x["n"] for x in made if sprints.state(x, today) != "done"), None)
-    if now is None:
-        out.append('<div class="card tasks"><p class="empty">You finished every task in this plan.</p></div>')
-    else:
-        out.append(sprint_html(next(x for x in made if x["n"] == now), saved.get(now), today, True))
-    out.append(revision_html())
-    out.append(outline_html(p, every))
-    closed = [x for x in made if sprints.state(x, today) == "done"]
-    if closed:
-        out.append('<div class="sprint-list"><h3>Finished sprints</h3>' + "".join(sprint_html(x, saved.get(x["n"]), today, False) for x in reversed(closed)) + "</div>")
-    later = [x for x in made if now is not None and x["n"] > now]
-    if later:
-        out.append('<div class="sprint-list"><h3>Coming up</h3>' + "".join(sprint_html(x, saved.get(x["n"]), today, False) for x in later[:8]) + (f'<p class="muted small">And {len(later) - 8} more sprints after these.</p>' if len(later) > 8 else "") + "</div>")
-    out.append(adjust_html(p))
-    out.append('<div class="plan-foot">' + sheet_html("Import from Excel (replaces this plan)", True) + button("Delete this plan", "plan_bridge", "delete", plan.current()["id"], cls="danger", confirm="Click again to delete the plan") + "</div>")
-    return f'<div class="page">{"".join(out)}</div>'
+        out.append(f'<p class="plan-note">{tasks_word(moved)} {"were" if moved != 1 else "was"} left from earlier days. I moved {"them" if moved != 1 else "it"} to today and shifted the rest of the plan.</p>')
+    out += [adjust_html(p), route_html(p, every)]
+    made, saved = sprints.build(p, every), sprints.reviews()
+    now = next((x for x in made if sprints.state(x, today) != "done"), None)
+    mine = saved.get(now["n"]) if now else None
+    wrote = f'<section class="card"><div class="card-top"><h2>Sprint {now["n"]} review</h2></div>{review_html(mine)}</section>' if mine else ""
+    out.append(f'<div class="plan-cols"><div class="plan-main">{today_html(every, now, today)}{wrote}{revision_html()}</div>'
+               f'<div class="plan-side">{week_html(p, every, today)}{now_html(now, mine) if now else ""}</div></div>')
+    rest = [x for x in made if not now or x["n"] < now["n"]] + [x for x in made if now and x["n"] > now["n"]][:8]
+    if rest:
+        more = len(made) - len(rest) - bool(now)
+        about = json.loads(p["outline"]).get("summary") if p.get("outline") else ""
+        out.append(f'<section class="sprint-list"><h2 class="section">{"Other sprints" if now else "Sprints"}</h2>{f"<p>{e(about)}</p>" if about else ""}<div class="sprints">{"".join(sprint_html(x, saved.get(x["n"]), today) for x in rest)}</div>'
+                   + (f'<p>And {more} more sprint{"s" if more != 1 else ""} after these.</p>' if more else "") + "</section>")
+    return f'<div class="page plan-page">{"".join(out)}</div>'
 
 
 def today_parts():
@@ -300,8 +286,8 @@ def form_html() -> str:
     def choice(kind, name, value, inner, checked, cls=""):
         return f'<label class="pf-choice {cls}"><input type="{kind}" name="{name}" value="{e(str(value))}"{" checked" if checked else ""}><span>{inner}</span></label>'
 
-    def step(n, title, body):
-        return f'<fieldset class="pf-step"><legend><em>{n}</em>{title}</legend>{body}</fieldset>'
+    def step(title, body):
+        return f'<fieldset class="pf-step"><legend>{title}</legend>{body}</fieldset>'
 
     roles = "".join(f'<button type="button" class="pf-fill" data-fill="{e(r)}">{e(r)}</button>' for r in ROLES)
     experience = "".join(choice("radio", "experience", x, e(x), False) for x in EXPERIENCE)
@@ -315,16 +301,16 @@ def form_html() -> str:
 
     notes = '<textarea class="pf-text" name="notes" maxlength="1500" aria-label="Anything the plan should know" placeholder="Weak spots, what went wrong in past interviews, topics you love or dread, a fixed interview date. The more you say, the better the plan."></textarea>'
     return f'''<div class="plan-form"><div class="pf-main">
-      {step(1, "Name and role", f"""
+      {step("Name and role", f"""
         <div class="pf-two"><label class="pf-label">Plan name<input class="pf-text" type="text" name="name" maxlength="80" placeholder="Road to SDE 2"></label>
         <label class="pf-label">Role you are preparing for<input class="pf-text" type="text" name="role" maxlength="120" placeholder="Type it, or pick one below"></label></div>
         <div class="pf-chips pf-fills">{roles}</div>""")}
-      {step(2, "Where are you today?", levels)}
-      {step(3, "How much time do you have?", f"""
+      {step("Where are you today?", f'<div class="pf-levels">{levels}</div>')}
+      {step("How much time do you have?", f"""
         <div class="pf-label">Until your interview</div><div class="pf-chips">{length}</div><label class="pf-custom" hidden><input class="pf-text" type="number" name="days" value="45" min="1" max="{plan.MAX_DAYS}"><span>days</span></label>
         <div class="pf-label">On a study day</div><div class="pf-chips">{minutes}</div>
         <div class="pf-label">Days you can study</div><div class="pf-week">{week}</div>""")}
-      <details class="card pf-more"><summary>More options</summary>
+      <details class="pf-more"><summary>More options</summary>
         <label class="pf-label">Companies you are targeting<input class="pf-text" type="text" name="companies" maxlength="200" placeholder="Atlassian, Uber, Razorpay"></label>
         <div class="pf-label">Your experience</div><div class="pf-chips">{experience}</div>
         <div class="pf-label">Anything the plan should know?</div>{notes}</details>

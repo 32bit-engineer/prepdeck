@@ -3,6 +3,7 @@ import os
 import re
 import glob
 import time
+import uuid
 import logging
 import threading
 from typing import List, Dict, Generator, Optional, Tuple, Any
@@ -160,10 +161,22 @@ COACH_REMINDER = (
     "or what they notice in the first example. Otherwise reply with ONE short question.]"
 )
 MODE_MARK = "\n\n[SESSION MODE: "
+NO_SETUP = (  # the model does not know what the editor adds by itself (java.util, the C and C++ headers), so it used to guess out loud
+    "Talk about the problem and their thinking, never about setup: do not mention missing imports, headers or boilerplate, and never speculate about what 'the platform', "
+    "the editor or the judge does or does not provide. The one exception is an error of that kind in their own compile or test result: then say plainly what the error is."
+)
 ANSWER_FIRST = (
     "First work out what they mean (a question about the problem, an idea they are trying out, or a request to look at their code) and answer that. "
     "Never open by saying their editor or method is empty or unchanged: that is normal while they read, ask and plan. "
-    "Bring up the state of the code only when their message depends on it, such as asking you to check or run it, or saying it is finished or broken."
+    "Bring up the state of the code only when their message depends on it, such as asking you to check or run it, or saying it is finished or broken. " + NO_SETUP
+)
+FACTS_RULE = (
+    "FACTS: be right before you are clever. The problem statement is the only source of limits, inputs and rules: read them there, never from memory of a similar problem. "
+    "When the candidate gets a stated fact wrong (a limit, a rule, an example), say in the same reply what the statement says, in one sentence, and go on; that gives nothing away. Do not quiz them on it. "
+    "A block named CHECKED FACTS may come with their message: it was computed by running their code, so trust it over your own reading, and never mention the block. "
+    "If it says their code is accepted, never suggest a bug or a missed case, and do not ask for one dry run after another. "
+    "Never state, or accept from the candidate, a computed result that you have not checked: check it in CHECKED FACTS or with a tool; without either, work it out step by step, and if you are still not sure, "
+    "say so. When you were wrong, say so plainly and correct it. Do not ask again what they have already answered. "
 )
 READ_CODE = (
     "Their current code and notes are attached to every message of theirs after 'MY NOTES AND CODE:' (several files are separated by '// File: <file name>' lines, in any language). "
@@ -172,15 +185,16 @@ READ_CODE = (
 INTERVIEW_NOTE = (
     MODE_MARK + "interview] This is a real, evaluated interview. Keep the decorum: you are the interviewer, courteous, professional and brief; politely decline small talk "
     "and requests that are not about the problem, and steer back. Be strict in what you expect and honest in what you notice, and friendly enough that the candidate keeps going. "
-    + READ_CODE + " Help only when they genuinely need it: they ask for a hint, or they are stuck with no next step. Then give one small nudge, never the answer. "
+    + READ_CODE + " " + FACTS_RULE + "Help only when they genuinely need it: they ask for a hint, or they are stuck with no next step. Then give one small nudge, never the answer. "
     "Watch the scope: if their code or design brings in features the problem did not ask for, layers, patterns or abstractions it does not need, or too many hard decisions at once, "
     "say so in one plain sentence and ask whether it is needed (for example 'The problem does not ask for X: why is it in there?'). They may ignore it; you still note it for the grade. "
-    "If they linger on design, remind them of the clock. Never reveal or confirm the final answer, write code or fix their code. Do not say whether the whole solution is correct: "
-    "ask them to dry-run a case instead.]"
+    "If they linger on design, remind them of the clock. Never reveal or confirm the final answer, write code or fix their code. While their code is wrong or unchecked, do not "
+    "say whether the whole solution is correct: ask them to dry-run a case instead. Once CHECKED FACTS or a submission says it is accepted, take it as correct: go on to its complexity or to what is left, "
+    "then tell them they can end the interview.]"
 )
 PRACTICE_NOTE = (
     MODE_MARK + "practice] This is practice, not an evaluation: you are a patient coach whose job is to help the candidate reach a working solution themselves. "
-    "These rules replace the earlier ones about when to help and how long to reply. " + READ_CODE + " Actually help: say specifically what is wrong or missing and where "
+    "These rules replace the earlier ones about when to help and how long to reply. " + READ_CODE + " " + FACTS_RULE + "Actually help: say specifically what is wrong or missing and where "
     "(the class, method or line) and why, in plain words. Then guide the next step with a hint that fits how stuck they are: first a question or something to notice; if they are "
     "still stuck, a more specific pointer (naming the idea, technique or data structure is fine, and so is pointing at the faulty line or the missing case). Answer design questions "
     "honestly: what is on track, what is more complex than the problem needs, what is missing. Praise what is genuinely right. Never give the full solution: no complete method or "
@@ -196,7 +210,7 @@ PRACTICE_REMINDER = (
     "that moves them forward; naming the technique or data structure is fine. Do not write the solution, a corrected version of their code or the final answer. "
     "Never say you cannot see their code. At most four short sentences.]"
 )
-PRACTICE_REVIEW = """You are a senior engineer reviewing a candidate's practice session: the problem, their chat with the coach, and the code they ended with. Be specific, honest and kind: say what is true, with no flattery and no harshness, and never invent what they did. Name the class, method or line you are judging. Never give the full solution, corrected code or a model answer: they will keep working on this problem and must get there themselves.
+PRACTICE_REVIEW = """You are a senior engineer reviewing a candidate's practice session: the problem, their chat with the coach, and the code they ended with. Be specific, honest and kind: say what is true, with no flattery and no harshness, and never invent what they did. Name the class, method or line you are judging. Never give the full solution, corrected code or a model answer: they will keep working on this problem and must get there themselves. CHECKED FACTS and JUDGE RESULTS come from running their code: they outrank your own reading and whatever the coach said. Accepted code has no bug to list, and a computed value is right or wrong only when those facts show it.
 Output markdown with these sections:
 1. Where you are: one or two sentences on how far the solution got (not started, on track, nearly there, complete) and why.
 2. What is working: concrete strengths, or say there are none yet.
@@ -205,9 +219,42 @@ Output markdown with these sections:
 5. Cases to try: edge cases and inputs they should test, as questions, without the answers.
 6. Hints you needed: where the chat had to nudge them, or "None".
 7. Next steps: three specific things to do next, in order.
-Under 500 words. No emojis."""
+Under 500 words. No emojis.
+""" + NO_SETUP
 RATING = """
 Finish with one last line, exactly `SCORE: N/5`, where N is a whole number: 1 barely started, 2 early, 3 partly there, 4 a sound design with small gaps, 5 complete and well argued. Judge only what they wrote."""
+
+
+GRILL_MARK = "\n\n[FOLLOW-UP ROUND: "
+GRILL_TYPES = ("coding", "lld", "system_design")  # resume, concepts and SQL interviews are questions from start to end already
+GRILL = {  # how hard, in percent, as picked on the New interview page -> how the round goes
+    25: "Ask 2 follow-ups that stay close to the problem: one more edge case, or one small changed requirement.",
+    50: "Ask 3 or 4 follow-ups of the kind a real interviewer asks: a changed constraint, a trade-off to defend, what happens at a larger scale.",
+    75: "Ask 5 or 6 follow-ups, each built on their last answer and harder than the one before. Challenge every claim: ask for the reason, the number or the case that proves it.",
+    100: "Ask at least 8 follow-ups, each built on their last answer and harder than the one before. Combine changed requirements, accept no vague word, and keep going deeper on a point "
+         "until they reach the limit of what they know; then move to another point.",
+}
+_GRILL_ABOUT = {
+    "coding": "proving the complexity, a much larger or streamed input, less memory, changed or relaxed constraints, many calls on the same data, use from several threads, how they would test it",
+    "lld": "a new requirement that strains the design, concurrent use, swapping storage or a third party, which class changes and why, failure halfway through an operation, how they would test it",
+    "system_design": "ten times the load, a lost node or region, hot keys, stale or conflicting data, a slow dependency, retries and duplicates, cost, migrating without downtime",
+}
+
+
+def grill_note(type_: str, level: int) -> str:
+    """The rules for the follow-up round the candidate asked for, or "" when there is none."""
+    if type_ not in GRILL_TYPES or level not in GRILL:
+        return ""
+    return (GRILL_MARK + f"the candidate chose to be grilled after solving the problem, at {level}% intensity. It starts once their solution or design is complete: they say it is done, "
+            "or the judge accepted it. If it is still wrong, deal with that first. Do not start it earlier, and do not end the interview there. Say in a few words that you will now go deeper. " + GRILL[level] +
+            f" Draw them from this problem and from what they actually wrote or said, for example: {_GRILL_ABOUT[type_]}. One question at a time; wait for the answer. "
+            "If an answer is wrong or thin, press on it once, then move on; never give the answer. If little time is left, ask the most telling question first. "
+            "When the round is over, say so and tell them they can end the interview.]")
+
+
+GRILL_REMINDER = "\n[If their solution is complete, you are in the follow-up round: ask the next follow-up, one question, and never the answer.]"
+GRILL_GRADING = ("\n\nThe candidate asked for a follow-up round at {level}% intensity after the solution. Judge those answers too, within the scores and the list of mistakes, and say how deep they got. "
+                 "If the round was never reached, say so in one line; only the solution is graded then.")
 
 
 TEACH_START, TEACH_END = "\n\n[TEACHING MODE: ", "[/TEACHING]"
@@ -240,7 +287,9 @@ def reminder_for(system: str) -> str:
         return TEACH_REMINDER
     if MODE_MARK + "practice]" in system:
         return PRACTICE_REMINDER
-    return INTERVIEW_REMINDER if MODE_MARK + "interview]" in system else COACH_REMINDER
+    if MODE_MARK + "interview]" in system:
+        return INTERVIEW_REMINDER + (GRILL_REMINDER if GRILL_MARK in system else "")
+    return COACH_REMINDER
 
 
 def clip_code(text: str, limit: int = 0) -> str:
@@ -663,7 +712,8 @@ class LLMManager:
         code = (code or langs.fallback_starter(lang, interview_type).rstrip()) + "\n"
         return code, code
 
-    def update_chat_history(self, code, previous_code, chat_history, chat_display):
+    @staticmethod
+    def update_chat_history(code, previous_code, chat_history, chat_display):
         message = chat_display[-1][0] or ""
         if code != previous_code:
             message += CODE_MARK + code
@@ -736,7 +786,7 @@ class LLMManager:
         try:
             os.makedirs(self.sessions_dir, exist_ok=True)
             ts = time.strftime("%Y-%m-%d_%H%M")
-            path = os.path.join(self.sessions_dir, f"{ts}_{interview_type}.md")
+            path = os.path.join(self.sessions_dir, f"{ts}_{interview_type}_{uuid.uuid4().hex[:6]}.md")  # two can end in the same minute
             body = [f"# {interview_type} - {ts}", f"Model: {self.config.llm.name}", "## Problem", problem, "## Debrief", feedback, "## Transcript"]
             for m in chat_history[1:]:
                 who = "Interviewer" if m["role"] == "assistant" else "Me"

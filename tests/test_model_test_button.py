@@ -70,3 +70,14 @@ def test_only_a_model_that_can_run_is_kept(monkeypatch):
     monkeypatch.setenv("SELF_HOST", "false")
     with pytest.raises(APIError, match="OpenAI key first"):
         models.check("openai:gpt")
+
+
+def test_the_tile_for_every_interview_shows_a_model_only_when_they_agree(tmp_path, monkeypatch):
+    from api import db
+    from resources.data import interview_types
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    for _, type_ in interview_types:
+        db.set_setting(f"model.{type_}", "ollama:a")
+    assert page.shared() == "ollama:a"
+    db.set_setting("model.coding", "ollama:b")
+    assert page.shared() is None

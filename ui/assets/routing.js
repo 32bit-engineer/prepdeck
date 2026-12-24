@@ -97,13 +97,21 @@
   // the selected entry stays in view in a low window, also when the level card takes room from the list or Admin joins it
   const inView = (a) => a?.scrollIntoView({ block: "nearest" });
   const low = new ResizeObserver(() => inView(document.querySelector(".side-pages a.selected")));
-  const light = (page) => links().forEach((a) => {
-    const on = a.dataset.page === page;
-    if (a.classList.contains("selected") === on) return;
-    a.classList.toggle("selected", on);
-    on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-    if (on && a.closest(".side-pages")) inView(a);
-  });
+  const light = (page) => {
+    if (document.body.dataset.page !== page) {  // the top bar says where this is
+      document.body.dataset.page = page;
+      const a = [...links()].find((x) => x.dataset.page === page && x.closest(".side-group"));
+      document.querySelector(".crumb span")?.replaceChildren(a?.closest(".side-group").querySelector("h2")?.textContent || "");
+      document.querySelector(".crumb b")?.replaceChildren(a?.title || "");
+    }
+    links().forEach((a) => {
+      const on = a.dataset.page === page;
+      if (a.classList.contains("selected") === on) return;
+      a.classList.toggle("selected", on);
+      on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+      if (on && a.closest(".side-pages")) inView(a);
+    });
+  };
   // the page a problem belongs to: an interview to Interview, practice to the page it was opened from, or Problems when it came from a link
   const lit = () => {
     if (val("session_mode") === "interview") return "interview";
@@ -114,7 +122,6 @@
   // pages with nothing for a guest: the server refuses their events (ui/account.py GUEST_EVENTS), so they are not asked for
   const LOCKED = {
     profile: "Your profile shows how ready you are, round by round.",
-    workspaces: "Workspaces are the project folders of the problems you solve in your own editor.",
     admin: "This page is for the people who run this site.",
   };
   const guest = () => document.documentElement.hasAttribute("data-guest");
@@ -131,7 +138,7 @@
   // a lesson starts at its title, wherever the roadmap was scrolled to
   document.addEventListener("click", (e) => { if (e.target.closest?.('[data-act="ladder"]')) window.scrollTo(0, 0); });
   // a row of tabs that goes on past its edge fades there
-  const TABS = ".segmented .wrap, .tabset, #ide .tab-wrapper";
+  const TABS = ".segmented .wrap, .choice .wrap, .tabset, #ide .tab-wrapper";
   const fade = (row) => {
     const more = row.scrollWidth - row.clientWidth > 2 ? (row.scrollLeft > 2 ? "start " : "") + (row.scrollLeft + row.clientWidth < row.scrollWidth - 2 ? "end" : "") : "";
     if ((row.dataset.more || "") !== more) row.dataset.more = more;
@@ -212,7 +219,7 @@
   window.addEventListener("popstate", show);
   window.addEventListener("hashchange", show);
   // A reload keeps you where you were. The page is in the URL; when the URL has none (a bare address, or a sign-in that dropped it) the last one is used.
-  const LAST = "lastPage", ACTIVE = "activeAttempt";
+  const LAST = "lastPage", ACTIVE = "activeAttempt", ENDED = "endedInterview";
   const attempt = sessionStorage.getItem(ACTIVE), query = new URLSearchParams(location.search);
   // What this page load should open: the problem of a link, or, after a reload, the one that was open (it is saved on the server as you work).
   const first = query.has("retry") || query.has("resume") ? location.href : location.hash === "#session" && attempt ? "/?resume=" + encodeURIComponent(attempt) : "";
@@ -223,7 +230,7 @@
     history.replaceState(null, "", location.pathname + "#session");
   } else if (location.search || location.hash === "#session" || !location.hash) {
     const who = ["", "#profile"].includes(location.hash) && query.get("profile");  // a shared profile: the name is part of the address
-    history.replaceState(null, "", who ? `${location.pathname}?profile=${encodeURIComponent(who)}#profile` : location.pathname + (location.hash === "#session" ? "#interview" : location.hash || (last && last !== "#session" ? last : "")));
+    history.replaceState(null, "", who ? `${location.pathname}?profile=${encodeURIComponent(who)}#profile` : location.pathname + (location.hash === "#session" ? (sessionStorage.getItem(ENDED) ? "#history" : "#interview") : location.hash || (last && last !== "#session" ? last : "")));
   }
   const keepPage = () => { if (location.hash !== "#session") sessionStorage.setItem(LAST, location.hash); };
   window.addEventListener("hashchange", keepPage);
@@ -256,9 +263,14 @@
   };
   setInterval(() => {
     const s = val("session_state"), id = val("attempt_ref");
+    if (s === "starting") sessionStorage.removeItem(ENDED);  // a reload now belongs to the new interview, not to the one before it
     if (s === "active" && opening && location.hash !== "#session") opening = null;  // it opened after you had left
-    if (s === "active" && id) { if (id !== told) tabsOf.postMessage((told = id)); sessionStorage.setItem(ACTIVE, id); sawActive = true; }
-    else if (sawActive && (s === "finished" || s === "")) { sessionStorage.removeItem(ACTIVE); sawActive = false; }
+    if (s === "active" && id) { if (id !== told) tabsOf.postMessage((told = id)); sessionStorage.setItem(ACTIVE, id); sessionStorage.removeItem(ENDED); sawActive = true; }
+    else if (sawActive && ["grading", "finished", ""].includes(s)) {
+      if (s && val("session_mode") === "interview") sessionStorage.setItem(ENDED, id);  // a reload leads to its feedback; if grading fails it is active again
+      sessionStorage.removeItem(ACTIVE);
+      sawActive = false;
+    }
   }, 500);
   // An interview takes over the screen (no sidebar) until it is ended; a practice problem is just a page, so the page it was opened from stays lit.
   setInterval(() => {

@@ -26,11 +26,10 @@ def test_plain_code_is_one_file_named_after_its_public_class():
     assert runner.split_files("class Solution { }")[0][0] == "Solution.java"
 
 
-def test_bundle_splits_into_files_and_joins_back():
+def test_bundle_splits_into_files():
     files = runner.split_files(BUNDLE)
     assert [n for n, _ in files] == ["Counter.java", "Main.java"]
     assert "private int n" in files[0][1] and "Counter c" not in files[0][1]
-    assert runner.split_files(runner.join_files(files)) == files
 
 
 def test_text_before_the_first_marker_is_its_own_file():

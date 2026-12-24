@@ -15,10 +15,7 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-bridge]");
   if (!b) return;
   if (b.tagName === "A") { if (!fresh(e)) return; e.preventDefault(); }
-  // the pressed topic or saved item is marked at once; the server's answer (a moment later) draws the same mark
-  const list = b.matches(".learn-menu button, .saved-row .open") && b.closest(".learn-menu, .saved-list");
-  if (list) { list.querySelectorAll("[aria-current]").forEach((x) => x.removeAttribute("aria-current")); b.setAttribute("aria-current", "true"); }
-  if (b.dataset.bridge === "learn_bridge") return goTopic(b.dataset.key);
+  if (b.dataset.bridge === "learn_bridge") { location.hash = "#learn/" + b.dataset.key; return; }  // a topic has an address (reader.js)
   // only a running interview is worth a warning: a practice problem is autosaved and replaced freely
   const running = ["starting", "active", "grading"].includes(document.querySelector("#session_state textarea")?.value) && document.querySelector("#session_mode textarea")?.value !== "practice";
   const ask = b.dataset.confirm || (running && b.dataset.guard);
@@ -52,50 +49,8 @@ function post(bridge, act, key, go, first) {
     location.hash = go;
     whenOpen(() => box() && document.getElementById(bridge + "_go"), send);
   } else return false;
-  if (LISTS[bridge] && innerWidth <= 900) act === "open" ? leaveList(bridge) : backToList(bridge);
   return true;
 }
-
-// On a narrow screen what opens takes the place of the list; going back shows the list where it was left.
-const LISTS = { learn_bridge: ".learn-menu", saved_bridge: ".saved-list" }, listAt = {};
-const listShown = (bridge) => document.querySelector(LISTS[bridge])?.checkVisibility();
-function leaveList(bridge) {
-  if (listShown(bridge)) listAt[bridge] = scrollY;
-  scrollTo(0, 0);
-}
-function backToList(bridge) {
-  let tries = 100;
-  const t = setInterval(() => {
-    if (!listShown(bridge) && --tries) return;
-    clearInterval(t);
-    if (tries) scrollTo(0, listAt[bridge] || 0);
-  }, 30);
-}
-
-// Learn: the open topic is part of the address (#learn/solid/open-closed), so Back, a reload and a link lead to it.
-let topic = "", onLearn = false, groups = [];  // the topic on screen or asked for; Learn is the page on screen; which groups were open in the list
-function goTopic(key) {
-  if (key) {
-    const list = location.hash === "#learn", again = location.hash === "#learn/" + key;
-    if (again) topic = "";  // Try again
-    else location.hash = "#learn/" + key;
-    if (list) { history.replaceState({ list: true }, ""); groups = [...document.querySelectorAll(".learn-menu details")].map((d) => d.open); }
-  } else if (history.state?.list) return history.back();
-  else history.replaceState(null, "", "#learn");
-  followTopic();
-}
-function followTopic() {
-  const [page, ...rest] = location.hash.slice(1).split("/"), key = rest.join("/"), was = onLearn;
-  onLearn = page === "learn";
-  if (!onLearn || key === topic) return;
-  topic = key;
-  const send = () => { if (key === topic) post("learn_bridge", key ? "open" : "home", key); };
-  if (was) return send();
-  window.cover?.(() => location.hash !== "#learn" + (key && "/" + key) || document.querySelector(key ? `.topic-open[data-topic="${CSS.escape(key)}"]` : ".learn-next"), { now: true });
-  whenOpen(() => document.querySelector("#learn_bridge textarea") && document.getElementById("learn_bridge_go"), send);  // after the page's own refresh, which would draw over it
-}
-addEventListener("popstate", followTopic);
-addEventListener("hashchange", followTopic);
 
 // Runs `then` once `there()` is true and the server has answered what that page asked for (busy.js says app:idle); 2.5 s after it appears at the latest.
 function whenOpen(there, then) {
@@ -108,6 +63,23 @@ function whenOpen(there, then) {
   }, 100);
   document.addEventListener("app:idle", idle);
 }
+
+// Plan: "Adjust" shows its form under the header, and "More" is a menu that closes when you click elsewhere or press Escape.
+document.addEventListener("click", (e) => {
+  const b = e.target.closest?.("[data-toggle]");
+  if (b) {
+    const box = document.getElementById(b.dataset.toggle);
+    box.hidden = !box.hidden;
+    b.setAttribute("aria-expanded", String(!box.hidden));
+    if (!box.hidden) box.querySelector("input")?.focus();
+  }
+  const menu = document.querySelector(".plan-more[open]");
+  if (menu && !menu.contains(e.target)) menu.open = false;
+});
+document.addEventListener("keydown", (e) => {
+  const menu = e.key === "Escape" && document.querySelector(".plan-more[open]");
+  if (menu) { menu.open = false; menu.querySelector("summary").focus(); }
+});
 
 // Plan > Import from Excel: the chosen sheet is sent as it is (a content type a form cannot send, so another site cannot post one),
 // and the Plan page then redraws and reports through the usual bridge.
@@ -141,7 +113,7 @@ function remember(bridge, act, key) {
   }
 }
 window.reopenViews = () => {
-  followTopic();
+  window.followReading();
   const todo = VIEWS.map(([view, bridge]) => [bridge, JSON.parse(sessionStorage.getItem("view:" + view) || "null")]).filter(([, v]) => v);
   if (!todo.length) return;
   // one after another: two views may share a bridge
@@ -292,48 +264,3 @@ document.addEventListener("click", (e) => { if (e.target.closest?.("[data-retry]
 
 // Models: a name that is cut off shows in full on hover.
 document.addEventListener("mouseover", (e) => { if (e.target.matches?.(".role-card input")) e.target.title = e.target.value; });
-
-// Learn: the search box filters the topic list as you type; a group with a match opens.
-const filterTopics = (nav) => {
-  const q = document.querySelector("#learn_search input").value.trim().toLowerCase();
-  let any = false;
-  nav.querySelectorAll("details").forEach((d) => {
-    let hit = false;
-    d.querySelectorAll("button").forEach((b) => { b.hidden = !!q && !b.textContent.toLowerCase().includes(q); hit ||= !b.hidden; });
-    d.hidden = !hit; any ||= hit;
-    if (q) d.open = hit; else if (!d.querySelector("[aria-current]")) d.open = false;
-  });
-  nav.querySelector(".none").hidden = any;
-};
-document.addEventListener("input", (e) => { if (e.target.matches?.("#learn_search input")) filterTopics(document.querySelector(".learn-menu")); });
-new MutationObserver(() => {  // the server drew the list again: the words are still in the box
-  const nav = document.querySelector(".learn-menu:not([data-ready])");
-  if (!nav) return;
-  nav.dataset.ready = "1";
-  if (!nav.querySelector("[aria-current]")) nav.querySelectorAll("details").forEach((d, i) => { d.open = !!groups[i]; });
-  if (document.querySelector("#learn_search input")?.value.trim()) filterTopics(nav);
-}).observe(document.documentElement, { childList: true, subtree: true });
-
-// Someone on the keyboard keeps their place: when the control they used goes away, focus moves to the page's title,
-// and back to that control once it is on screen again (Edit profile and Cancel, a topic and Back).
-(() => {
-  const gone = [], shown = (el) => el.isConnected && el.checkVisibility({ visibilityProperty: true });
-  let keys = false, last = null;
-  const check = () => {
-    if (!keys || !last || document.activeElement !== document.body || document.querySelector("dialog[open]") || shown(last)) return;
-    let to = null;
-    while (gone.length && !to) { const el = gone.pop(); if (shown(el)) to = el; }
-    if (!to) {
-      to = [...document.querySelectorAll(".gradio-container :is(h1, h2)")].find((h) => shown(h) && !h.closest("nav, dialog"));
-      gone.push(last);
-      if (to) to.tabIndex = -1;
-    }
-    last = to;
-    to?.focus();
-  };
-  const soon = () => [150, 600, 1500].forEach((ms) => setTimeout(check, ms));
-  addEventListener("keydown", (e) => { keys = true; if (e.key === "Enter" || e.key === " ") soon(); }, true);
-  addEventListener("pointerdown", () => { keys = false; }, true);
-  addEventListener("focusin", (e) => { last = e.target; });
-  addEventListener("popstate", soon);
-})();

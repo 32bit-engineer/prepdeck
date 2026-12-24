@@ -14,6 +14,7 @@ from typing import Any, Dict, List
 import defusedxml  # noqa: F401  (openpyxl only guards against XML bombs when this is installed)
 from openpyxl import Workbook, load_workbook
 from openpyxl.styles import Font
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
@@ -184,7 +185,7 @@ async def import_route(request) -> JSONResponse:
         made = parse(await request.body(), dt.date.today())
     except ValueError as err:
         return JSONResponse({"error": str(err)}, 400)
-    plan.install(made["brief"], made["outline"], made["queue"], made["dates"], made["target"])
+    await run_in_threadpool(plan.install, made["brief"], made["outline"], made["queue"], made["dates"], made["target"])
     return JSONResponse({"tasks": len(made["queue"])})
 
 

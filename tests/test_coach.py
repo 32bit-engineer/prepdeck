@@ -107,6 +107,12 @@ def test_both_modes_tell_the_model_where_the_code_is():
         assert "MY NOTES AND CODE" in note and "never say you cannot see their code" in note
 
 
+def test_nobody_talks_about_imports_or_what_the_platform_supports():
+    on = llm_mod.with_teaching(coding.with_mode(history(system="Rules."), "practice"), True)[0]["content"]
+    for text in (INTERVIEW_NOTE, PRACTICE_NOTE, reminder_for("x" + INTERVIEW_NOTE), reminder_for("x" + PRACTICE_NOTE), reminder_for(on), llm_mod.PRACTICE_REVIEW):
+        assert text.count(llm_mod.NO_SETUP) == 1
+
+
 def test_mode_is_set_once_and_survives_the_language_note():
     base = history(system="Rules.\n\nPROBLEM:\nMovies")
     practice = coding.with_mode(base, "practice")

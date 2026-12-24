@@ -127,9 +127,8 @@
     const host = document.getElementById("post_monaco");
     if (!host || !box()) return;
     if (!shell().getClientRects().length) {  // closed: it opens on the text next time, not the preview
-      if (!shell().classList.contains("previewing")) return;
-      shell().classList.remove("previewing");
-      document.querySelector("#md_bar [data-md=preview]")?.setAttribute("aria-pressed", "false");
+      const eye = document.querySelector("#md_bar [data-md=preview][aria-pressed=true]");
+      if (eye) { shell().classList.remove("previewing"); eye.setAttribute("aria-pressed", "false"); }
       return;
     }
     shell().setAttribute("role", "dialog");
@@ -138,17 +137,17 @@
       if (!window.monaco?.editor) return;  // loaded by the code editor, which also defines the two themes
       // gradio wraps HTML in .prose, whose span colour rule wipes out Monaco's colours
       for (let n = host; n; n = n.parentElement) n.classList.remove("prose");
-      shell().classList.add("has-monaco");
       last = box().value;
       editor = window.monaco.editor.create(host, {
         value: last, language: "markdown", theme: document.documentElement.dataset.theme === "light" ? "quietLight" : "quiet",
-        automaticLayout: true, wordWrap: "on", minimap: { enabled: false }, fontSize: 14, lineHeight: 22, scrollBeyondLastLine: false,
+        automaticLayout: true, wordWrap: "on", minimap: { enabled: false }, overviewRulerLanes: 0, overviewRulerBorder: false, hideCursorInOverviewRuler: true, fontSize: 14, lineHeight: 22, scrollBeyondLastLine: false,
         quickSuggestions: false, wordBasedSuggestions: "off", padding: { top: 10 }, fixedOverflowWidgets: true,
-        fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace', ariaLabel: "Your post",
+        fontFamily: '"IBM Plex Mono", ui-monospace, Menlo, monospace', ariaLabel: "Your post",
       });
       editor.onDidChangeModelContent(() => { last = editor.getValue(); push(box(), last); });
       return;
     }
+    shell().classList.add("has-monaco");  // gradio writes the class list anew each time it opens
     if (box().value !== last) { last = box().value; editor.setValue(last); }  // the server filled or cleared it
   }, 200);
 })();

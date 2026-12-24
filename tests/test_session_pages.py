@@ -82,7 +82,7 @@ def test_a_reloaded_interview_goes_on_with_its_own_clock_and_a_closed_one_become
     now = coding.running_interview(second)
     assert (now["minutes"], now["planned"], now["index"]) == (30, 2, 2) and 590 < now["deadline"] - time.time() <= 600
     assert f"resume={second}" in coding.unfinished_html() and "minutes left" in coding.unfinished_html()
-    assert coding.running_interview(db.add_attempt(pid, "main")) == {"minutes": 0}  # an interview without a clock
+    assert coding.running_interview(db.add_attempt(pid, "main")) == {"minutes": 0, "grill": 0}  # an interview without a clock
     assert coding.running_interview(db.add_attempt(pid, "main", mode="practice")) is None and coding.running_interview(None) is None and ctx
     db.set_deadline(iid, time.time() - 3600)
     assert coding.running_interview(second) is None  # time ran out while the page was closed

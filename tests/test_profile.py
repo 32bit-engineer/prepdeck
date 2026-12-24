@@ -12,8 +12,7 @@ def two_users(tmp_path, monkeypatch):
     monkeypatch.delenv("DB_PATH", raising=False)
     monkeypatch.setattr(db, "DATA", tmp_path)
     for uid, name in ((1, "alice1"), (2, "bob2")):
-        db.execute("INSERT INTO users (id, email, pw_hash, verified, created, username) VALUES (?,?,'x',1,?,?)",
-                   uid, f"u{uid}@x.co", time.time(), name, shared=True)
+        assert db.execute("INSERT INTO users (email, pw_hash, verified, created, username) VALUES (?,'x',1,?,?)", f"u{uid}@x.co", time.time(), name, shared=True) == uid
     token = users.current.set(1)
     yield
     users.current.reset(token)
@@ -162,3 +161,11 @@ def test_the_admin_account_comes_from_the_settings(posts, monkeypatch, caplog):
         auth.login("boss@x.co", "Quite-a-long-one-1")
     with pytest.raises(auth.AuthError):
         auth.refresh(old["refresh_token"])  # every device that used the old password is signed out
+
+
+def test_the_year_of_activity_is_yours_and_counts_today():
+    import datetime as dt
+    submit(1, "Two Sum", "two-sum", "Accepted 3/3")
+    mine = profile.page("alice1")
+    assert "1 active day in the last year" in mine and mine.count("<i data-n=") == 52 * 7 + dt.date.today().weekday() + 1 and mine.count('data-n="0"') == mine.count("<i data-n=") - 1
+    assert "active day" not in profile.page("bob2") and "Streak" not in profile.page("bob2")

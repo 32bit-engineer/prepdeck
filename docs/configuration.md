@@ -4,6 +4,7 @@ All settings live in one file, `.env`. It is created from [`.env.example`](../.e
 
 - [Models](#models)
 - [Accounts and sign-in](#accounts-and-sign-in)
+- [Database](#database)
 - [Resume](#resume)
 - [Voice interviews](#voice-interviews)
 - [Limits and timeouts](#limits-and-timeouts)
@@ -65,7 +66,6 @@ Reasoning models spend output tokens before they answer, and those tokens cost m
 | `MEMO_MAX_CHARS` | 1500 | Size of the memo of older turns. |
 | `CODE_LIMIT_CHARS` | 24000 | The most of the candidate's code sent with a message. Longer code is cut in the middle, and the model is told. |
 | `RESUME_MAX_CHARS` | 6000 | Resume text is cut to this and sent once per session. |
-| `REMOTE_IDE` | off | On a Mac the IDE tab opens VS Code or IntelliJ itself. On a server (Linux, a container) it cannot reach your screen, so the tab offers **Download project** (a zip to open on your computer) and **Upload it back** (your folder, zipped, to bring the code back). `1` forces that on a Mac too. |
 | `SKIP_LLM_TEST` | 0 | `1` skips the tiny health check at startup. |
 | `DEMO_WORD_LIMIT` | off | For example `60` forces very short replies. |
 
@@ -98,6 +98,55 @@ Gmail needs the full address as `SMTP_USER` and a 16-character App Password (the
 
 **The admin account.** Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` (12 characters or more) in `.env` and restart. The account is created for you, needs no email confirmation, and gets an **Admin** page: every user, what each one practised and submitted, and editing or deleting of community solutions. It never shows chats, code, resumes or API keys. The password in `.env` always wins: change it, restart, and every device that used the old one is signed out. `ADMIN_EMAILS` makes accounts that signed up normally admins too.
 
+## Database
+
+Without any setting the data is in SQLite files under `data/`, and there is nothing to run. To keep it on a database server instead, give the app an empty database of its own and set one of these in `.env`:
+
+```text
+DATABASE_URL=postgresql://user:password@host:5432/name     # PostgreSQL, also Supabase
+DATABASE_URL=mysql://user:password@host:3306/name          # MySQL or MariaDB
+```
+
+Nothing else needs running: the app makes its tables, and the admin account of `.env`, when it starts. It does not make the database or its user, so make those first. A new install should have `DATABASE_URL` in `.env` before the first start (`cp .env.example .env`, edit, then `./start.sh`): `start.sh` makes `.env` and starts the app in one go, and what is signed up before that stays in SQLite.
+
+```sql
+-- PostgreSQL
+CREATE USER prepdeck WITH PASSWORD 'choose-one';
+CREATE DATABASE prepdeck OWNER prepdeck;
+
+-- MySQL or MariaDB
+CREATE DATABASE prepdeck CHARACTER SET utf8mb4;
+CREATE USER 'prepdeck'@'%' IDENTIFIED BY 'choose-one';
+GRANT ALL ON prepdeck.* TO 'prepdeck'@'%';
+```
+
+On PostgreSQL 15 and later, `GRANT ALL PRIVILEGES ON DATABASE` is not enough for a user who does not own the database: the app stops with "permission denied for schema public". Make the user the owner, as above, or run `GRANT ALL ON SCHEMA public TO prepdeck;` in that database. On a hosted service the user you are given can usually do this already.
+
+Write special characters in the password as `%XX` (`@` is `%40`, `#` is `%23`). With Docker, `localhost` means your machine, as it does for `LLM_URL`, and no database container comes with the app: give it a server that is running. Tested with PostgreSQL 17, MySQL 8.4 and MariaDB 11.4. MySQL before 8.0.17 does not work. SQL Server, Oracle and other databases are not supported.
+
+### Move your data from SQLite
+
+This is off unless you switch it on.
+
+1. Stop the app, so nothing is written during the copy.
+2. Set `DATABASE_URL` and `DB_MIGRATE=1` in `.env`.
+3. Start the app. A line that starts with `[migration]` in the log says how many rows were copied. To copy without starting the app, run `python -m api.migrate`.
+4. Take `DB_MIGRATE=1` out again. If you forget, nothing happens: a finished copy is not repeated.
+
+- **All or nothing.** The rows of every table are counted afterwards. If anything goes wrong nothing is copied, and the app stops with the reason.
+- **The SQLite files are only read.** To go back, take out `DATABASE_URL` and restart. What was written on the server in the meantime stays there.
+- **Only into an unused database.** The copy stops when somebody has already signed up or worked there. Having started the app on it before is fine.
+- **Everybody stays signed in**, and ids and links stay the same.
+
+### Good to know
+
+- **`data/` is still needed.** The problem bank and the work of visitors without an account (kept for a day) stay on the app's own disk.
+- **Encryption.** When the database is on another machine, add `?sslmode=require` for PostgreSQL, or `?ssl-mode=REQUIRED` for MySQL. To also check who is at the other end, use `?sslmode=verify-full&sslrootcert=/path/ca.pem` or `?ssl-mode=VERIFY_IDENTITY&ssl-ca=/path/ca.pem`.
+- **Supabase.** Copy the address of the session pooler or the transaction pooler (**Connect** in the project). The direct address needs IPv6. The app's tables are closed to Supabase's public web API.
+- **Distance.** A page asks the database several things in a row, so keep both in the same region.
+- **Backups** are the server's job then (`pg_dump`, `mysqldump`, or your provider's own).
+- **Still one copy of the app.** Sign-in limits and running interviews are kept in its memory.
+
 ## Resume
 
 **Resume grill.** Put your resume (PDF, `.md` or `.txt`) in the `resume/` folder (the first file is used), upload it in the app, or set `RESUME_PATH`. The resume is sent once and condensed into a short list of claims that the interviewer works through. It leaves your machine only in that one request to your chosen model.
@@ -113,6 +162,8 @@ Open an interview (or a practice problem) and press **Talk to the interviewer** 
 | Chat model | Any. It checks your code when the voice asks it to. | Any, including Claude and local models |
 | Speech cost for 45 minutes | About $1 to $2.40, by provider, when 15 of them are silent | Free with the browser or your own server, otherwise about $0.15 to $0.30 |
 
+These costs, and the ones the app shows, are estimates from the providers' public price lists. What you actually pay may differ: your provider sets the price and bills you.
+
 - **Free keys:** a key on a provider's free plan works in Budget too, within that provider's own daily limits. Google, for one, may use what is said on a key without billing to improve its products, so leave out private details.
 - **Silence:** after 20 seconds without a word a live session is paused, and it comes back when you speak. Gemini, Grok and `LIVE_URL` servers are disconnected meanwhile; OpenAI goes on standby, at $0.02 instead of $0.05 a minute.
 
@@ -121,6 +172,7 @@ Open an interview (or a practice problem) and press **Talk to the interviewer** 
 - **"May not use this model":** keys can be limited to some models. Allow the speech model in the provider's project settings, or pick another provider.
 - **Your own server, from the page:** choose *Your own server* and give its address, for example `http://localhost:8000/v1`. Your browser talks to it directly, so the server has to allow this site (CORS).
 - **Your own server, for the whole app:** set `STT_*`, `TTS_*` or `LIVE_*` in `.env`. Used only with `SELF_HOST=true`.
+- **Claude as the interviewer:** works with Budget. Claude has no speech service of its own, so the listening and the voice come from another provider's key, your own server or the browser. With only a Claude key you get problems, test cases, typed chat and grading; Talk opens a chooser and starts once a speech provider with a key (or your own server, or the browser) is picked there.
 - Chrome's own speech recognition sends your audio to Google.
 - The interviewer follows your editor, test results and diagram as text. It never sees your screen or camera.
 - A microphone needs `https://` or `localhost`. API keys and the interviewer's instructions stay on the server; the browser never receives them.
@@ -153,7 +205,7 @@ None of this is in the repository. It is created on first start and is listed in
 | What | Where | Created by |
 | --- | --- | --- |
 | Settings | `.env` | copied from `.env.example` |
-| Accounts, history, plans, scores, workspaces | `data/*.db`, `data/users/`, `data/workspaces/` | the app, when first needed (empty databases and the login secret are generated) |
+| Accounts, history, plans, scores | `data/*.db`, `data/users/`, or the server in `DATABASE_URL` | the app, when first needed (empty databases and the login secret are generated) |
 | Problem bank (about 2,600 problems with test cases) | `data/problem_bank.db` | downloaded and built automatically, see below |
 | Interview transcripts | `sessions/` | the app, after each finished interview (only with `SELF_HOST=true`) |
 | Logs | `logs/app.log` | `start.sh` |
@@ -163,7 +215,7 @@ None of this is in the repository. It is created on first start and is listed in
 
 The problems come from the public [LeetCodeDataset](https://huggingface.co/datasets/newfacade/LeetCodeDataset) on Hugging Face (`api/bank.py` shows how they are converted). On first start the app downloads it (about 100 MB, once) and builds `data/problem_bank.db` in the background.
 
-- The app is usable straight away. The **Problems** tab shows the progress and fills in by itself. `[problem bank] ...` lines in the log show it too.
-- **No internet at first start?** The Problems tab says so. Connect, then click **Try again** (or restart). A half-finished download resumes file by file.
+- The app is usable straight away. The **Problems** page shows the progress and fills in by itself. `[problem bank] ...` lines in the log show it too.
+- **No internet at first start?** The Problems page says so. Connect, then click **Try again** (or restart). A half-finished download resumes file by file.
 - **Prefer to do it yourself?** Put `BANK_AUTO_DOWNLOAD=0` in `.env`, then run `python -m api.bank --download` once. Offline: copy `LeetCodeDataset-train.jsonl` and `LeetCodeDataset-test.jsonl` into a folder and run `python -m api.bank <folder>`.
 - To rebuild it, delete `data/problem_bank.db` and start the app.

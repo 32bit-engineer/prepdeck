@@ -15,9 +15,8 @@ from pygments.util import ClassNotFound
 from api import db, lists, models, runner, saved, users
 from api.llm import CODE_MARK, NOTES_MARK
 from resources.data import interview_types
+from ui.progress import NAMES
 from utils.ui import empty
-
-TYPE_LABELS = {v: k for k, v in interview_types}
 
 
 def when(ts: float) -> str:
@@ -74,11 +73,18 @@ def is_empty(a, starter: str) -> bool:
     return not db.query("SELECT 1 FROM messages WHERE attempt_id = ? UNION SELECT 1 FROM submissions WHERE attempt_id = ? LIMIT 1", a["id"], a["id"])
 
 
+def grading_now() -> set:
+    from ui import coding  # which imports this page's functions
+    return coding.grading_now()
+
+
 def attempt_status(a) -> str:
     if a["score"] is not None:
         return badge(f"Graded {a['score']:g}/5", "green" if a["score"] >= 4 else "amber" if a["score"] >= 3 else "red")
     if a["mode"] == "practice":
         return badge("Saved", "")
+    if a["id"] in grading_now():
+        return badge("Being graded", "amber")
     return {"expired": badge("Closed, unfinished", "amber"), "active": badge("In progress", "amber")}.get(a["status"], badge("Not graded", ""))
 
 
@@ -98,16 +104,16 @@ def attempt_html(a, p, opened: bool) -> str:
         feedback = f'<p class="muted">{why}</p>'
     code = md(f"```{fence}\n{final}\n```") if final else '<p class="muted">No code was saved in this attempt.</p>'
     if subs:
-        rows = "".join(f'<details><summary>{verdict_html(x["verdict"])} · {when(x["created_at"])}</summary>{md(f"```{fence}" + chr(10) + x["code"] + chr(10) + "```")}</details>' for x in reversed(subs))
+        rows = "".join(f'<details><summary><span>{verdict_html(x["verdict"])}</span><span class="muted">{when(x["created_at"])}</span></summary>{md(f"```{fence}" + chr(10) + x["code"] + chr(10) + "```")}</details>' for x in reversed(subs))
         code += f'<div class="subs"><div class="muted small">{len(subs)} submission{"s" if len(subs) != 1 else ""}, newest first</div>{rows}</div>'
     bubbles = "".join(
-        f'<div class="bubble {"you" if you else "them"}"><b>{"You" if you else "Interviewer"}</b>{md(you or them)}</div>' for you, them in chat_of(a["id"]))
+        f'<div class="bubble {"you" if you else "them"}"><b>{"You" if you else "Teacher" if a["mode"] == "practice" else "Interviewer"}</b>{md(you or them)}</div>' for you, them in chat_of(a["id"]))
     chat = bubbles or '<p class="muted">No messages were sent to the interviewer in this attempt.</p>'
     resume = "" if db.ended_interview(a) else f'<a class="secondary" href="/?resume={a["id"]}#interview">{continue_label(a)}</a>'
     kind = badge("Practice" if a["mode"] == "practice" else "Interview", "")
     return (f'<details class="attempt"{" open" if opened else ""}><summary><span>{when(a["started_at"])}</span>{kind}{attempt_status(a)}'
             f'<span class="muted">{html.escape(models.label(a["model"]))}</span></summary><div class="attempt-body">{resume}'
-            f'<h4>Feedback</h4>{feedback}<h4>Code</h4>{code}<h4>Chat</h4>{chat}</div></details>')
+            f'<h4 class="part">Feedback</h4>{feedback}<h4 class="part">Code</h4>{code}<h4 class="part">Chat</h4>{chat}</div></details>')
 
 
 def attempts_view(problem_id, page=0):
@@ -126,21 +132,18 @@ def attempts_view(problem_id, page=0):
 
 
 def problem_head(p) -> str:
-    kind, tone = TYPE_BADGES.get(p["type"], (TYPE_LABELS.get(p["type"], p["type"]), ""))
+    kind = NAMES.get(p["type"], p["type"])
     last = db.query("""SELECT * FROM attempts WHERE problem_id = ? AND NOT (mode = 'interview' AND status = 'finished')
                        ORDER BY COALESCE(last_active, started_at) DESC, id DESC LIMIT 1""", p["id"])
     acts = f'<a class="primary" href="/problem/{p["id"]}">Practice this problem</a>'
     if last:
         acts = f'<a class="secondary" href="/problem/{p["id"]}?fresh=1">Start again</a><a class="primary" href="/?resume={last[0]["id"]}#interview">{continue_label(last[0])}</a>'
     return (f'<div class="page" data-problem="{p["id"]}"><a class="quiet back" href="#history">Back to history</a><div class="page-head"><h1>{html.escape(p["title"])}</h1>'
-            f'<p>{badge(kind, tone)} {badge(p["difficulty"], p["difficulty"].lower())} {html.escape(p["topic"])}</p>'
+            f'<p>{badge(kind, "")} {badge(p["difficulty"], p["difficulty"].lower())} {html.escape(p["topic"])}</p>'
             f'<div class="page-acts">{lists.button_html("problem:" + str(p["id"]), p["title"])}{acts}</div></div></div>')
 
 
 PAGE_SIZE = 10
-
-
-TYPE_BADGES = {"coding": ("DSA", "blue"), "lld": ("LLD", "violet"), "system_design": ("HLD", "teal"), "sql": ("SQL", "teal")}
 
 
 def badge(text: str, tone: str) -> str:
@@ -157,6 +160,7 @@ def load_table(page, sort, status, type_, search):
     db.expire_stale()  # interviews left open too long become "closed, unfinished" before you look at them
     rows, total, page = db.problems_page(page, sort, status, type_, search, PAGE_SIZE)
     items, heading = "", None
+    graded_now = {db.get_attempt(i)["problem_id"] for i in grading_now()}
     for p in rows:
         at = (p["last"] or p["created_at"]) if sort == "Last attempted" else p["created_at"]
         day = day_name(at) if sort in ("Last attempted", "Newest first") else None  # headings only mean something in that order
@@ -165,17 +169,17 @@ def load_table(page, sort, status, type_, search):
             heading = day
         elif not items:
             items = '<ul class="rows">'
-        kind = TYPE_BADGES.get(p["type"], (TYPE_LABELS.get(p["type"], p["type"]), ""))[0]
+        kind = NAMES.get(p["type"], p["type"])
         tries = f'{p["attempts"]} attempt{"s" if p["attempts"] != 1 else ""}'
         stamp = time.strftime("%H:%M" if day else "%d %b %Y", time.localtime(at))
         items += (f'<li class="log"><div><a href="#history/{p["id"]}">{html.escape(p["title"])}</a><small>{html.escape(kind)}, {html.escape(p["difficulty"])}, {html.escape(p["topic"])}, {tries}</small></div>'
-                  f'{score_badge(p["best"])}<time>{stamp}</time></li>')
+                  f'{badge("Being graded", "amber") if p["id"] in graded_now else score_badge(p["best"])}<time>{stamp}</time></li>')
     if rows:
         table = f'<div class="page">{items}</ul></div>'
     elif (status, type_, search or "") != ("All", "All", ""):
         table = empty("Nothing matches", "Try fewer filters.")
     else:
-        table = empty("Nothing here yet", "Problems you open appear here with your chat, code and grade.", '<a class="cta" href="/login">Sign in</a>' if users.is_guest() else "")
+        table = empty("Nothing here yet", "Problems you open appear here with your chat, code and grade.", '<a class="cta" href="/login">Sign in</a>' if users.is_guest() else '<a class="cta" href="#problems">Find a problem</a>')
     pages = max(1, -(-total // PAGE_SIZE))
     info = f"Page {page + 1} of {pages}, {total} problem{'s' if total != 1 else ''}" if total else ""
     return table, info, page, gr.update(interactive=page > 0), gr.update(interactive=page + 1 < pages)
@@ -196,7 +200,7 @@ def get_history_ui() -> None:
             gr.HTML('<div class="page"><div class="page-head"><h1>History</h1><p>Every problem you have opened, with its attempts, code, chat and feedback.</p></div></div>')
             with gr.Row(equal_height=True, elem_id="history_filters"):
                 search = gr.Textbox(label="Search", placeholder="Problem or topic", max_lines=1, scale=1)
-                type_ = gr.Dropdown(label="Interview", choices=[("All", "All")] + interview_types, value="All", scale=1, filterable=False)
+                type_ = gr.Dropdown(label="Interview", choices=[("All", "All")] + [(NAMES.get(key, label), key) for label, key in interview_types], value="All", scale=1, filterable=False)
                 status = gr.Dropdown(label="Status", choices=list(db.PROBLEM_STATUSES), value="All", scale=1, filterable=False)
                 sort = gr.Dropdown(label="Sort by", choices=list(db.PROBLEM_SORTS), value="Last attempted", scale=1, filterable=False)
             table = gr.HTML(elem_id="history_table")
@@ -219,13 +223,15 @@ def get_history_ui() -> None:
 
         filters = [sort, status, type_, search]
         shown = gr.State(0)  # what the page has: coming back to an unchanged list sends and redraws nothing
-        outputs = [table, info, page, prev_btn, next_btn, shown]
+        timer = gr.Timer(3, active=False)  # runs while an interview is being graded, so its score appears by itself
+        outputs = [table, info, page, prev_btn, next_btn, shown, timer]
 
         def show(before, *args):
             html_, *rest = load_table(*args)
-            return gr.skip() if hash(html_) == before else html_, *rest, hash(html_)
+            return gr.skip() if hash(html_) == before else html_, *rest, hash(html_), gr.Timer(active=bool(grading_now()))
 
         tab.select(lambda *a: show(*a), inputs=[shown, page] + filters, outputs=outputs, trigger_mode="always_last").failure(fn=None, js="() => window.pageFailed()")
+        timer.tick(lambda *a: show(*a), inputs=[shown, page] + filters, outputs=outputs, show_progress="hidden")
         for event in (sort.input, status.input, type_.input, search.change):
             event(lambda before, *f: show(before, 0, *f), inputs=[shown] + filters, outputs=outputs, trigger_mode="always_last")
         prev_btn.click(lambda before, p, *f: show(before, p - 1, *f), inputs=[shown, page] + filters, outputs=outputs)

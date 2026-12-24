@@ -40,6 +40,8 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
             raise APIError("Open a problem first.")
         if coding.is_closed(ctx) or (ctx.get("deadline") and time.time() > ctx["deadline"]):
             raise APIError("This interview is over.")
+        if not coding.chat_current(ctx):
+            raise APIError(coding.OLD_CHAT)
         practice = ctx.get("mode") == "practice"
         if practice and not coding.teaching_on():
             raise APIError(coding.TEACH_OFF)
@@ -59,21 +61,23 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
                 display[-1][side] += " " + text
             else:
                 display.append([text, None] if role == "user" else [None, text])
+        if len(history) > 1 and not coding.save_chat(ctx, history):  # before any model is asked, as in send_and_record
+            raise APIError(coding.OLD_CHAT)
         if op == "live":
             history[:] = with_teaching(history, practice)
-            reply = voice.live_session(history, work, "practice" if practice else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""))
+            reply = voice.live_session(history, work + coding.checked(history, code, ctx), "practice" if practice else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""))
         elif op == "look":  # what is on their screen, for the live model's background context
-            reply = {"work": work[:12000]}
+            reply = {"work": work[:12000] + (coding.checked(history, code, ctx) if work.strip() else "")}
         elif op == "review":  # the live model wants something checked: the chat model does it, with the same tools as in a typed interview
             llm = router.get(ctx.get("chat_model") or ctx["model"])
-            asked = [*history, {"role": "user", "content": ASK_REVIEW}]
+            asked = [*history, {"role": "user", "content": ASK_REVIEW + coding.checked(history, code, ctx)}]
             tools = coding.interviewer_tools(code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, asked) else None
             said, _, notes = "".join(agent.chat(llm, asked, tools, work) if tools else llm.chat(asked, work)).partition(NOTES_MARK)
             if notes.strip() and history[-1]["role"] == "assistant":
                 history[-1]["content"] += f"\n{NOTES_MARK}\n{notes.strip()}"
             reply = {"text": said.strip()[:1500]}
         if len(history) > 1:
-            db.save_messages(ctx["attempt_id"], history)
+            coding.save_chat(ctx, history, reply=True)
     except (APIError, KeyError) as e:
         reply = {"error": str(e) if isinstance(e, APIError) else "The voice call sent something unexpected."}
     except Exception:

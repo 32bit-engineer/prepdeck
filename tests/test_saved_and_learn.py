@@ -1,10 +1,12 @@
+import base64
+import json
 import threading
 import time
 
 import pytest
 
 from api import archive, db, feed, learn, saved
-from ui import saved as page
+from ui import learn as learn_page, saved as page
 
 
 @pytest.fixture(autouse=True)
@@ -32,11 +34,6 @@ def test_copy_has_styles_and_images_inline_and_no_scripts(monkeypatch):
     out = archive.self_contained('<html><head><link rel="stylesheet" href="/s.css"><script>evil()</script></head><body><p>Hi</p><img src="pic.png"></body></html>', "https://b.dev/post")
     assert "color:red" in out and 'url("https://b.dev/bg.png")' in out
     assert "data:image/png;base64," in out and "evil" not in out and "Content-Security-Policy" in out
-
-
-def test_reader_is_sandboxed_without_scripts():
-    frame = archive.reader('<p onclick="x()">"quoted"</p>')
-    assert "allow-scripts" not in frame and "allow-same-origin" not in frame and "&quot;quoted&quot;" in frame
 
 
 def test_save_post_with_text_then_remove(monkeypatch):
@@ -80,16 +77,19 @@ def test_a_slow_post_is_saved_at_once(monkeypatch):
     monkeypatch.setattr(archive, "capture", lambda url: go.wait(5) and "<p>late</p>")
     assert saved.add_post("https://b.dev/1") == "Saved."
     row = saved.get(saved.listing("post")[0]["id"])
-    assert row["page"] is None and "still being fetched" in page.detail_html(row) and "fetching the text" in page.list_html("post")
+    shown = page.detail_html(row)
+    assert row["page"] is None and "Getting the text" in shown and "data-again" in shown and "Its text is on the way" in page.list_html("post")  # reader.js asks again by itself
     go.set()
     end = time.time() + 5
     while saved.fetching("https://b.dev/1") and time.time() < end:
         time.sleep(0.01)
-    assert archive.unpack(saved.get(row["id"])["page"]) == "<p>late</p>"
+    assert archive.unpack(saved.get(row["id"])["page"]) == "<p>late</p>" and "data-again" not in page.detail_html(saved.get(row["id"]))
 
 
 def test_a_damaged_copy_says_so():
-    assert "cannot be opened" in page.detail_html({"id": 1, "kind": "post", "key": "k", "url": "https://b.dev/1", "page": b"not gzip"})
+    saved._add("post", "k", "T", "https://b.dev/1", b"not gzip")
+    row = saved.get(saved.listing("post")[0]["id"])
+    assert "cannot be opened" in page.detail_html(row) and "min read" not in page.list_html("post")
 
 
 def test_only_posts_from_the_feed_can_be_fetched(monkeypatch):
@@ -126,47 +126,63 @@ def test_the_article_route_gives_only_your_own_text_without_scripts():
     saved._add("post", "k", "T", "https://b.dev/1", archive.pack(archive.markdown_page("# Hi", "https://b.dev/")))
     saved._add("post", "bad", "T", "https://b.dev/2", b"not gzip")
     good, bad = (r["id"] for r in reversed(saved.listing("post")))
-    r = client.get(f"/saved/{good}?theme=light")
-    assert r.status_code == 200 and '<html data-theme="light">' in r.text and "<h1>Hi</h1>" in r.text and "#1d1f1a" in r.text  # the app's colors, on a page saved with the old ones
+    r = client.get(f"/saved/{good}")
+    assert r.status_code == 200 and "<h1>Hi</h1>" in r.text
     policy = r.headers["content-security-policy"]
-    assert policy.startswith("sandbox ") and "allow-scripts" not in policy and "allow-same-origin" not in policy
-    assert client.get(f"/saved/{good}?theme=light", headers={"If-None-Match": r.headers["etag"]}).status_code == 304
+    assert policy.startswith("sandbox ") and "allow-scripts" not in policy and "allow-same-origin" not in policy and "script-src 'none'" in policy
+    assert client.get(f"/saved/{good}", headers={"If-None-Match": r.headers["etag"]}).status_code == 304
     assert client.get(f"/saved/{bad}").status_code == 404 and client.get("/saved/999").status_code == 404
-    assert f'data-src="/saved/{good}"' in page.detail_html(saved.get(good)) and "data-doc" not in page.detail_html(saved.get(good))
 
 
-def test_a_page_with_its_own_look_keeps_it():
-    assert archive.restyle("<html><body><p>x</p></body></html>") == "<html><body><p>x</p></body></html>"
-
-
-def test_the_article_route_gives_only_your_own_text_without_scripts():
+def test_a_saved_page_is_read_in_the_app_with_its_pictures():
     from starlette.applications import Starlette
     from starlette.testclient import TestClient
-    client = TestClient(Starlette(routes=page.routes))
-    saved._add("post", "k", "T", "https://b.dev/1", archive.pack(archive.markdown_page("# Hi", "https://b.dev/")))
-    saved._add("post", "bad", "T", "https://b.dev/2", b"not gzip")
-    good, bad = (r["id"] for r in reversed(saved.listing("post")))
-    r = client.get(f"/saved/{good}?theme=light")
-    assert r.status_code == 200 and '<html data-theme="light">' in r.text and "<h1>Hi</h1>" in r.text and "#1d1f1a" in r.text  # the app's colors, on a page saved with the old ones
-    policy = r.headers["content-security-policy"]
-    assert policy.startswith("sandbox ") and "allow-scripts" not in policy and "allow-same-origin" not in policy
-    assert client.get(f"/saved/{good}?theme=light", headers={"If-None-Match": r.headers["etag"]}).status_code == 304
-    assert client.get(f"/saved/{bad}").status_code == 404 and client.get("/saved/999").status_code == 404
-    assert f'data-src="/saved/{good}"' in page.detail_html(saved.get(good)) and "data-doc" not in page.detail_html(saved.get(good))
+    client, drawing = TestClient(Starlette(routes=page.routes)), b'<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>'
+    words = "Words of an article that somebody wrote, long enough to be one of its real paragraphs and not a menu. " * 5
+    saved._add("post", "k", "A post", "https://b.dev/1", archive.pack(f'<article><h2>Part</h2><p>{words}</p><script>alert(1)</script><img src="data:image/svg+xml;base64,{base64.b64encode(drawing).decode()}"><p>{words}</p></article>'))
+    saved._add("post", "thin", "Hardly a page", "https://b.dev/2", archive.pack("<p>Loading...</p>"))
+    row, thin = (saved.get(r["id"]) for r in reversed(saved.listing("post")))
+    shown, cards = page.detail_html(row), page.list_html("post")
+    assert words.strip() in shown and "<script" not in shown and 'data-to="s-1"' not in shown  # one heading needs no outline
+    assert "1 min read, saved today" in cards and "Words of an article" in cards and f'href="#saved/{row["id"]}"' in cards
+    at = shown.split('<img src="')[1].split('"')[0]
+    picture = client.get(at)
+    assert picture.content == drawing and picture.headers["content-security-policy"].startswith("sandbox; default-src 'none'")  # opened by itself, its script does not run
+    assert client.get(f"/saved/{row['id']}/img/nope").status_code == 404 and client.get("/saved/999/img/" + at.split("/")[-1]).status_code == 404
+    assert "could not be turned into an article" in page.detail_html(thin) and f'href="/saved/{thin["id"]}"' in page.detail_html(thin)
 
 
-def test_a_page_with_its_own_look_keeps_it():
-    assert archive.restyle("<html><body><p>x</p></body></html>") == "<html><body><p>x</p></body></html>"
+def test_a_post_saved_before_its_words_were_counted_gets_them_on_the_next_visit():
+    saved._add("post", "k", "T", "https://b.dev/1", archive.pack("<p>" + "word " * 500 + "</p>"))
+    assert saved.listing("post")[0]["words"] == 500
+    assert db.query("SELECT words, excerpt FROM saved")[0]["words"] == 500
 
 
-def test_reader_completes_addresses_and_names_the_topic(monkeypatch):
-    from api import archive, learn
-    url = "https://raw.example.org/repo/master/bridge/README.md"
-    shown = archive.restyle(archive.markdown_page("![x](./etc/a.png) [b](../c?d=1&e=2) [t](#top) [w](https://w.example/)", url))
-    assert 'src="https://raw.example.org/repo/master/bridge/etc/a.png"' in shown and 'href="https://raw.example.org/repo/master/c?d=1&amp;e=2"' in shown
-    assert 'href="#top"' in shown and 'href="https://w.example/"' in shown
+def test_a_topic_opens_counts_as_read_and_can_be_saved_and_taken_out():
+    ask = lambda key: json.dumps({"key": key})
+    key, home, view, mark = learn_page.show(ask("solid/open-closed"))
+    assert key == "solid/open-closed" and mark == "" and '<h1 tabindex="-1">Open/closed</h1>' in view and "SOLID principles, 2 of 5" in view
+    assert "1 of 45 read" in home and "Continue" in home
+    assert 'href="#learn/solid/single-responsibility" class="before"' in view and 'href="#learn/solid/liskov-substitution" class="after"' in view
+    assert "data-saved" in learn_page.save(ask(key)) and saved.keys("topic") == {key} and "data-saved" in learn_page.refresh(key)[1]
+    assert learn_page.save(ask(key)) == "" and saved.keys("topic") == set()
+    for wrong in ("solid/nope", "", "<script>"):
+        assert "data-gone" in learn_page.show(ask(wrong))[2]
+    assert "data-gone" in learn_page.show("not json")[2]
+
+
+def test_a_topic_that_does_not_load_says_so_and_does_not_count_as_read(monkeypatch):
+    def fail(key):
+        raise archive.ArchiveError("No answer from the site.")
+
+    monkeypatch.setattr(learn, "page", fail)
+    view = learn_page.show(json.dumps({"key": "behavioral/strategy"}))[2]
+    assert "No answer from the site." in view and "data-ask-again" in view and learn_page.read_keys() == set()
+
+
+def test_a_topic_is_named_once(monkeypatch):
     monkeypatch.setattr(learn, "_page", lambda key: archive.markdown_page("## Also known as\n\n# Later"))
     assert "<article><h1>Microservices API gateway</h1>" in learn.page("architecture/microservices-api-gateway")
     monkeypatch.setattr(learn, "_page", lambda key: archive.markdown_page("# Own title"))
     assert learn.page("structural/bridge").count("<h1>") == 1
-    assert f'f.setAttribute("sandbox", "{archive.SANDBOX}")' in (learn.LOCAL.parent.parent / "ui/assets/theme.js").read_text()
+    assert learn_page.topic_html("structural/bridge").count("<h1") == 1

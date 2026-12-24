@@ -4,6 +4,7 @@ Test cases are one per line: `twoSum(new int[]{2,7}, 9) => new int[]{0,1}`. Both
 On macOS everything runs under sandbox-exec: nothing is allowed except the toolchain and the run's own temp dir (see MAC_PROFILE)."""
 
 import base64
+import contextvars
 import json
 import os
 import re
@@ -54,6 +55,7 @@ def unavailable() -> str:
 MAX_SEND = 6_000_000  # bytes of the working folder sent to the sandbox per run
 RUNS_PER_MINUTE = int(os.getenv("CODE_RUNS_PER_MINUTE", "40"))  # per user; compiling and then running is two of these
 _gate, _running, _recent = threading.Lock(), set(), {}
+checking = contextvars.ContextVar("checking", default=False)  # a run the app does by itself: it must not make the user's own Run wait
 
 
 def _admit(who) -> str:
@@ -72,7 +74,7 @@ def _admit(who) -> str:
 
 
 def _exec_remote(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
-    who = users.current.get() or 0
+    who = (users.current.get() or 0, checking.get())
     refused = _admit(who)
     if refused:
         return -1, refused
@@ -256,12 +258,6 @@ def split_files(code: str) -> List[Tuple[str, str]]:
     return files
 
 
-def join_files(files: List[Tuple[str, str]]) -> str:
-    if len(files) == 1:
-        return files[0][1]
-    return "\n".join(f"// File: {name}\n{text.rstrip()}\n" for name, text in files)
-
-
 def _main_class(files: dict) -> str:
     """Qualified name of the class that declares main, preferring Main.java; '' if none does."""
     for name in sorted(files, key=lambda n: n != "Main.java"):
@@ -422,7 +418,18 @@ def test_prompt(problem: str, code: str, lang: str = "java") -> list:
     return [
         {"role": "system", "content": how + (
             "Cover the examples, edge cases (empty, single element, duplicates, negatives, boundaries) and one larger case. "
-            "Only use inputs with exactly one correct output. Compute each expected value carefully. No comments, no numbering, no solution code."
+            "Only use inputs with exactly one correct output, and only inputs inside every limit the problem gives. Compute each expected value from the problem statement, "
+            "not from the code, which may be wrong. No comments, no numbering, no solution code."
         )},
         {"role": "user", "content": f"PROBLEM:\n{problem}\n\nCODE:\n{code}"},
+    ]
+
+
+def recheck_prompt(problem: str, calls: List[str]) -> list:
+    """Work the answers out a second time, without seeing the first ones."""
+    return [
+        {"role": "system", "content": "For each numbered call below, work out the one correct result from the problem statement, step by step. Check first that the input is inside every limit "
+                                      "the problem gives. Then finish with one line per call, exactly `ANSWER <number>: <value>`, with the value written the way the call writes its values, "
+                                      "or `ANSWER <number>: INVALID` when the input breaks a limit or has no single correct result."},
+        {"role": "user", "content": f"PROBLEM:\n{problem}\n\nCALLS:\n" + "\n".join(f"{i}. {c}" for i, c in enumerate(calls, 1))},
     ]

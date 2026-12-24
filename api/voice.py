@@ -42,7 +42,7 @@ SPEECH = {
 IDLE = {"openai": 0.02}  # dollars a minute while nobody talks; the others are disconnected then and cost nothing
 FREE = ("gemini",)  # has a free tier for everything used here, on a key without billing
 # chat model -> dollars per million tokens (in, out), from the providers' pages, December 2026. For the estimates on screen only.
-CHAT = {"gpt-6.1-terra": (1, 5), "gpt-6-luna": (0.1, 0.5), "gpt-6.2-sol": (2, 10), "claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.1, 0.5), "claude-opus-5-5": (4, 20),
+CHAT = {"gpt-6.1-terra": (1, 5), "gpt-6-luna": (0.1, 0.5), "gpt-6.2-sol": (2, 10), "claude-sonnet-5-6": (2, 10), "claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.1, 0.5), "claude-opus-5-6": (4, 20), "claude-opus-5-5": (4, 20),
         "gemini-3.5-flash-lite": (0.3, 2.5), "gemini-3.8-flash": (1.5, 7.5), "grok-4.7": (2, 6), "grok-4.3": (1.25, 2.5)}
 TURNS, TOKENS_IN, TOKENS_OUT = 40, 4000, 300  # a 45 minute step-by-step interview: its turns, and what one turn sends and gets back
 QUIET = 20  # seconds without a word before a live session is paused; voice.js has the same number
@@ -194,7 +194,14 @@ def pick(half: str, fresh: bool = False) -> tuple:
     if ready or half == "live":
         ready = ready or next((p for p in order if key_for(p)), order[0])
         return ready, SPEECH[ready][half][0][0]
+    if mute(chat):  # Talk stays closed until the user gives it someone who can speak: offer the one with a free plan first
+        return FREE[0], SPEECH[FREE[0]][half][0][0]
     return BROWSER, ""
+
+
+def mute(provider: str) -> bool:
+    """A chat provider with no speech service of its own, such as Anthropic."""
+    return provider in models.CLOUD and provider not in SPEECH
 
 
 def brain() -> dict:
@@ -209,7 +216,7 @@ def brain() -> dict:
 
 def options() -> dict:
     """Everything the chooser shows this user. Keys are only ever reported as there or not."""
-    out = {"can_save": not keys.self_host() and not users.is_guest(), "keep": db.get_setting("voice.keep", "0") == "1", **brain()}
+    out = {"can_save": not keys.self_host() and not users.is_guest(), "keep": db.get_setting("voice.keep", "0") == "1", "mute": mute(models.assigned("coding").partition(":")[0]), **brain()}
     for half in HALVES:
         provider, model = pick(half, fresh=True)
         offers = [{"id": p, "name": name(p), "models": offered(p, half, key_for(p)), "minute": SPEECH[p][half][1], "idle": IDLE.get(p, 0), "free": p in FREE, "key": bool(key_for(p)), "env": models.CLOUD[p][3]} for p in SPEECH if half in SPEECH[p]]

@@ -17,7 +17,8 @@ def reach_host(url: Optional[str]) -> Optional[str]:
     parts = urlsplit(url)
     if parts.hostname not in HOST_NAMES:
         return url
-    return urlunsplit(parts._replace(netloc="host.docker.internal" + (f":{parts.port}" if parts.port else "")))
+    sign_in = "".join(parts.netloc.rpartition("@")[:2])
+    return urlunsplit(parts._replace(netloc=f"{sign_in}host.docker.internal" + (f":{parts.port}" if parts.port else "")))
 
 
 class ServiceConfig:
@@ -45,7 +46,7 @@ class Config:
         if not (root / ".env").exists() and (root / ".env.example").exists():  # first run: start from the example settings
             shutil.copy(root / ".env.example", root / ".env")
         load_dotenv(os.getenv("ENV_FILE") or None, override=True)  # ENV_FILE: another settings file (the end-to-end tests use one)
-        for var in ("LLM_URL", "STT_URL", "TTS_URL"):
+        for var in ("LLM_URL", "STT_URL", "TTS_URL", "DATABASE_URL"):
             if os.getenv(var):
                 os.environ[var] = reach_host(os.environ[var])
         self.llm: ServiceConfig = ServiceConfig("LLM_URL", "LLM_TYPE", "LLM_NAME")

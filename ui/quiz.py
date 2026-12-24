@@ -8,6 +8,7 @@ import hashlib
 import html
 import json
 import random
+import uuid
 import re
 from pathlib import Path
 
@@ -74,7 +75,7 @@ def start(mode: str, rng=random):
         cat, (text, right, wrong, why) = INDEX[k]
         options = rng.sample([right] + wrong, len(wrong) + 1)
         questions.append({"id": k, "area": plan.QUIZZES[cat], "q": text, "options": options, "answer": options.index(right), "why": why})
-    return {"mode": mode, "questions": questions, "i": 0, "correct": 0, "answered": 0, "chosen": None,
+    return {"id": uuid.uuid4().hex, "mode": mode, "questions": questions, "i": 0, "correct": 0, "answered": 0, "chosen": None,
             "combo": 0, "best_combo": 0, "lives": LIVES if mode == "survival" else None, "done": False}
 
 
@@ -132,9 +133,30 @@ def kept():
     return json.loads(raw) if raw else None
 
 
+def play(current, message: str):
+    """One click, on the round as it is stored and not as this page last saw it: a click sent twice, or a second tab, neither
+    answers a question again nor finishes a round again."""
+    try:
+        act = json.loads(message)["act"]
+    except (ValueError, KeyError, TypeError):
+        return current
+    with db.transaction():
+        stored = kept()
+        base = current or stored
+        if act in ("answer", "next") and current:
+            if (stored or {}).get("id") != current.get("id"):  # finished, or another round was started, elsewhere
+                return current if current["done"] else stored
+            if (stored["i"], stored["chosen"]) != (current["i"], current["chosen"]):
+                return stored
+        new = step(base, message)
+        if new is not None:
+            keep(new)
+        return new
+
+
 def home_html() -> str:
-    today = dt.date.today().isoformat()
-    daily = db.query("SELECT score FROM activity WHERE kind = 'quiz' AND key = 'daily' AND date(at, 'unixepoch', 'localtime') = ? ORDER BY id LIMIT 1", today)
+    midnight = dt.datetime.combine(dt.date.today(), dt.time()).timestamp()
+    daily = db.query("SELECT score FROM activity WHERE kind = 'quiz' AND key = 'daily' AND at >= ? ORDER BY id LIMIT 1", midnight)
     best = db.query("SELECT COALESCE(MAX(score), 0) AS n FROM activity WHERE kind = 'survival'")[0]["n"]
     wrong = len(missed())
     open_round = kept()
@@ -150,7 +172,7 @@ def home_html() -> str:
         top = ("In progress", name_of(open_round["mode"]), f'{at}, {open_round["correct"]} right so far', button("Continue", "quiz_bridge", "resume", "", cls="primary"))
     else:
         top = ("Today's quiz", "Ten questions, one from every corner", daily_stat, button("Play again" if daily else "Play", "quiz_bridge", "start", "daily", cls="primary"))
-    pop = f'<div class="card pop"><div class="card-label">{top[0]}</div><h2>{e(top[1])}</h2><p>{e(top[2])}</p><div class="dash-acts">{top[3]}</div></div>'
+    lead = f'<section class="card lead"><div><small>{top[0]}</small><h2>{e(top[1])}</h2><p>{e(top[2])}</p></div>{top[3]}</section>'
     modes = (
         (mode("daily", "Ten questions from every area. A new set each day.", daily_stat, "Play again" if daily else "Play") if open_round and open_round["mode"] != "daily" else "")
         + (mode("survival", "Three lives. Keep answering until you run out.", f"Your best: {best:g}", "Play") if not open_round or open_round["mode"] != "survival" else "")
@@ -171,7 +193,7 @@ def home_html() -> str:
         areas += (f'<div class="area {k}"><div class="area-top"><b>{e(plan.QUIZZES[k])}</b><span>{len(v)} questions</span></div>'
                   f'<div class="track"><i style="width:{acc}%"></i></div><div class="area-foot"><span>{note}</span>{button("Start", "quiz_bridge", "start", k, cls="quiet")}</div></div>')
     return f'''<div class="page quiz-home"><div class="page-head"><h1>Quiz</h1><p>Short rounds that keep concepts sharp. Every right answer earns 10 XP.</p></div>
-      {pop}<div class="modes">{modes}</div><h2 class="section">One area at a time</h2><div class="areas">{areas}</div></div>'''
+      {lead}<div class="modes">{modes}</div><h2 class="section">One area at a time</h2><div class="areas">{areas}</div></div>'''
 
 
 def quiz_html(state) -> str:
@@ -222,9 +244,7 @@ def get_quiz_ui() -> None:
         go = gr.Button(elem_id="quiz_bridge_go", elem_classes=["offscreen"])
 
         def act(current, message):
-            new = step(current or kept(), message)  # a page opened before a restart has no state of its own
-            if new is not None:
-                keep(new)
+            new = play(current, message)  # a page opened before a restart has no state of its own
             return new, quiz_html(new)
 
         go.click(act, inputs=[state, bridge], outputs=[state, view])
