@@ -28,3 +28,13 @@ def test_coding_prefers_unseen_bank_problems_and_asks_for_ai_when_none_fit(monke
     monkeypatch.setattr(coding.bank, "for_pattern", lambda *a: [])
     with pytest.raises(Exception, match="Surprise me"):
         coding.stored_problem("coding", "Easy", "Made up")
+
+
+def test_a_topic_nobody_named_gives_way_when_the_bank_has_nothing_for_it(monkeypatch):
+    monkeypatch.setattr(coding.bank, "for_pattern", lambda *a: [])
+    monkeypatch.setattr(coding.bank, "any_slug", lambda difficulty: "two-sum")
+    monkeypatch.setattr(coding.bank, "open_problem", lambda slug, topic="": slug)
+    monkeypatch.setattr(coding.db, "query", lambda sql, *a: [])
+    assert coding.stored_problem("coding", "Easy", "Shortest Paths", named=False) == "two-sum"
+    with pytest.raises(Exception, match="Surprise me"):
+        coding.stored_problem("coding", "Easy", "Shortest Paths")

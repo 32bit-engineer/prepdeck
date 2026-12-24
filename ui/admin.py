@@ -9,7 +9,7 @@ import time
 
 import gradio as gr
 
-from api import auth, db, users
+from api import auth, db
 from ui import community
 from ui.history import verdict_html
 from ui.profile import KINDS, LANGUAGES, _as, ago, status_badge
@@ -23,7 +23,7 @@ e = html.escape
 def _numbers() -> dict:
     """What one person's own database adds up to."""
     a = db.query("""SELECT COUNT(CASE WHEN mode = 'interview' THEN 1 END) AS interviews, COUNT(CASE WHEN mode = 'practice' THEN 1 END) AS practice,
-                    MAX(MAX(started_at, COALESCE(last_active, 0))) AS last FROM attempts""")[0]
+                    MAX(CASE WHEN last_active > started_at THEN last_active ELSE started_at END) AS last FROM attempts""")[0]
     s = db.query("""SELECT COUNT(*) AS n, MAX(s.created_at) AS last, COUNT(DISTINCT CASE WHEN s.verdict LIKE '%Accepted%' THEN a.problem_id END) AS solved
                     FROM submissions s JOIN attempts a ON a.id = s.attempt_id WHERE s.verdict != ''""")[0]
     other = db.query("SELECT MAX(at) AS last FROM activity")[0]["last"]
@@ -36,7 +36,7 @@ def people(search: str = "") -> list:
         return []
     like = (search or "").strip().lower()
     rows = db.query(f"""SELECT u.id, u.username, u.email, u.created, u.verified, (SELECT COUNT(*) FROM community_solutions c WHERE c.user_id = u.id) AS posts
-                        FROM users u WHERE instr(lower(u.email), ?) OR instr(lower(u.username), ?) ORDER BY u.id DESC LIMIT {MAX_USERS}""", like, like, shared=True)
+                        FROM users u WHERE instr(lower(u.email), ?) > 0 OR instr(lower(u.username), ?) > 0 ORDER BY u.id DESC LIMIT {MAX_USERS}""", like, like, shared=True)
     blank = {"interviews": 0, "practice": 0, "submissions": 0, "solved": 0, "last": 0}
     return [{**r, **(_as(r["id"], _numbers) if r["verified"] else blank)} for r in rows]
 
@@ -112,7 +112,7 @@ def get_admin_ui() -> None:
             gr.HTML('<div class="page-head"><h1>Admin</h1><p>Who is here, what they are working on, and what they share.</p></div>')
             totals = gr.HTML(FAILED)
             with gr.Column(elem_classes=["off"]) as body:
-                with gr.Tabs(elem_id="admin_tabs"):
+                with gr.Tabs(elem_id="admin_tabs", overflow_behavior="wrap"):
                     with gr.Tab("Users"):
                         with gr.Column() as user_list:
                             find_user = gr.Textbox(label="Find someone", placeholder="Username or email", max_lines=1, elem_id="admin_find_user")
@@ -156,7 +156,7 @@ def get_admin_ui() -> None:
                 gr.Warning("That post no longer exists.", duration=8)
                 return [gr.update()] * 11
             by = e(row[0]["username"] or f'user {row[0]["user_id"]}')
-            return (*[gr.update()] * 3, row[0]["id"], f'<h2>Post #{row[0]["id"]} by {by}</h2><p class="muted">Their name stays on it.</p>', *found, box(), box(True), box(), box())
+            return (*[gr.update()] * 3, row[0]["id"], f'<div class="page"><h2>Post #{row[0]["id"]} by {by}</h2><p class="muted">Their name stays on it.</p></div>', *found, box(), box(True), box(), box())
 
         def save(n, new_title, new_text, search):
             message = community.admin_edit(n, new_title, new_text)

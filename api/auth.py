@@ -12,14 +12,12 @@ import logging
 import os
 import re
 import secrets
-import sqlite3
 import time
-from contextlib import closing
 from typing import Any, Dict, Optional
 
 import bcrypt
 
-from api import db, mailer, users
+from api import db, mailer, stores, users
 
 ACCESS_TTL = int(os.getenv("ACCESS_TTL_SECONDS") or 600)  # seconds: the JWT (shortened only by the tests)
 REFRESH_TTL = int(os.getenv("REFRESH_TTL_SECONDS") or 86400)  # seconds: the refresh token, counted from sign-in and never extended
@@ -50,11 +48,11 @@ _secrets: Dict[Any, bytes] = {}
 def secret() -> bytes:
     """JWT_SECRET from .env, otherwise one random key generated on first use and kept in the shared database.
     Read once per process. Two requests racing to create it keep the same key: the first insert wins and both read it back."""
-    where = (os.getenv("JWT_SECRET"), str(db.DATA))
+    where = (os.getenv("JWT_SECRET"), db.home())
     if where not in _secrets:
         key = where[0] or db.get_setting("jwt.secret", "", shared=True)
         if not key:
-            db.execute("INSERT OR IGNORE INTO settings VALUES (?, ?)", "jwt.secret", secrets.token_hex(32), shared=True)
+            db.execute("INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING", "jwt.secret", secrets.token_hex(32), shared=True)
             key = db.get_setting("jwt.secret", "", shared=True)
         _secrets[where] = key.encode()
     return _secrets[where]
@@ -63,7 +61,7 @@ def secret() -> bytes:
 def instance() -> str:
     """Which installation signed a token: a short hash of where its data lives. Two copies of the app that share a JWT_SECRET (the same .env)
     still refuse each other's tokens, so a token from one can never log you in to another, or into someone else's data."""
-    return hashlib.sha256(str(db.DATA.resolve()).encode()).hexdigest()[:10]
+    return hashlib.sha256(db.home().encode()).hexdigest()[:10]
 
 
 def _token_hash(token: str) -> str:
@@ -164,7 +162,7 @@ def check_username(name: str) -> str:
 
 def _held(name: str, user_id: int = 0) -> bool:
     """Someone else used to go by this name."""
-    return bool(_shared("SELECT 1 FROM old_usernames WHERE name = ? AND user_id != ?", name, user_id))
+    return bool(_shared("SELECT 1 FROM old_usernames WHERE lower(name) = lower(?) AND user_id != ?", name, user_id))
 
 
 def claim_username(user_id: int, name: str) -> None:
@@ -172,9 +170,9 @@ def claim_username(user_id: int, name: str) -> None:
     if _held(name, user_id):
         raise AuthError("That username is taken.", 409)
     try:
-        _run("UPDATE users SET username = '' WHERE username = ? COLLATE NOCASE AND verified = 0 AND id != ?", name, user_id)
+        _run("UPDATE users SET username = '' WHERE lower(username) = lower(?) AND verified = 0 AND id != ?", name, user_id)
         _run("UPDATE users SET username = ? WHERE id = ?", name, user_id)
-    except sqlite3.IntegrityError:
+    except db.IntegrityError:
         raise AuthError("That username is taken.", 409)
 
 
@@ -204,7 +202,7 @@ def change_username(user_id: int, name: str) -> str:
         old = (user_by_id(user_id) or {}).get("username")
         claim_username(user_id, name)
         if old:
-            _run("INSERT OR REPLACE INTO old_usernames (name, user_id) VALUES (?, ?)", old, user_id)
+            db.upsert("old_usernames", "name", name=old, user_id=user_id, shared=True)
         _run("UPDATE users SET username_changed = ? WHERE id = ?", time.time(), user_id)
     return name
 
@@ -216,7 +214,7 @@ def send_otp(email: str, purpose: str, template: str) -> None:
     if row and time.time() - row[0]["sent"] < OTP_RESEND:
         raise AuthError(f"A code was just sent. Wait {int(OTP_RESEND - (time.time() - row[0]['sent']))} seconds to ask for another.", 429)
     code = f"{secrets.randbelow(10**6):06d}"
-    _run("INSERT OR REPLACE INTO otps (email, purpose, hash, expires, tries, sent) VALUES (?,?,?,?,0,?)", email, purpose, _hash(f"{email}|{purpose}|{code}"), time.time() + OTP_TTL, time.time())
+    db.upsert("otps", "email, purpose", email=email, purpose=purpose, hash=_hash(f"{email}|{purpose}|{code}"), expires=time.time() + OTP_TTL, tries=0, sent=time.time(), shared=True)
     try:
         mailer.send(email, template, code=code, minutes=OTP_TTL // 60)
     except OSError as e:  # smtplib's errors are OSErrors too
@@ -288,7 +286,7 @@ def register(email: str, password: str, username: str, where: str = "") -> None:
         failed("reg-from:" + where)
     failed("reg:" + email)
     # asked before looking at the email, so the answer says nothing about which addresses have accounts
-    if _held(username) or _shared("SELECT 1 FROM users WHERE username = ? COLLATE NOCASE AND verified = 1", username):
+    if _held(username) or _shared("SELECT 1 FROM users WHERE lower(username) = lower(?) AND verified = 1", username):
         raise AuthError("That username is taken.", 409)
     row = _shared("SELECT * FROM users WHERE email = ?", email)
     if row and row[0]["verified"]:
@@ -303,7 +301,7 @@ def register(email: str, password: str, username: str, where: str = "") -> None:
     else:
         try:
             uid = _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hash_password(password), time.time())
-        except sqlite3.IntegrityError:  # the form was sent twice, and the other one was first: it does the rest
+        except db.IntegrityError:  # the form was sent twice, and the other one was first: it does the rest
             return
     claim_username(uid, username)
     try:
@@ -396,20 +394,20 @@ def reset(email: str, code: str, password: str) -> None:
 
 def start_space(user_id: int, inherit: bool = False) -> None:
     """Create the user's own database. The first account to be confirmed takes over the data that existed before accounts did."""
-    target = db.DATA / "users" / f"{user_id}.db"
-    if target.exists() or os.getenv("DB_PATH"):
+    if os.getenv("DB_PATH"):
         return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    legacy = db.DATA / "interviews.db"
-    if inherit and legacy.exists():
-        with closing(sqlite3.connect(legacy)) as src, closing(sqlite3.connect(target)) as dst:
-            src.backup(dst)
-            for table in ("users", "refresh_tokens", "otps", "feed_items", "learn_pages"):  # accounts and shared content stay in the shared file
-                dst.execute(f"DELETE FROM {table}")
-            dst.execute("DELETE FROM settings WHERE key IN ('jwt.secret', 'feed.updated')")
-            dst.commit()
-    else:
-        sqlite3.connect(target).close()
+    own = [t for t in stores.tables() if t not in stores.SHARED_TABLES] if inherit else []
+    before = {t: db.query(f"SELECT * FROM {t}" + (" WHERE key NOT IN ('jwt.secret', 'feed.updated', 'db.migrated')" if t == "settings" else ""), shared=True) for t in own}
+    token = users.current.set(user_id)
+    try:
+        with db.transaction() as con:
+            if con.execute("SELECT 1 FROM problems LIMIT 1").fetchone():  # not new
+                return
+            for table, rows in before.items():
+                if rows:
+                    con.executemany(f"INSERT INTO {table} ({', '.join(rows[0])}) VALUES ({', '.join('?' * len(rows[0]))})", [tuple(r.values()) for r in rows])
+    finally:
+        users.current.reset(token)
 
 
 def user_by_id(user_id) -> Optional[Dict[str, Any]]:

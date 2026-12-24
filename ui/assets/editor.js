@@ -38,32 +38,32 @@
   const THEME = {
     base: "vs-dark", inherit: true,
     rules: [
-      { token: "comment", foreground: "6b6e76", fontStyle: "italic" }, { token: "keyword", foreground: "8fa6d6" },
+      { token: "comment", foreground: "8c9698", fontStyle: "italic" }, { token: "keyword", foreground: "8fa6d6" },
       { token: "string", foreground: "9bb99c" }, { token: "number", foreground: "c8a77a" },
       { token: "type", foreground: "b9b4c9" }, { token: "type.identifier", foreground: "b9b4c9" }, { token: "annotation", foreground: "c8a77a" },
     ],
     colors: {
-      "editor.background": "#161713", "editor.foreground": "#d5d7dc", "editorLineNumber.foreground": "#6a6d61", "editorLineNumber.activeForeground": "#a5a699",
-      "editor.lineHighlightBackground": "#1d1f1a", "editor.lineHighlightBorder": "#1d1f1a", "editor.selectionBackground": "#2f3d52", "editor.inactiveSelectionBackground": "#272f3c",
-      "editorCursor.foreground": "#d5d7dc", "editorIndentGuide.background1": "#2c2e28", "editorIndentGuide.activeBackground1": "#45483e",
-      "editorWidget.background": "#1d1f1a", "editorWidget.border": "#2c2e28", "editorSuggestWidget.background": "#1d1f1a", "editorSuggestWidget.border": "#2c2e28",
-      "editorSuggestWidget.selectedBackground": "#2b2d26", "scrollbarSlider.background": "#34353b88", "scrollbarSlider.hoverBackground": "#494b52aa",
+      "editor.background": "#171a1b", "editor.foreground": "#d5d7dc", "editorLineNumber.foreground": "#8c9698", "editorLineNumber.activeForeground": "#d5d7dc",
+      "editor.lineHighlightBackground": "#1d2122", "editor.lineHighlightBorder": "#1d2122", "editor.selectionBackground": "#1f4450", "editor.inactiveSelectionBackground": "#1b3139",
+      "editorCursor.foreground": "#d5d7dc", "editorBracketHighlight.foreground1": "#a3acae", "editorBracketHighlight.foreground2": "#8fa6d6", "editorBracketHighlight.foreground3": "#c8a77a", "editorIndentGuide.background1": "#2b3132", "editorIndentGuide.activeBackground1": "#394041",
+      "editorWidget.background": "#1d2122", "editorWidget.border": "#394041", "editorSuggestWidget.background": "#1d2122", "editorSuggestWidget.border": "#394041",
+      "editorSuggestWidget.selectedBackground": "#2b3132", "scrollbarSlider.background": "#34353b88", "scrollbarSlider.hoverBackground": "#494b52aa",
     },
   };
 
   const LIGHT = {
     base: "vs", inherit: true,
     rules: [
-      { token: "comment", foreground: "8a8d96", fontStyle: "italic" }, { token: "keyword", foreground: "3b5fa8" },
+      { token: "comment", foreground: "59646a", fontStyle: "italic" }, { token: "keyword", foreground: "3b5fa8" },
       { token: "string", foreground: "3f7a4a" }, { token: "number", foreground: "9a6a12" },
       { token: "type", foreground: "6a4fa0" }, { token: "type.identifier", foreground: "6a4fa0" }, { token: "annotation", foreground: "9a6a12" },
     ],
     colors: {
-      "editor.background": "#ffffff", "editor.foreground": "#1c1c1f", "editorLineNumber.foreground": "#a3a6ad", "editorLineNumber.activeForeground": "#5d6068",
-      "editor.lineHighlightBackground": "#f4f4f6", "editor.lineHighlightBorder": "#f4f4f6", "editor.selectionBackground": "#cfe0f8", "editor.inactiveSelectionBackground": "#e3ecf9",
-      "editorCursor.foreground": "#1c1c1f", "editorIndentGuide.background1": "#e6e6ea", "editorIndentGuide.activeBackground1": "#cfcfd6",
-      "editorWidget.background": "#ffffff", "editorWidget.border": "#dcdce1", "editorSuggestWidget.background": "#ffffff", "editorSuggestWidget.border": "#dcdce1",
-      "editorSuggestWidget.selectedBackground": "#ececf0", "scrollbarSlider.background": "#c9c9d088", "scrollbarSlider.hoverBackground": "#aeaeb7aa",
+      "editor.background": "#ffffff", "editor.foreground": "#14191b", "editorLineNumber.foreground": "#6a7579", "editorLineNumber.activeForeground": "#14191b",
+      "editor.lineHighlightBackground": "#f3f6f7", "editor.lineHighlightBorder": "#f3f6f7", "editor.selectionBackground": "#cde5ec", "editor.inactiveSelectionBackground": "#e4f0f3",
+      "editorCursor.foreground": "#14191b", "editorBracketHighlight.foreground1": "#59646a", "editorBracketHighlight.foreground2": "#3b5fa8", "editorBracketHighlight.foreground3": "#9a6a12", "editorIndentGuide.background1": "#e6e6ea", "editorIndentGuide.activeBackground1": "#cfcfd6",
+      "editorWidget.background": "#ffffff", "editorWidget.border": "#e4e9ea", "editorSuggestWidget.background": "#ffffff", "editorSuggestWidget.border": "#e4e9ea",
+      "editorSuggestWidget.selectedBackground": "#ebeff0", "scrollbarSlider.background": "#c9c9d088", "scrollbarSlider.hoverBackground": "#aeaeb7aa",
     },
   };
   window.setEditorTheme = () => window.monaco?.editor?.setTheme(document.documentElement.dataset.theme === "light" ? "quietLight" : "quiet");
@@ -91,9 +91,18 @@
   const sync = () => { last = serialize(); push(box("code"), last); };
   const current = () => files.find((f) => f.name === active);
 
+  const listen = (f) => f.model.onDidChangeContent(() => { if (applying) return; followClass(f); sync(); });
+  function followClass(f) {  // the only file is named after its class: change the class name and the file goes with it, or Java would refuse it
+    const name = defaultName(f.model.getValue());
+    if (!ideMode || files.length > 1 || !f.own || name === f.name || !NAME.test(name)) return;
+    open = open.map((n) => (n === f.name ? name : n));
+    if (active === f.name) active = name;
+    f.name = name;
+    render();
+  }
   function addFile(name, text) {
-    const f = { name, model: window.monaco.editor.createModel(text, ideMode ? langFor(name) : lang(), name ? uri(name) : undefined) };
-    f.model.onDidChangeContent(() => { if (!applying) sync(); });
+    const f = { name, own: name === defaultName(text), model: window.monaco.editor.createModel(text, ideMode ? langFor(name) : lang(), name ? uri(name) : undefined) };
+    listen(f);
     files.push(f);
     return f;
   }
@@ -191,6 +200,18 @@
       return "";
     });
   }
+  // A Java file and its public class share a name, so renaming the file renames the class too, everywhere it is used. Strings and comments stay.
+  const swapName = (text, from, to) => text.replace(new RegExp(`"(?:\\\\.|[^"\\\\\\n])*"|'(?:\\\\.|[^'\\\\\\n])*'|//.*|/\\*[\\s\\S]*?\\*/|\\b${from}\\b`, "g"), (m) => (m === from ? to : m));
+  function renameClass(f, name) {
+    const [from, to] = [f.name, name].map((n) => (/^(\w+)\.java$/.exec(n) || [])[1]);
+    if (!from || !to || !new RegExp(`\\b(?:class|interface|enum|record)\\s+${from}\\b`).test(f.model.getValue())) return;
+    applying = true;
+    for (const x of files.filter((x) => x.name.endsWith(".java"))) {
+      const now = x.model.getValue(), next = swapName(now, from, to);
+      if (next !== now) x.model.pushEditOperations([], [{ range: x.model.getFullModelRange(), text: next }], () => null);
+    }
+    applying = false;
+  }
   function rename(f, row) {
     if (over) return;
     ask(row, f.name, (name) => {
@@ -199,12 +220,14 @@
       if (err) return err;
       open = open.map((n) => (n === f.name ? name : n));
       if (active === f.name) active = name;
+      renameClass(f, name);
       const old = f.model, fresh = window.monaco.editor.createModel(old.getValue(), langFor(name), uri(name));
-      fresh.onDidChangeContent(() => { if (!applying) sync(); });
       if (editor.getModel() === old) editor.setModel(fresh);
       old.dispose();
       f.model = fresh;
       f.name = name;
+      f.own = name === defaultName(fresh.getValue());
+      listen(f);
       sync();
       return "";
     });
@@ -215,8 +238,52 @@
     open = open.filter((n) => n !== f.name);
     if (active === f.name) active = open[open.length - 1] || files[0].name;
     f.model.dispose();
-    show(active);
+    if (active) show(active); else render();
     sync();
+  }
+  function close(names) {
+    open = open.filter((n) => !names.includes(n));
+    if (!open.includes(active)) active = open[open.length - 1] || null;
+    if (active) return show(active);
+    editor.setModel(null);
+    render();
+  }
+  // Rename and Delete sit behind one button at the end of the row, so a click on a file's name can only open it.
+  let menu;
+  function fileMenu(f, row, button) {
+    menu?.remove();
+    menu = el("div", "ide-menu");
+    menu.popover = "auto";
+    const item = (text, run) => { const b = el("button", "", text); b.type = "button"; b.onclick = run; menu.append(b); return b; };
+    item("Rename", () => { menu.hidePopover(); rename(f, row); });
+    const rm = item("Delete", () => {
+      if (rm.dataset.armed) { menu.hidePopover(); return remove(f); }
+      rm.dataset.armed = "1"; rm.textContent = "Delete for good?";
+    });
+    rm.disabled = files.length < 2;
+    if (rm.disabled) rm.title = "The last file cannot be deleted";
+    menu.addEventListener("toggle", (e) => { button.ariaExpanded = String(e.newState === "open"); });
+    $("ide_shell").append(menu);
+    menu.showPopover();
+    const at = button.getBoundingClientRect();
+    menu.style.left = `${Math.min(at.left, innerWidth - menu.offsetWidth - 8)}px`;
+    menu.style.top = `${at.bottom + 4 + menu.offsetHeight > innerHeight ? at.top - menu.offsetHeight - 4 : at.bottom + 4}px`;
+    menu.firstChild.focus();
+  }
+  const WIDTH = 184;
+  function sizeFiles(px, keep = true) {
+    const w = Math.round(Math.max(112, Math.min(px, $("ide_shell").clientWidth * 0.6 || px)));
+    $("ide_shell").style.setProperty("--files", `${w}px`);
+    $("ide_size").ariaValueNow = w;
+    if (keep) localStorage.setItem("fileListWidth", w);
+  }
+  function startSizing() {
+    const g = $("ide_size"), left = () => $("ide_shell").getBoundingClientRect().left;
+    sizeFiles(Number(localStorage.getItem("fileListWidth")) || WIDTH, false);
+    g.onpointerdown = (e) => { g.setPointerCapture(e.pointerId); e.preventDefault(); };
+    g.onpointermove = (e) => { if (g.hasPointerCapture(e.pointerId)) sizeFiles(e.clientX - left()); };
+    g.ondblclick = () => sizeFiles(WIDTH);
+    g.onkeydown = (e) => { const d = { ArrowLeft: -16, ArrowRight: 16 }[e.key]; if (d) { e.preventDefault(); sizeFiles($("ide_files").offsetWidth + d); } };
   }
   function render() {
     if (!ideMode) return;
@@ -225,20 +292,12 @@
       const row = el("li", f.name === active ? "on" : "");
       row.dataset.name = f.name;
       const pick = el("button", "ide-file", f.name);
-      pick.type = "button";
+      pick.type = "button"; pick.title = f.name;
       pick.onclick = () => show(f.name);
-      const rn = el("button", "ide-x", "Rename");
-      rn.type = "button";
-      rn.onclick = () => rename(f, row);
-      const rm = el("button", "ide-x", "Delete");
-      rm.type = "button";
-      rm.hidden = files.length < 2;
-      rm.onclick = () => {
-        if (rm.dataset.armed) return remove(f);
-        rm.dataset.armed = "1"; rm.textContent = "Sure?";
-        setTimeout(() => { delete rm.dataset.armed; rm.textContent = "Delete"; }, 3000);
-      };
-      row.append(pick, rn, rm);
+      const more = el("button", "ide-x");
+      more.type = "button"; more.title = "Rename or delete"; more.ariaLabel = `Rename or delete ${f.name}`; more.ariaHasPopup = "true"; more.ariaExpanded = "false";
+      more.onclick = () => fileMenu(f, row, more);
+      row.append(pick, more);
       return row;
     }));
     tabs.replaceChildren(...open.map((name) => {
@@ -246,10 +305,12 @@
       tab.setAttribute("role", "tab");
       const b = el("button", "", name); b.type = "button"; b.onclick = () => show(name);
       const x = el("button", "ide-close", "×"); x.type = "button"; x.ariaLabel = `Close ${name}`;
-      x.onclick = () => { if (open.length > 1) { open = open.filter((n) => n !== name); show(active === name ? open[open.length - 1] : active); } };
+      x.onclick = () => close([name]);
       tab.append(b, x);
       return tab;
     }));
+    $("ide_close_all").hidden = open.length < 2;
+    $("ide_empty").hidden = !!active;
     const id = current() ? current().model.getLanguageId() : lang();
     $("ide_info").textContent = `${files.length} file${files.length === 1 ? "" : "s"}   ${LABELS[id] || id}   UTF-8   4 spaces`;
   }
@@ -274,8 +335,8 @@
         editor = monaco.editor.create($("monaco"), {
           ariaLabel: "Code editor. Press Escape, then Tab to leave it.",
           model: null, automaticLayout: true, fixedOverflowWidgets: true, theme: document.documentElement.dataset.theme === "light" ? "quietLight" : "quiet",
-          minimap: { enabled: false }, fontSize: 13, tabSize: 4, scrollBeyondLastLine: false, renderLineHighlight: "line", padding: { top: 8 },
-          fontFamily: '"JetBrains Mono", ui-monospace, Menlo, monospace',
+          minimap: { enabled: false }, fontSize: 13, tabSize: 4, scrollBeyondLastLine: false, renderLineHighlight: "line", padding: { top: 8 }, overviewRulerLanes: 0, overviewRulerBorder: false, hideCursorInOverviewRuler: true,
+          fontFamily: '"IBM Plex Mono", ui-monospace, Menlo, monospace',
         });
         ideMode = box("code_mode")?.value === "ide";
         const model = monaco.editor.createModel(last, lang());
@@ -284,6 +345,8 @@
         editor.setModel(model);
         // the list is rebuilt on every click, so a double click has to be caught on the list itself
         $("ide_filelist").ondblclick = (e) => { const li = e.target.closest("li[data-name]"), f = li && files.find((x) => x.name === li.dataset.name); if (f) rename(f, li); };
+        $("ide_close_all").onclick = () => close(open);
+        startSizing();
         $("ide_new").onclick = () => { const row = el("li", "adding"); $("ide_filelist").appendChild(row); create(row); };
         editor.onDidChangeCursorPosition((e) => { $("ide_pos").textContent = `Ln ${e.position.lineNumber}, Col ${e.position.column}`; });
         // Format code: the Format button, Shift+Alt+F and the right-click "Format Document" all use the same formatter

@@ -277,6 +277,7 @@ def test_openai_sdk_accepts_built_kwargs(monkeypatch):
     ("http://localhost:11434/v1", "http://host.docker.internal:11434/v1"),
     ("http://127.0.0.1:1234/v1", "http://host.docker.internal:1234/v1"),
     ("http://localhost/v1", "http://host.docker.internal/v1"),
+    ("postgresql://me:p%40ss@localhost:5432/prep?sslmode=require", "postgresql://me:p%40ss@host.docker.internal:5432/prep?sslmode=require"),
     ("https://api.openai.com/v1", "https://api.openai.com/v1"),
     ("http://ollama:11434/v1", "http://ollama:11434/v1"),  # another container or machine is left alone
     ("", ""),

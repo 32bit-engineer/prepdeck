@@ -26,7 +26,7 @@ def quests_html(s, card: bool = True) -> str:
     for q in s["quests"]:
         ok = q["have"] >= q["need"]
         action = '<span class="badge green">Done</span>' if ok else f'<a class="quest-go" href="{q["go"]}">Open</a>'
-        rows += (f'<li class="quest{" done" if ok else ""}">{donut(100 * q["have"] / q["need"], "green", "&#10003;" if ok else "", "sm")}<div class="quest-main"><span>{e(q["name"])}</span></div><u>{q["have"]} / {q["need"]}</u>{action}</li>')
+        rows += (f'<li class="quest{" done" if ok else ""}">{donut(100 * q["have"] / q["need"], "green", "<i></i>" if ok else "", "sm")}<div class="quest-main"><span>{e(q["name"])}</span></div><u>{q["have"]} / {q["need"]}</u>{action}</li>')
     note = f'All three done. +{s["bonus"]} XP earned today.' if done == len(s["quests"]) else f'Finish all three today for a +{s["bonus"]} XP bonus.'
     return f'<div class="{"card " if card else ""}quests"><div class="quests-head"><div class="card-label">Daily quests</div><b>{done} / {len(s["quests"])}</b></div><ul>{rows}</ul><p>{note}</p></div>'
 
@@ -52,8 +52,7 @@ def people_html(search: str = "") -> str:
     search = (search or "").strip()
     if len(search) == 1:
         return '<p class="muted">Type at least 2 letters.</p>'
-    pattern = "%" + search.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
-    rows = db.query("SELECT id, username, avatar, profile FROM users WHERE verified = 1 AND username != '' AND (username LIKE ? ESCAPE '\\' OR id = ?)", pattern, me or 0, shared=True)
+    rows = db.query("SELECT id, username, avatar, profile FROM users WHERE verified = 1 AND username != '' AND (instr(lower(username), lower(?)) > 0 OR id = ?)", search, me or 0, shared=True)
     counts = profile._solved_counts()
     rows.sort(key=lambda r: (-counts.get(r["id"], 0), r["username"].lower()))
     best = sorted(counts.values(), reverse=True)

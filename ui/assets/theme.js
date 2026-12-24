@@ -2,33 +2,15 @@
 (() => {
   const KEY = "theme", root = document.documentElement;
   const get = () => { try { return localStorage.getItem(KEY) === "light" ? "light" : "dark"; } catch { return "dark"; } };
-  // The article reader is a sandboxed iframe, so its theme has to travel inside its document. The server sends a holder (archive.reader) and the
-  // frame enters the page once, complete: changing the document of a frame that still loads can leave Chrome with an empty one.
-  const reader = (holder, light) => {
-    const { doc, src } = holder.dataset;
-    const what = src ? src + (light ? "?theme=light" : "") : light ? doc.replace("<html", '<html data-theme="light"') : doc;
-    if (holder.shown === what && holder.firstElementChild) return;
-    const f = document.createElement("iframe");
-    f.className = "reader";
-    f.title = "Article";
-    f.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");  // fixed here, never taken from the page: no scripts, no access to this site
-    f.referrerPolicy = "no-referrer";
-    f.setAttribute(src ? "src" : "srcdoc", what);
-    holder.shown = what;
-    holder.classList.remove("ready");  // the placeholder shows until the article has drawn, then the article fades in
-    const ready = () => holder.shown === what && holder.classList.add("ready");
-    f.addEventListener("load", ready, { once: true });
-    setTimeout(ready, 5000);  // a frame that never reports (a blocked or very slow page) still shows what it has
-    holder.replaceChildren(f);
-  };
-
   function apply(theme) {
     const light = theme === "light";
+    root.toggleAttribute("data-switching", true);  // first.html: every colour changes at once, nothing fades behind the rest
     root.dataset.theme = theme;
     document.body?.classList.toggle("dark", !light);
-    document.querySelectorAll(".reader-holder").forEach((h) => reader(h, light));
     document.querySelectorAll(".theme-toggle").forEach((b) => { b.title = `Switch to ${light ? "dark" : "light"} mode`; b.setAttribute("aria-label", b.title); });
     try { window.setEditorTheme?.(); } catch {}  // Monaco may not be loaded yet
+    getComputedStyle(root).color;  // takes the new colours in while nothing may fade
+    requestAnimationFrame(() => root.toggleAttribute("data-switching", false));
   }
 
   apply(get());
@@ -41,13 +23,8 @@
     apply(next);
   });
   let named = false;
-  const mount = () => {
-    if (!named && document.querySelector(".theme-toggle")) { named = true; apply(get()); }
-    document.querySelectorAll(".reader-holder").forEach((h) => reader(h, get() === "light"));
-  };
+  const mount = () => { if (!named && document.querySelector(".theme-toggle")) { named = true; apply(get()); } };
   new MutationObserver(mount).observe(document.documentElement, { childList: true, subtree: true });
-  // opening another topic can swap data-doc on the same holder, which adds no node, so watch that attribute too (reader() only writes on a change, so no loop)
-  new MutationObserver((ms) => ms.forEach((m) => m.target.matches(".reader-holder") && reader(m.target, get() === "light"))).observe(document.documentElement, { attributes: true, attributeFilter: ["data-doc", "data-src"], subtree: true });
   addEventListener("DOMContentLoaded", () => { apply(get()); mount(); });
 
   // Gradio re-scopes every rule inside a media query to the page wrapper, so media queries cannot reach what sits outside it (the sidebar

@@ -72,7 +72,7 @@ An interview is a group of one or more attempts. Both have a status in [db.py](.
 
 ## 3. Data: what to store
 
-There is one shared database, one database per user and one per guest. All are SQLite files under `data/`.
+There is one shared database, one database per user and one per guest. All are SQLite files under `data/`. With `DATABASE_URL` the shared one and the users' are one PostgreSQL or MySQL database instead ([Database](configuration.md#database)).
 
 ### 3.1 Per user
 
@@ -90,7 +90,7 @@ There is one shared database, one database per user and one per guest. All are S
 | `plans`, `plan_tasks`, `sprint_reviews` | Keep | User's own work | Life of the account |
 | `lists`, `list_items`, `activity` | Keep | Small | Life of the account |
 | `settings` | Keep | Small. `quiz_round` holds a whole round as JSON | Drop a round when it ends |
-| Guest databases ([db.py](../api/db.py)) | Keep short | At most 300, 8 MB each, 24 hours | Good. They are only cleaned when a new guest arrives |
+| Guest databases ([stores.py](../api/stores.py)) | Keep short | At most 300, 8 MB each, 24 hours | Good. They are only cleaned when a new guest arrives |
 
 ### 3.2 Shared
 
@@ -127,7 +127,7 @@ Provider keys in plain text, card numbers, raw audio, prompts in logs, full IP a
 
 A search of the code, docs and deploy scripts found **no backup of any kind**. The deploy script can roll back the program but not the database ([remote.sh](../deploy/remote.sh)).
 
-1. Copy each database nightly with SQLite's own backup command. Copying the live files can give a broken copy, because recent writes sit in a separate file.
+1. Copy each database nightly with SQLite's own backup command. Copying the live files can give a broken copy, because recent writes sit in a separate file. With `DATABASE_URL`, use `pg_dump`, `mysqldump` or the provider's backups.
 2. Send the copies, encrypted, to storage outside the server. Keep 7 daily and 4 weekly.
 3. Store `KEY_ENCRYPTION_KEYS` somewhere else. Without it saved API keys are unreadable. Next to the backup, it protects nothing.
 4. Copy the databases before every deploy.
@@ -196,26 +196,28 @@ One zip: History as JSON and Markdown, submissions as code files, plans, lists a
 
 ## 6. Before SaaS
 
-### Database: stay on SQLite for now
+### Database: SQLite, or a server when you need one
 
-| | One SQLite file per user (now) | Postgres |
+Both work now: PostgreSQL (also Supabase), MySQL and MariaDB are a setting, and so is moving the data ([Database](configuration.md#database)). SQLite is the default.
+
+| | One SQLite file per user (default) | Postgres or MySQL |
 |---|---|---|
-| Separation between users | Very strong: a missed filter cannot leak another person's rows | Needs a user id in every query, or row-level rules |
+| Separation between users | Very strong: a missed filter cannot leak another person's rows | Strong: the app adds the account to every query itself and refuses one it cannot read ([servers.py](../api/servers.py), `limit`) |
 | Export and deletion | One file | Many tables |
 | Running it | Nothing to run | A service to run, tune and pay for |
 | More than one server | No | Yes |
-| Reports across users | Opens every file. The admin page already stops at 500 accounts | One query |
+| Reports across users | Opens every file. The admin page already stops at 500 accounts | Possible in one query. The admin page still asks once per account |
 | Schema changes | Once per file | Once |
 | Billing, teams, shared data | Awkward | Natural |
 
-**Recommendation:** keep SQLite and one server through phases 1 and 2. Then move only the shared database (accounts, tokens, community, and new billing and team tables) to Postgres. Leave the per-user files until you need a second server.
+**Recommendation:** keep SQLite and one server through phases 1 and 2.
 
 Move when any of these is true:
 - you start work on billing or teams
 - one server is no longer enough, or you need deploys with no interruption
 - the admin page or reports become slow
 
-Moving to Postgres alone does not allow a second server. The in-memory items in section 4 must move too, and Gradio needs each visitor kept on the same copy.
+A database server alone does not allow a second copy of the app. The in-memory items in section 4 must move too, and Gradio needs each visitor kept on the same copy.
 
 ### What SaaS needs
 
@@ -267,7 +269,7 @@ With users bringing their own keys, your costs are the server, storage and email
 | Task | Effort |
 |---|---|
 | Roles and permission check | M |
-| Shared database to Postgres | L |
+| Move to a database server: `DATABASE_URL` and `DB_MIGRATE=1` | S |
 | Plans, entitlements, hosted checkout | L |
 | Privacy policy, terms, refund text (get legal advice) | M |
 | Load test, then decide on server size | M |

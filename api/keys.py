@@ -51,7 +51,7 @@ def save(uid: int, provider: str, key: str) -> float:
     if not 8 <= len(key) <= 400 or not key.isascii() or any(c.isspace() for c in key):
         raise APIError("That does not look like an API key.")
     added = time.time()
-    db.execute("INSERT OR REPLACE INTO llm_keys VALUES (?, ?, ?, ?, ?)", uid, provider, _seal(uid, provider, key), key[-4:], added, shared=True)
+    db.upsert("llm_keys", "user_id, provider", user_id=uid, provider=provider, sealed=_seal(uid, provider, key), tail=key[-4:], added=added, shared=True)
     return added
 
 
@@ -64,7 +64,7 @@ def save_custom(uid: int, server: dict) -> float:
     if len(text) > 4000:
         raise APIError("That server's settings are too long.")
     added = time.time()
-    db.execute("INSERT OR REPLACE INTO llm_keys VALUES (?, ?, ?, ?, ?)", uid, CUSTOM, _seal(uid, CUSTOM, text), (server.get("key") or "····")[-4:], added, shared=True)
+    db.upsert("llm_keys", "user_id, provider", user_id=uid, provider=CUSTOM, sealed=_seal(uid, CUSTOM, text), tail=(server.get("key") or "····")[-4:], added=added, shared=True)
     return added
 
 

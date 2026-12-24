@@ -21,10 +21,11 @@ MAX_AGE_DAYS = 400
 KEEP = 100  # most new items taken from one fetch
 MAX_STORED = 2000  # per kind, a couple of MB at most; the oldest posts are dropped beyond this
 MAX_SEEN = 20000
+MAX_URL = 700  # characters: links are looked up by, and an index only takes so much
 PAGE_SIZE = 24  # full rows in a grid of 2, 3 or 4
 BEST = "Best first"
 SORTS = {"Newest first": "created DESC", "Oldest first": "created",
-         BEST: "CASE kind WHEN 'blogs' THEN json_extract(data, '$.points') ELSE rank END DESC, created DESC"}  # a blog post's rank is its date
+         BEST: "rank DESC, created DESC"}  # rank: the points of a blog post, how much an interview experience has to say
 
 LIST_QUERY = """query($orderBy: ArticleOrderByEnum, $keywords: [String]!, $tagSlugs: [String!], $skip: Int, $first: Int) {
   ugcArticleDiscussionArticles(orderBy: $orderBy, keywords: $keywords, tagSlugs: $tagSlugs, skip: $skip, first: $first) {
@@ -78,8 +79,8 @@ def known(kind: str) -> set:
 
 def mark_seen(urls: List[str]) -> None:
     with db.connect(shared=True) as conn:
-        conn.executemany("INSERT OR IGNORE INTO feed_seen (url, seen) VALUES (?, ?)", [(u, time.time()) for u in urls])
-        conn.execute("DELETE FROM feed_seen WHERE url NOT IN (SELECT url FROM feed_seen ORDER BY seen DESC LIMIT ?)", (MAX_SEEN,))
+        conn.executemany("INSERT INTO feed_seen (url, seen) VALUES (?, ?) ON CONFLICT DO NOTHING", [(u, time.time()) for u in urls if web_url(u)])
+        conn.execute("DELETE FROM feed_seen WHERE url NOT IN (SELECT url FROM (SELECT url FROM feed_seen ORDER BY seen DESC LIMIT ?) latest)", (MAX_SEEN,))
 
 
 def fetch_experiences() -> List[Dict[str, Any]]:
@@ -155,21 +156,22 @@ def fetch_blogs() -> List[Dict[str, Any]]:
 
 
 def web_url(url: Any) -> str:
-    """The address if it is an http(s) link, otherwise "". A link from another site must never be javascript:, data: and the like."""
+    """The address if it is an http(s) link of a sane length, otherwise "". A link from another site must never be javascript:, data: and the like."""
     url = str(url or "").strip()
-    return url if url.lower().startswith(("http://", "https://")) else ""
+    return url if url.lower().startswith(("http://", "https://")) and len(url) <= MAX_URL else ""
 
 
 def store(kind: str, items: List[Dict[str, Any]]) -> None:
     items = [x for x in items if web_url(x.get("url"))]  # an item with no web link is dropped
-    rank = "quality" if kind == "experiences" else "created"
+    rank = "quality" if kind == "experiences" else "points"
     with db.connect(shared=True) as conn:
         conn.executemany(
-            "INSERT OR REPLACE INTO feed_items (url, kind, title, created, rank, data) VALUES (?, ?, ?, ?, ?, ?)",
-            [(x["url"], kind, x["title"], x["created"], x[rank], json.dumps(x)) for x in items],
+            """INSERT INTO feed_items (url, kind, title, created, rank, data) VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(url) DO UPDATE SET
+               kind = excluded.kind, title = excluded.title, created = excluded.created, rank = excluded.rank, data = excluded.data""",
+            [(x["url"], kind, x["title"], x["created"], x.get(rank, 0), json.dumps(x)) for x in items],
         )
         conn.execute(
-            "DELETE FROM feed_items WHERE kind = ? AND url NOT IN (SELECT url FROM feed_items WHERE kind = ? ORDER BY created DESC LIMIT ?)",
+            "DELETE FROM feed_items WHERE kind = ? AND url NOT IN (SELECT url FROM (SELECT url FROM feed_items WHERE kind = ? ORDER BY created DESC LIMIT ?) latest)",
             (kind, kind, MAX_STORED),
         )
         conn.execute("DELETE FROM feed_pages WHERE url NOT IN (SELECT url FROM feed_items)")  # a post that left the archive takes its cached text with it
@@ -179,7 +181,7 @@ def load(search: str = "") -> Dict[str, Any]:
     out: Dict[str, Any] = {"updated": float(db.get_setting("feed.updated", "0", shared=True))}
     for kind in ("experiences", "blogs"):
         rows = db.query(
-            "SELECT data FROM feed_items WHERE kind = ? AND (? = '' OR instr(lower(data), lower(?)) > 0) ORDER BY rank DESC",
+            "SELECT data FROM feed_items WHERE kind = ? AND (? = '' OR instr(lower(data), lower(?)) > 0) ORDER BY " + ("rank" if kind == "experiences" else "created") + " DESC",
             kind, search.strip(), search.strip(), shared=True,
         )
         out[kind] = [json.loads(r["data"]) for r in rows]
@@ -193,8 +195,8 @@ def page(kind: str, area: str = "", search: str = "", number: int = 0, size: int
         where += " AND instr(lower(data), lower(?)) > 0"
         args.append(search.strip())
     if area:
-        where += " AND EXISTS (SELECT 1 FROM json_each(feed_items.data, '$.areas') WHERE value = ?)"
-        args.append(area)
+        where += " AND instr(data, ?) > 0"  # the list of areas in the JSON: a quoted word inside a text has its quotes escaped there
+        args.append(json.dumps(area))
     total = db.query(f"SELECT COUNT(*) AS n FROM feed_items WHERE {where}", *args, shared=True)[0]["n"]
     rows = db.query(f"SELECT data FROM feed_items WHERE {where} ORDER BY {SORTS.get(sort, SORTS[BEST])}, url LIMIT ? OFFSET ?", *args, size, max(number, 0) * size, shared=True)
     return [json.loads(r["data"]) for r in rows], total

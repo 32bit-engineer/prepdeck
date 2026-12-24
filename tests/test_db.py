@@ -2,7 +2,7 @@ import random
 
 import pytest
 
-from api import db
+from api import db, stores
 
 
 @pytest.fixture(autouse=True)
@@ -82,11 +82,12 @@ def test_skill_breakdown():
     assert group("Tries")["skills"] == {"Optimality": 4, "Edge cases": 2}
 
 
+@pytest.mark.sqlite
 def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     import sqlite3
     path = str(tmp_path / "old.db")
     con = sqlite3.connect(path)
-    con.executescript(db.SCHEMA.replace(db.NEW_ID, db.OLD_ID))
+    con.executescript(stores.SCHEMA.replace(stores.NEW_ID, stores.OLD_ID))
     con.execute("INSERT INTO saved (id, kind, key, title, created, page) VALUES (7, 'post', 'k', 'T', 1.5, x'00ff')")
     con.commit()
     con.close()
@@ -98,9 +99,10 @@ def test_old_database_gets_new_columns(tmp_path, monkeypatch):
     assert db.execute("INSERT INTO saved (kind, key, title, created) VALUES ('post', 'k2', 'U', 2)") == 8  # 7 is never given out again
 
 
+@pytest.mark.sqlite
 def test_no_table_gives_a_deleted_rows_number_to_the_next_one():
     for r in db.query("SELECT name, sql FROM sqlite_master WHERE type = 'table'"):
-        assert "id INTEGER PRIMARY KEY" not in r["sql"].replace(db.NEW_ID, ""), r["name"]
+        assert "id INTEGER PRIMARY KEY" not in r["sql"].replace(stores.NEW_ID, ""), r["name"]
 
 
 def test_resolve_fixed_picks_untouched():

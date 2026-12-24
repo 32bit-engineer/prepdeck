@@ -225,7 +225,7 @@ def test_a_full_quiz_round_is_scored_and_recorded_once():
     assert state["done"]
     assert db.query("SELECT key, score FROM activity WHERE kind = 'quiz'") == [{"key": "hld", "score": 1.0}]
     assert plan.xp() == 10 * quiz.ROUND
-    assert plan.daily()[dt.date.today().isoformat()] == {"quiz": 1}  # single answers stay out of the heatmap
+    assert plan.daily()[dt.date.today().isoformat()] == {"quiz": 1}  # single answers stay out of the year of activity
 
 
 def test_playbook_articles_exist():
@@ -297,15 +297,6 @@ def test_daily_challenge_is_the_same_set_all_day():
 def test_career_ladder(points, name, to_go):
     r = plan.rank(points)
     assert (r["name"], r["to_go"]) == (name, to_go)
-
-
-def test_heatmap_shows_a_full_year():
-    from ui.plan import heatmap
-
-    days = {(MON - dt.timedelta(n)).isoformat(): {"quiz": 1} for n in (0, 1, 2, 200)}
-    out = heatmap(days, MON)
-    assert out.count("data-tip=") == 52 * 7 + 1
-    assert "4</b><span>activities this year" in out and "3</b><span>longest streak" in out
 
 
 def test_a_tick_given_by_hand_can_be_taken_back():

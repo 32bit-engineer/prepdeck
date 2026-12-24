@@ -65,12 +65,12 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
             raise APIError(coding.OLD_CHAT)
         if op == "live":
             history[:] = with_teaching(history, practice)
-            reply = voice.live_session(history, work, "practice" if practice else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""))
+            reply = voice.live_session(history, work + coding.checked(history, code, ctx), "practice" if practice else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""))
         elif op == "look":  # what is on their screen, for the live model's background context
-            reply = {"work": work[:12000]}
+            reply = {"work": work[:12000] + (coding.checked(history, code, ctx) if work.strip() else "")}
         elif op == "review":  # the live model wants something checked: the chat model does it, with the same tools as in a typed interview
             llm = router.get(ctx.get("chat_model") or ctx["model"])
-            asked = [*history, {"role": "user", "content": ASK_REVIEW}]
+            asked = [*history, {"role": "user", "content": ASK_REVIEW + coding.checked(history, code, ctx)}]
             tools = coding.interviewer_tools(code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, asked) else None
             said, _, notes = "".join(agent.chat(llm, asked, tools, work) if tools else llm.chat(asked, work)).partition(NOTES_MARK)
             if notes.strip() and history[-1]["role"] == "assistant":

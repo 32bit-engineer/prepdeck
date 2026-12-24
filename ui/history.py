@@ -15,9 +15,8 @@ from pygments.util import ClassNotFound
 from api import db, lists, models, runner, saved, users
 from api.llm import CODE_MARK, NOTES_MARK
 from resources.data import interview_types
+from ui.progress import NAMES
 from utils.ui import empty
-
-TYPE_LABELS = {v: k for k, v in interview_types}
 
 
 def when(ts: float) -> str:
@@ -105,16 +104,16 @@ def attempt_html(a, p, opened: bool) -> str:
         feedback = f'<p class="muted">{why}</p>'
     code = md(f"```{fence}\n{final}\n```") if final else '<p class="muted">No code was saved in this attempt.</p>'
     if subs:
-        rows = "".join(f'<details><summary>{verdict_html(x["verdict"])} · {when(x["created_at"])}</summary>{md(f"```{fence}" + chr(10) + x["code"] + chr(10) + "```")}</details>' for x in reversed(subs))
+        rows = "".join(f'<details><summary><span>{verdict_html(x["verdict"])}</span><span class="muted">{when(x["created_at"])}</span></summary>{md(f"```{fence}" + chr(10) + x["code"] + chr(10) + "```")}</details>' for x in reversed(subs))
         code += f'<div class="subs"><div class="muted small">{len(subs)} submission{"s" if len(subs) != 1 else ""}, newest first</div>{rows}</div>'
     bubbles = "".join(
-        f'<div class="bubble {"you" if you else "them"}"><b>{"You" if you else "Interviewer"}</b>{md(you or them)}</div>' for you, them in chat_of(a["id"]))
+        f'<div class="bubble {"you" if you else "them"}"><b>{"You" if you else "Teacher" if a["mode"] == "practice" else "Interviewer"}</b>{md(you or them)}</div>' for you, them in chat_of(a["id"]))
     chat = bubbles or '<p class="muted">No messages were sent to the interviewer in this attempt.</p>'
     resume = "" if db.ended_interview(a) else f'<a class="secondary" href="/?resume={a["id"]}#interview">{continue_label(a)}</a>'
     kind = badge("Practice" if a["mode"] == "practice" else "Interview", "")
     return (f'<details class="attempt"{" open" if opened else ""}><summary><span>{when(a["started_at"])}</span>{kind}{attempt_status(a)}'
             f'<span class="muted">{html.escape(models.label(a["model"]))}</span></summary><div class="attempt-body">{resume}'
-            f'<h4>Feedback</h4>{feedback}<h4>Code</h4>{code}<h4>Chat</h4>{chat}</div></details>')
+            f'<h4 class="part">Feedback</h4>{feedback}<h4 class="part">Code</h4>{code}<h4 class="part">Chat</h4>{chat}</div></details>')
 
 
 def attempts_view(problem_id, page=0):
@@ -133,21 +132,18 @@ def attempts_view(problem_id, page=0):
 
 
 def problem_head(p) -> str:
-    kind, tone = TYPE_BADGES.get(p["type"], (TYPE_LABELS.get(p["type"], p["type"]), ""))
+    kind = NAMES.get(p["type"], p["type"])
     last = db.query("""SELECT * FROM attempts WHERE problem_id = ? AND NOT (mode = 'interview' AND status = 'finished')
                        ORDER BY COALESCE(last_active, started_at) DESC, id DESC LIMIT 1""", p["id"])
     acts = f'<a class="primary" href="/problem/{p["id"]}">Practice this problem</a>'
     if last:
         acts = f'<a class="secondary" href="/problem/{p["id"]}?fresh=1">Start again</a><a class="primary" href="/?resume={last[0]["id"]}#interview">{continue_label(last[0])}</a>'
     return (f'<div class="page" data-problem="{p["id"]}"><a class="quiet back" href="#history">Back to history</a><div class="page-head"><h1>{html.escape(p["title"])}</h1>'
-            f'<p>{badge(kind, tone)} {badge(p["difficulty"], p["difficulty"].lower())} {html.escape(p["topic"])}</p>'
+            f'<p>{badge(kind, "")} {badge(p["difficulty"], p["difficulty"].lower())} {html.escape(p["topic"])}</p>'
             f'<div class="page-acts">{lists.button_html("problem:" + str(p["id"]), p["title"])}{acts}</div></div></div>')
 
 
 PAGE_SIZE = 10
-
-
-TYPE_BADGES = {"coding": ("DSA", "blue"), "lld": ("LLD", "violet"), "system_design": ("HLD", "teal"), "sql": ("SQL", "teal")}
 
 
 def badge(text: str, tone: str) -> str:
@@ -173,7 +169,7 @@ def load_table(page, sort, status, type_, search):
             heading = day
         elif not items:
             items = '<ul class="rows">'
-        kind = TYPE_BADGES.get(p["type"], (TYPE_LABELS.get(p["type"], p["type"]), ""))[0]
+        kind = NAMES.get(p["type"], p["type"])
         tries = f'{p["attempts"]} attempt{"s" if p["attempts"] != 1 else ""}'
         stamp = time.strftime("%H:%M" if day else "%d %b %Y", time.localtime(at))
         items += (f'<li class="log"><div><a href="#history/{p["id"]}">{html.escape(p["title"])}</a><small>{html.escape(kind)}, {html.escape(p["difficulty"])}, {html.escape(p["topic"])}, {tries}</small></div>'
@@ -204,7 +200,7 @@ def get_history_ui() -> None:
             gr.HTML('<div class="page"><div class="page-head"><h1>History</h1><p>Every problem you have opened, with its attempts, code, chat and feedback.</p></div></div>')
             with gr.Row(equal_height=True, elem_id="history_filters"):
                 search = gr.Textbox(label="Search", placeholder="Problem or topic", max_lines=1, scale=1)
-                type_ = gr.Dropdown(label="Interview", choices=[("All", "All")] + interview_types, value="All", scale=1, filterable=False)
+                type_ = gr.Dropdown(label="Interview", choices=[("All", "All")] + [(NAMES.get(key, label), key) for label, key in interview_types], value="All", scale=1, filterable=False)
                 status = gr.Dropdown(label="Status", choices=list(db.PROBLEM_STATUSES), value="All", scale=1, filterable=False)
                 sort = gr.Dropdown(label="Sort by", choices=list(db.PROBLEM_SORTS), value="Last attempted", scale=1, filterable=False)
             table = gr.HTML(elem_id="history_table")

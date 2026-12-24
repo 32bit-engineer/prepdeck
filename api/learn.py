@@ -85,5 +85,5 @@ def _page(key: str) -> str:
     else:
         credit = "From [java-design-patterns](https://github.com/iluwatar/java-design-patterns) by Ilkka Seppälä and contributors, MIT license."
     out = archive.markdown_page(f"{text}\n\n---\n\n{credit}", url)
-    db.execute("INSERT OR REPLACE INTO learn_pages VALUES (?, ?)", key, archive.pack(out), shared=True)
+    db.upsert("learn_pages", "key", key=key, page=archive.pack(out), shared=True)
     return out

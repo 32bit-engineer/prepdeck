@@ -12,8 +12,7 @@ def two_users(tmp_path, monkeypatch):
     monkeypatch.delenv("DB_PATH", raising=False)
     monkeypatch.setattr(db, "DATA", tmp_path)
     for uid, name in ((1, "alice1"), (2, "bob2")):
-        db.execute("INSERT INTO users (id, email, pw_hash, verified, created, username) VALUES (?,?,'x',1,?,?)",
-                   uid, f"u{uid}@x.co", time.time(), name, shared=True)
+        assert db.execute("INSERT INTO users (email, pw_hash, verified, created, username) VALUES (?,'x',1,?,?)", f"u{uid}@x.co", time.time(), name, shared=True) == uid
     token = users.current.set(1)
     yield
     users.current.reset(token)

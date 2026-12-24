@@ -115,7 +115,7 @@ def solutions(ctx, lang: str, router, starter: str = "", judge=None):
         yield _note("The model could not write an optimal solution that passes every test. Press the button to try again, or pick a stronger grading model.")
         return
     if slug and judge:  # only what passed every test is shared
-        db.execute("INSERT OR REPLACE INTO bank_solutions (slug, lang, body) VALUES (?,?,?)", slug, lang, body, shared=True)
+        db.upsert("bank_solutions", "slug, lang", slug=slug, lang=lang, body=body, shared=True)
     else:
-        db.execute("INSERT OR REPLACE INTO solutions (problem_id, lang, body) VALUES (?,?,?)", pid, lang, body)
+        db.upsert("solutions", "problem_id, lang", problem_id=pid, lang=lang, body=body)
     yield md(body)

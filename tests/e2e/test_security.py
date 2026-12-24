@@ -27,8 +27,9 @@ def b64(raw) -> str:
 
 def forge(server, secret=SECRET, alg="HS256", **claims) -> str:
     now = int(time.time())
-    from api import auth  # only for the instance id, which depends on the data folder: set it to the server's own
-    body = {"sub": "1", "email": "a@example.test", "iat": now, "exp": now + 600, "iss": hashlib.sha256(str(server.data.resolve()).encode()).hexdigest()[:10], **claims}
+    from api import servers  # only for the instance id, which depends on where the server's data is
+    home = servers.open_server(server.database).home if server.database else str(server.data.resolve())
+    body = {"sub": "1", "email": "a@example.test", "iat": now, "exp": now + 600, "iss": hashlib.sha256(home.encode()).hexdigest()[:10], **claims}
     head = b64({"alg": alg, "typ": "JWT"})
     payload = b64(body)
     sig = hmac.new(secret.encode(), f"{head}.{payload}".encode(), hashlib.sha256).digest() if alg == "HS256" else b""

@@ -155,8 +155,8 @@ def play(current, message: str):
 
 
 def home_html() -> str:
-    today = dt.date.today().isoformat()
-    daily = db.query("SELECT score FROM activity WHERE kind = 'quiz' AND key = 'daily' AND date(at, 'unixepoch', 'localtime') = ? ORDER BY id LIMIT 1", today)
+    midnight = dt.datetime.combine(dt.date.today(), dt.time()).timestamp()
+    daily = db.query("SELECT score FROM activity WHERE kind = 'quiz' AND key = 'daily' AND at >= ? ORDER BY id LIMIT 1", midnight)
     best = db.query("SELECT COALESCE(MAX(score), 0) AS n FROM activity WHERE kind = 'survival'")[0]["n"]
     wrong = len(missed())
     open_round = kept()
@@ -172,7 +172,7 @@ def home_html() -> str:
         top = ("In progress", name_of(open_round["mode"]), f'{at}, {open_round["correct"]} right so far', button("Continue", "quiz_bridge", "resume", "", cls="primary"))
     else:
         top = ("Today's quiz", "Ten questions, one from every corner", daily_stat, button("Play again" if daily else "Play", "quiz_bridge", "start", "daily", cls="primary"))
-    pop = f'<div class="card pop"><div class="card-label">{top[0]}</div><h2>{e(top[1])}</h2><p>{e(top[2])}</p><div class="dash-acts">{top[3]}</div></div>'
+    lead = f'<section class="card lead"><div><small>{top[0]}</small><h2>{e(top[1])}</h2><p>{e(top[2])}</p></div>{top[3]}</section>'
     modes = (
         (mode("daily", "Ten questions from every area. A new set each day.", daily_stat, "Play again" if daily else "Play") if open_round and open_round["mode"] != "daily" else "")
         + (mode("survival", "Three lives. Keep answering until you run out.", f"Your best: {best:g}", "Play") if not open_round or open_round["mode"] != "survival" else "")
@@ -193,7 +193,7 @@ def home_html() -> str:
         areas += (f'<div class="area {k}"><div class="area-top"><b>{e(plan.QUIZZES[k])}</b><span>{len(v)} questions</span></div>'
                   f'<div class="track"><i style="width:{acc}%"></i></div><div class="area-foot"><span>{note}</span>{button("Start", "quiz_bridge", "start", k, cls="quiet")}</div></div>')
     return f'''<div class="page quiz-home"><div class="page-head"><h1>Quiz</h1><p>Short rounds that keep concepts sharp. Every right answer earns 10 XP.</p></div>
-      {pop}<div class="modes">{modes}</div><h2 class="section">One area at a time</h2><div class="areas">{areas}</div></div>'''
+      {lead}<div class="modes">{modes}</div><h2 class="section">One area at a time</h2><div class="areas">{areas}</div></div>'''
 
 
 def quiz_html(state) -> str:

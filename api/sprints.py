@@ -167,7 +167,7 @@ def review(llm, n: int, today: dt.date) -> None:
         raise ValueError(f"The model's review couldn't be used ({problem}). Try again, or pick a stronger grading model on the Models page.")
     if (plan.current() or {}).get("id") != p["id"]:
         raise plan.Replaced("Your plan was replaced or deleted in another tab, so this review was not kept.")
-    db.execute("INSERT OR REPLACE INTO sprint_reviews (n, created, finished, data) VALUES (?,?,?,?)", n, time.time(), perf["finished"], json.dumps({"reviews": got, "performance": perf, "rating": rating(perf, got), "today": today.isoformat()}))
+    db.upsert("sprint_reviews", "n", n=n, created=time.time(), finished=perf["finished"], data=json.dumps({"reviews": got, "performance": perf, "rating": rating(perf, got), "today": today.isoformat()}))
 
 
 def reviews() -> Dict[int, Dict[str, Any]]:

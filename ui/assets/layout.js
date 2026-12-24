@@ -50,7 +50,7 @@
       if (b.dataset.show === "console") b.hidden = !console_;
       if (b.dataset.show === "code") b.textContent = document.querySelector("#panel_code .panel-title")?.textContent || "Code";
     });
-    const head = document.getElementById("session_name"), name = document.querySelector("#problem_description :is(h1, h2)")?.textContent.trim() || "";
+    const head = document.getElementById("session_name"), name = (document.querySelector("#problem_description :is(h1, h2)") || document.querySelector("#problem_meta .kind"))?.textContent.trim() || "";
     if (head && head.textContent !== name) head.textContent = name;
   }
 
@@ -165,14 +165,49 @@
     const out = document.getElementById("iv_summary");
     if (!out?.offsetParent) return;
     const kind = pick("interview_type_select"), level = pick("difficulty_select"), topics = [...document.querySelectorAll("#topic_select .token span")].map((t) => t.textContent.trim()).filter((t) => t && t !== "Random");
-    const text = [kind, level === "Random" ? "any difficulty" : level, topics.length > 2 ? `${topics.length} topics` : topics.join(" and ") || "any topic", document.querySelector("#timed input")?.checked && `${document.querySelector("#minutes input[type=number]")?.value || 45} minutes`].filter(Boolean).join(", ");
+    const grill = document.getElementById("grill_box"), fits = ["Surprise me", "Coding", "System design"].includes(kind) || (kind === "Low-level design" && !document.querySelector("#timed input")?.checked);  // a timed LLD assistant asks nothing
+    grill?.toggleAttribute("hidden", !fits);
+    const grillOn = fits && grill?.querySelector("#grill input")?.checked;
+    const text = [kind, level === "Random" ? "any difficulty" : level, topics.length > 2 ? `${topics.length} topics` : topics.join(" and ") || "any topic", document.querySelector("#timed input")?.checked && `${document.querySelector("#minutes input[type=number]")?.value || 45} minutes`, grillOn && `${pick("grill_level").split(" ")[0]} grilling`].filter(Boolean).join(", ");
     if (out.textContent !== text) out.textContent = text;
+    document.querySelectorAll(".tip[data-for]").forEach((t) => document.querySelector(`${t.dataset.for} input`)?.setAttribute("aria-describedby", t.id));
     const resume = document.getElementById("iv_resume"), head = resume?.querySelector("button.label-wrap");
     resume?.toggleAttribute("hidden", kind !== "Resume");
     if (kind !== type) { type = kind; if (kind === "Resume" && head && !head.classList.contains("open")) head.click(); }
   }, 250);
   // typing in a list that filters replaces the chosen value instead of adding to it
   document.addEventListener("focusin", (e) => { if (e.target.matches?.('input[role="listbox"], input[role="combobox"]') && !e.target.readOnly) setTimeout(() => e.target.select()); });
+})();
+
+// A tip (utils/ui.py): more about a control while it is pointed at, focused with the keyboard or tapped. It can be pointed at itself, and Escape closes it.
+(() => {
+  let open = null, timer = 0;
+  const hide = () => { clearTimeout(timer); if (open?.isConnected && open.matches(":popover-open")) open.hidePopover(); open = null; };
+  const find = (el) => { const tip = [...document.querySelectorAll(".tip[data-for]")].find((t) => el.closest?.(t.dataset.for)); return tip && [tip, el.closest(tip.dataset.for)]; };
+  const show = (tip, at) => {
+    clearTimeout(timer);
+    if (open === tip) return;
+    hide();
+    if (!at.isConnected || !tip.isConnected) return;
+    open = tip;
+    tip.showPopover();
+    const r = at.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight, under = r.bottom + 8;
+    const beside = h > 160 && r.right + w + 28 < innerWidth;  // a tall one would cover the options below
+    tip.style.left = `${beside ? r.right + 12 : Math.max(16, Math.min(r.left, innerWidth - w - 16))}px`;
+    tip.style.top = `${beside ? Math.max(8, Math.min(r.top - h / 2, innerHeight - h - 8)) : under + h < innerHeight - 8 ? under : Math.max(8, r.top - h - 8)}px`;
+  };
+  document.addEventListener("pointerover", (e) => {
+    if (e.pointerType === "touch") return;
+    if (open?.contains(e.target)) return clearTimeout(timer);
+    const hit = find(e.target);
+    clearTimeout(timer);
+    timer = hit ? setTimeout(show, 120, ...hit) : open ? setTimeout(hide, 200) : 0;
+  });
+  document.addEventListener("click", (e) => { const hit = e.pointerType === "touch" && find(e.target); if (hit) show(...hit); });
+  document.addEventListener("pointerdown", (e) => { if (e.pointerType === "touch" && !open?.contains(e.target)) hide(); });
+  document.addEventListener("focusin", (e) => { const hit = e.target.matches?.(":focus-visible") && find(e.target); hit ? show(...hit) : hide(); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") hide(); });
+  addEventListener("scroll", hide, { passive: true });
 })();
 
 // The button at the top of the sidebar: collapses it, or on a tablet (where it is icons only) opens the drawer. A phone has Menu in its bottom bar.

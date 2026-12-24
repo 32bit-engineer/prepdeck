@@ -10,7 +10,10 @@ Where to look first: `logs/app.log` when you run without Docker, `docker compose
 | `docker compose` says `SANDBOX_TOKEN` is not set | Use `./start.sh --docker`, which creates it, or add `SANDBOX_TOKEN=<a long random string>` to `.env` (`openssl rand -hex 24`). |
 | Docker: "permission denied" on `data/` | The container's user must own `./data`. Set `APP_USER` in `.env` to `$(id -u):$(id -g)` on Linux, or `0` on Docker Desktop for Mac or Windows. |
 | Docker is unhealthy after an upgrade | `docker compose ps` and `docker compose logs interviewer`. A line `GRADIO_SERVER_NAME=127.0.0.1` in `.env` makes the app unreachable from outside its container: delete it. |
-| Problems tab is empty or shows an error | The problem bank is still downloading or failed. See [the problem bank](configuration.md#problem-bank). |
+| "The database in DATABASE_URL cannot be used" | The rest of the line says why: a wrong password or name, a server that does not answer, or a package that is missing (`pip install -r requirements.txt`). See [Database](configuration.md#database). |
+| "DB_MIGRATE is on, but ... already has data of its own" | Somebody has used that database already, so nothing was copied. Point `DATABASE_URL` at an empty one, or remove `DB_MIGRATE` to use it as it is. |
+| All accounts are gone after setting `DATABASE_URL` | They are still in `data/`. Set `DB_MIGRATE=1` and restart, before anybody signs up on the new database. |
+| The Problems page is empty or shows an error | The problem bank is still downloading or failed. See [the problem bank](configuration.md#problem-bank). |
 
 ## Models
 
@@ -39,4 +42,4 @@ Where to look first: `logs/app.log` when you run without Docker, `docker compose
 
 ## Starting over
 
-Stop the app and delete `data/` to remove accounts, history and the problem bank. To clear only some progress, use **Reset progress** on the Dashboard.
+Stop the app and delete `data/` to remove accounts, history and the problem bank. With `DATABASE_URL`, empty that database too. To clear only some progress, use **Reset progress** on the Dashboard.

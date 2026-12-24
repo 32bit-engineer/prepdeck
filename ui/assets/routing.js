@@ -97,13 +97,21 @@
   // the selected entry stays in view in a low window, also when the level card takes room from the list or Admin joins it
   const inView = (a) => a?.scrollIntoView({ block: "nearest" });
   const low = new ResizeObserver(() => inView(document.querySelector(".side-pages a.selected")));
-  const light = (page) => links().forEach((a) => {
-    const on = a.dataset.page === page;
-    if (a.classList.contains("selected") === on) return;
-    a.classList.toggle("selected", on);
-    on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-    if (on && a.closest(".side-pages")) inView(a);
-  });
+  const light = (page) => {
+    if (document.body.dataset.page !== page) {  // the top bar says where this is
+      document.body.dataset.page = page;
+      const a = [...links()].find((x) => x.dataset.page === page && x.closest(".side-group"));
+      document.querySelector(".crumb span")?.replaceChildren(a?.closest(".side-group").querySelector("h2")?.textContent || "");
+      document.querySelector(".crumb b")?.replaceChildren(a?.title || "");
+    }
+    links().forEach((a) => {
+      const on = a.dataset.page === page;
+      if (a.classList.contains("selected") === on) return;
+      a.classList.toggle("selected", on);
+      on ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+      if (on && a.closest(".side-pages")) inView(a);
+    });
+  };
   // the page a problem belongs to: an interview to Interview, practice to the page it was opened from, or Problems when it came from a link
   const lit = () => {
     if (val("session_mode") === "interview") return "interview";
@@ -130,7 +138,7 @@
   // a lesson starts at its title, wherever the roadmap was scrolled to
   document.addEventListener("click", (e) => { if (e.target.closest?.('[data-act="ladder"]')) window.scrollTo(0, 0); });
   // a row of tabs that goes on past its edge fades there
-  const TABS = ".segmented .wrap, .tabset, #ide .tab-wrapper";
+  const TABS = ".segmented .wrap, .choice .wrap, .tabset, #ide .tab-wrapper";
   const fade = (row) => {
     const more = row.scrollWidth - row.clientWidth > 2 ? (row.scrollLeft > 2 ? "start " : "") + (row.scrollLeft + row.clientWidth < row.scrollWidth - 2 ? "end" : "") : "";
     if ((row.dataset.more || "") !== more) row.dataset.more = more;

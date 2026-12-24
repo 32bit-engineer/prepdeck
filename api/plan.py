@@ -276,7 +276,7 @@ def adjust(change: str, llm, today: dt.date) -> None:
         if (current() or {}).get("id") != p["id"]:  # the model took its time, and the plan was replaced meanwhile
             raise Replaced("Your plan was replaced or deleted in another tab, so it was not adjusted.")
         con.execute("DELETE FROM plan_tasks WHERE status = 'todo'")
-        con.execute("UPDATE plan_tasks SET data = json_remove(data, '$.phase')")
+        con.executemany("UPDATE plan_tasks SET data = ? WHERE id = ?", [(json.dumps({k: v for k, v in t["data"].items() if k != "phase"}), t["id"]) for t in tasks() if "phase" in t["data"]])
         con.execute("UPDATE plans SET outline = ? WHERE id = ?", (json.dumps(outline), p["id"]))
         _insert(con, queue, dates, max([t["pos"] for t in done], default=-1) + 1)
 
@@ -306,6 +306,25 @@ def update(name: str, minutes, weekdays: List[str], today: dt.date) -> None:
             _relay(current(), today, [t for t in every if t["status"] == "todo"], used=sum(t["minutes"] for t in every if t["done_day"] == today.isoformat()))
 
 
+def _day(at: float) -> str:
+    """The local day of a moment. Worked out here: a database server has a time zone of its own."""
+    return dt.date.fromtimestamp(at).isoformat()
+
+
+def _per_day(rows: List[Dict[str, Any]]) -> Dict[str, Dict[str, int]]:
+    """{local day: {kind: how many}} for rows of at, kind and what. The same `what` counts once a day, and one that is '' every time."""
+    out: Dict[str, Dict[str, int]] = {}
+    seen = set()
+    for r in rows:
+        day = _day(r["at"])
+        if r["what"] and (day, r["kind"], r["what"]) in seen:
+            continue
+        seen.add((day, r["kind"], r["what"]))
+        kinds = out.setdefault(day, {})
+        kinds[r["kind"]] = kinds.get(r["kind"], 0) + 1
+    return out
+
+
 REVISE_AFTER = [3, 7, 21, 60]
 
 
@@ -313,18 +332,18 @@ def due_for_revision(now: Optional[float] = None, limit: int = 5) -> List[Dict[s
     """Solved problems that are due another go. The gap grows each time they are solved again on a later day."""
     now = now if now is not None else time.time()
     rows = db.query(
-        """SELECT p.id, p.title, p.difficulty, p.topic, date(s.created_at, 'unixepoch', 'localtime') AS day, MAX(s.created_at) AS at
+        """SELECT p.id, p.title, p.difficulty, p.topic, s.created_at AS at
            FROM submissions s JOIN attempts a ON a.id = s.attempt_id JOIN problems p ON p.id = a.problem_id
-           WHERE s.verdict LIKE 'Accepted%' GROUP BY p.id, day""")
+           WHERE s.verdict LIKE 'Accepted%'""")
     seen: Dict[int, Dict[str, Any]] = {}
     for r in rows:
-        x = seen.setdefault(r["id"], {**r, "times": 0})
-        x["times"] += 1
+        x = seen.setdefault(r["id"], {**r, "solved_on": set()})
+        x["solved_on"].add(_day(r["at"]))
         x["at"] = max(x["at"], r["at"])
     out = []
     for x in seen.values():
         days = int((now - x["at"]) // 86400)
-        gap = REVISE_AFTER[min(x["times"] - 1, len(REVISE_AFTER) - 1)]
+        gap = REVISE_AFTER[min(len(x["solved_on"]) - 1, len(REVISE_AFTER) - 1)]
         if days >= gap:
             out.append({"id": x["id"], "title": x["title"], "difficulty": x["difficulty"], "topic": x["topic"], "days": days, "overdue": days - gap})
     return sorted(out, key=lambda x: -x["overdue"])[:limit]
@@ -495,15 +514,10 @@ def log(kind: str, key: str, score: Optional[float] = None) -> None:
 
 def daily() -> Dict[str, Dict[str, int]]:
     """{'2026-12-17': {'submissions': 3, 'interviews': 1, 'read': 2, 'quiz': 1}} in local time."""
-    rows = db.query(
-        """SELECT date(created_at, 'unixepoch', 'localtime') AS day, 'submissions' AS kind, COUNT(*) AS n FROM submissions GROUP BY 1
-           UNION ALL SELECT date(ended_at, 'unixepoch', 'localtime'), 'interviews', COUNT(*) FROM attempts WHERE ended_at IS NOT NULL GROUP BY 1
-           UNION ALL SELECT date(at, 'unixepoch', 'localtime'), kind, COUNT(DISTINCT CASE kind WHEN 'read' THEN key ELSE id END) FROM activity WHERE kind IN ('read', 'quiz') GROUP BY 1, 2"""
-    )
-    out: Dict[str, Dict[str, int]] = {}
-    for r in rows:
-        out.setdefault(r["day"], {})[r["kind"]] = r["n"]
-    return out
+    return _per_day(db.query(
+        """SELECT created_at AS at, 'submissions' AS kind, '' AS what FROM submissions
+           UNION ALL SELECT ended_at, 'interviews', '' FROM attempts WHERE ended_at IS NOT NULL
+           UNION ALL SELECT at, kind, CASE kind WHEN 'read' THEN key ELSE '' END FROM activity WHERE kind IN ('read', 'quiz')"""))
 
 
 def streak(days: Dict[str, Any], today: dt.date) -> int:
@@ -528,16 +542,11 @@ QUEST_BONUS = 100
 
 def quest_days() -> Dict[str, Dict[str, int]]:
     """{day: {'solve': n, 'read': n, 'quiz': n}} in local time."""
-    rows = db.query(
-        """SELECT date(s.created_at, 'unixepoch', 'localtime') AS day, 'solve' AS kind, COUNT(DISTINCT a.problem_id) AS n
-             FROM submissions s JOIN attempts a ON a.id = s.attempt_id WHERE s.verdict LIKE '%Accepted%' GROUP BY 1
-           UNION ALL SELECT date(at, 'unixepoch', 'localtime'), 'read', COUNT(DISTINCT key) FROM activity WHERE kind = 'read' GROUP BY 1
-           UNION ALL SELECT date(at, 'unixepoch', 'localtime'), 'quiz', COUNT(*) FROM activity WHERE kind = 'answer' AND score = 1 GROUP BY 1"""
-    )
-    out: Dict[str, Dict[str, int]] = {}
-    for r in rows:
-        out.setdefault(r["day"], {})[r["kind"]] = r["n"]
-    return out
+    return _per_day(db.query(
+        """SELECT s.created_at AS at, 'solve' AS kind, '' || a.problem_id AS what
+             FROM submissions s JOIN attempts a ON a.id = s.attempt_id WHERE s.verdict LIKE '%Accepted%'
+           UNION ALL SELECT at, 'read', key FROM activity WHERE kind = 'read'
+           UNION ALL SELECT at, 'quiz', '' FROM activity WHERE kind = 'answer' AND score = 1"""))
 
 
 def perfect_days(days: Dict[str, Dict[str, int]]) -> int:

@@ -20,6 +20,11 @@ def empty(title: str, text: str, action: str = "") -> str:
     return f'<div class="empty"><b aria-hidden="true"><i></i><i></i><i></i></b><h3>{html.escape(title)}</h3><p>{html.escape(text)}</p>{action}</div>'
 
 
+def five(score: float) -> str:
+    """The grade meter: five bars, filled as far as a score out of 5 goes."""
+    return '<span class="five" aria-hidden="true">' + "".join(f'<i style="--f:{max(0, min(1, score - n)):.0%}"></i>' for n in range(5)) + "</span>"
+
+
 # What a page holds until its first answer arrives. It shows after a moment (style.css), so it is only seen when that answer never comes.
 FAILED = '<div class="failed">' + empty("That did not load", "Your work is safe.", '<button type="button" class="primary" data-retry>Try again</button>') + "</div>"
 
@@ -111,3 +116,8 @@ def fence_code(text: str) -> str:
                 out.append("")
         i = j
     return "\n".join(out)
+
+
+def tip(id_: str, about: str, body: str) -> str:
+    """More about a control, shown while it is pointed at, focused with the keyboard or tapped (layout.js). about: the selector of what to point at."""
+    return f'<div class="tip" id="{id_}" role="tooltip" popover="manual" data-for="{about}">{body}</div>'

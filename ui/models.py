@@ -161,12 +161,19 @@ def get_models_ui(router: Router) -> None:
                             server_models = gr.Textbox(label="Model names (optional, separated by commas)", placeholder="Left empty, the server is asked for its list", max_lines=1)
                             with gr.Row(elem_classes=["button-row"]):
                                 server_save = gr.Button("Test and save server", size="sm", variant="primary", scale=0, min_width=160, interactive=False)
-                                server_remove = gr.Button("Remove server", size="sm", scale=0, min_width=130)
+                                server_remove = gr.Button("Remove server", size="sm", scale=0, min_width=130, interactive=False, elem_id="server_remove")  # ask.js asks first
                             server_status = gr.Markdown(server_note(None))
 
             def check(spec):
                 ok, message = test_model(router, spec)
                 (gr.Info if ok else gr.Warning)(html.escape(message), duration=4 if ok else 8)
+                return gr.update(elem_classes=["test-btn", "ok" if ok else "bad"])
+
+            def try_model(button, box):
+                """Ring while the model answers, then a tick or a cross for a moment, then the word again."""
+                (button.click(check, inputs=[box], outputs=[button])
+                       .then(None, js="() => new Promise((done) => setTimeout(done, 2500))")
+                       .then(lambda: gr.update(elem_classes=["test-btn"]), outputs=[button]))
 
             def tile(label: str, type_: str, note: str = ""):
                 """One job: what it is, its model, and a button that tries the model."""
@@ -174,7 +181,7 @@ def get_models_ui(router: Router) -> None:
                     gr.HTML(f'<div class="role-name role-{type_}"><i aria-hidden="true"></i>{html.escape(label)}</div>{f"<p>{html.escape(note)}</p>" if note else ""}')
                     with gr.Row():
                         return (gr.Dropdown(label=f"Model for {label}", show_label=False, container=False, choices=[], value=None, allow_custom_value=True, scale=2, min_width=0),
-                                gr.Button("Test", size="sm", scale=0, min_width=56))
+                                gr.Button("Test", size="sm", scale=0, min_width=56, elem_classes=["test-btn"]))
 
             def row(label: str, type_: str, note: str = "") -> None:
                 dd, test = tile(label, type_, note)
@@ -195,7 +202,7 @@ def get_models_ui(router: Router) -> None:
 
                 dd.input(save, inputs=[dd], outputs=[dd, every])
 
-                test.click(check, inputs=[dd])
+                try_model(test, dd)
                 dropdowns.append(dd)
 
             def save_all(spec):
@@ -215,20 +222,21 @@ def get_models_ui(router: Router) -> None:
                 return gr.skip(), *[spec] * len(interview_types)
 
             with gr.Column(elem_id="models_jobs"):
-                with gr.Group(elem_classes=["settings-card"]):
-                    gr.Markdown("#### Interviewers\nThe model that runs the conversation. Set one for everything, or give a kind of interview its own.")
-                    with gr.Column(elem_classes=["role-grid"]):
-                        every, every_test = tile("Every interview", "all")
-                        every_test.click(check, inputs=[every])
-                        for label, type_ in interview_types:
-                            row(NAMES.get(type_, label), type_)
-                    every.input(save_all, inputs=[every], outputs=[every, *dropdowns])
-                with gr.Group(elem_classes=["settings-card"]):
-                    gr.Markdown("#### Behind the scenes\nJobs done by a model that is not talking to you.")
-                    with gr.Column(elem_classes=["role-grid", "three"]):
-                        row("Timed simulation", "lld_sim", "Explains the problem in a timed low-level design. A small model is enough.")
-                        row("Grader", "grading", "Writes the feedback and the score. A strong model grades more honestly.")
-                        row("Problem writer", "writer", "Writes the problem when you ask to be surprised with a new one. A strong model makes fewer mistakes.")
+                with gr.Row(elem_classes=["model-pair"]):
+                    with gr.Group(elem_classes=["settings-card"]):
+                        gr.Markdown("#### Interviewers\nOne model for every interview, or one for each kind.")
+                        with gr.Column(elem_classes=["role-grid"]):
+                            every, every_test = tile("Every interview", "all", "Sets all seven. Empty while they differ.")
+                            try_model(every_test, every)
+                            for label, type_ in interview_types:
+                                row(NAMES.get(type_, label), type_)
+                        every.input(save_all, inputs=[every], outputs=[every, *dropdowns])
+                    with gr.Group(elem_classes=["settings-card"]):
+                        gr.Markdown("#### Behind the scenes\nJobs done by a model that is not talking to you.")
+                        with gr.Column(elem_classes=["role-grid"]):
+                            row("Timed simulation", "lld_sim", "Explains the problem in a timed low-level design. A small model is enough.")
+                            row("Grader", "grading", "Writes the feedback and the score. A strong model grades more honestly.")
+                            row("Problem writer", "writer", "Writes the problem when you ask to be surprised with a new one. A strong model makes fewer mistakes.")
                 with gr.Column(elem_classes=["pref-grid"]):
                     with gr.Group(elem_classes=["settings-card"]):
                         gr.Markdown("#### Tools")
@@ -275,11 +283,12 @@ def get_models_ui(router: Router) -> None:
                     off_here = [s for s in specs if s in hidden]
                     lists.append(gr.update(visible=bool(specs), choices=[(m, f"{p}:{m}") for m in names], value=off_here,
                                            info=f"{len(specs) - len(off_here)} of {len(specs)} on" + ("" if off_here else ". Type to search the list.")))
-                extras = [*lists, gr.update(visible=not any(u["visible"] for u in lists)), server_note(users.current.get()), tiles()]
+                uid = users.current.get()
+                extras = [*lists, gr.update(visible=not any(u["visible"] for u in lists)), server_note(uid), gr.update(interactive=bool(uid and keys.custom(uid).get("url"))), tiles()]
             return out + [float(db.get_setting("revision_chance", "20")), db.get_setting("agent.enabled", "1") == "1", db.get_setting("voice.keep", "0") == "1",
                           gr.update(choices=with_current(shared()), value=shared())] + extras
 
-        view = dropdowns + [chance, agentic, keep, every] + ([*hide.values(), no_models, server_status, provider] if own_keys else [])
+        view = dropdowns + [chance, agentic, keep, every] + ([*hide.values(), no_models, server_status, server_remove, provider] if own_keys else [])
         tab.select(lambda: (*load(), "", box(True)), outputs=[*view, failed, body])
         if own_keys:  # nothing works without a key, so that side comes first until there is one
             tab.select(lambda: gr.update() if models.my_providers() else "Connections", outputs=[side], show_progress="hidden")
@@ -325,7 +334,7 @@ def get_models_ui(router: Router) -> None:
 
             for p, box_ in hide.items():
                 box_.input(partial(turn, p), inputs=[box_], show_progress="hidden").then(load, outputs=view)
-            server_url.input(lambda u: gr.update(interactive=bool(u and u.strip())), inputs=[server_url], outputs=[server_save], show_progress="hidden")
+            server_url.change(lambda u: gr.update(interactive=bool(u and u.strip())), inputs=[server_url], outputs=[server_save], show_progress="hidden")
             server_save.click(add_server, inputs=[server_url, server_key, server_headers, server_models], outputs=[server_url, server_key, server_headers, server_models]).then(load, outputs=view)
             server_remove.click(drop_server).then(load, outputs=view)
             # in the browser, not a round trip to the server: pasting, autofill and a slow server all enable it at once

@@ -1,10 +1,10 @@
 """User-defined problem lists. A problem is referenced as 'bank:<slug>' (problem bank) or 'problem:<id>' (generated)."""
 
 import html
-import sqlite3
 import time
 from typing import Any, Dict, List
 
+from starlette.concurrency import run_in_threadpool
 from starlette.responses import JSONResponse
 from starlette.routing import Route
 
@@ -25,8 +25,8 @@ def canonical(ref: str) -> str:
 
 def overview(ref: str = "") -> List[Dict[str, Any]]:
     rows = db.query(
-        """SELECT l.id, l.name, COUNT(i.ref) AS count, COALESCE(MAX(i.ref = ?), 0) AS has
-           FROM lists l LEFT JOIN list_items i ON i.list_id = l.id GROUP BY l.id ORDER BY l.created, l.id""", ref)
+        """SELECT l.id, l.name, COUNT(i.ref) AS count, COALESCE(MAX(CASE WHEN i.ref = ? THEN 1 END), 0) AS has
+           FROM lists l LEFT JOIN list_items i ON i.list_id = l.id GROUP BY l.id, l.name, l.created ORDER BY l.created, l.id""", ref)
     return [{**r, "has": bool(r["has"])} for r in rows]
 
 
@@ -36,7 +36,7 @@ def create(name: str) -> int:
         raise ValueError("Give the list a name.")
     try:
         return db.execute("INSERT INTO lists (name, created) VALUES (?,?)", name, time.time())
-    except sqlite3.IntegrityError:
+    except db.IntegrityError:
         raise ValueError(f'You already have a list called "{name}".')
 
 
@@ -52,7 +52,7 @@ def put(list_id: int, ref: str, on: bool) -> None:
         with db.transaction() as con:
             if not con.execute("SELECT 1 FROM lists WHERE id = ?", (list_id,)).fetchone():
                 raise ValueError("That list no longer exists.")
-            con.execute("INSERT OR IGNORE INTO list_items VALUES (?,?,?)", (list_id, ref, time.time()))
+            con.execute("INSERT INTO list_items (list_id, ref, added) VALUES (?,?,?) ON CONFLICT DO NOTHING", (list_id, ref, time.time()))
     elif not db.query("SELECT 1 FROM lists WHERE id = ?", list_id):
         raise ValueError("That list no longer exists.")
     else:
@@ -61,7 +61,7 @@ def put(list_id: int, ref: str, on: bool) -> None:
 
 def items(list_id: int) -> List[Dict[str, Any]]:
     """The problems in a list, newest first. Ones that no longer exist are left out. Looked up in bulk: one query per source, not per row."""
-    rows = [(r["ref"], *r["ref"].partition(":")[::2]) for r in db.query("SELECT ref FROM list_items WHERE list_id = ? ORDER BY added DESC, rowid DESC", list_id)]
+    rows = [(r["ref"], *r["ref"].partition(":")[::2]) for r in db.query("SELECT ref FROM list_items WHERE list_id = ? ORDER BY added DESC, ref DESC", list_id)]
     slugs = [key for ref, kind, key in rows if kind == "bank"]
     ids = [n for ref, kind, key in rows if kind != "bank" and (n := db.sane_id(key))]
     in_bank = bank.info(slugs) if slugs else {}
@@ -101,17 +101,20 @@ async def write(request) -> JSONResponse:
     if request.headers.get("content-type", "").split(";")[0] != "application/json":
         return JSONResponse({"error": "Expected JSON."}, 415)
     try:
-        body = await request.json()
-        ref = canonical(body["ref"])
-        if body.get("name") is not None:
-            with db.transaction():
-                put(create(body["name"]), ref, True)
-        else:
-            put(int(body["list_id"]), ref, bool(body["on"]))
+        return await run_in_threadpool(_write, await request.json())
     except (KeyError, TypeError, OverflowError):
         return JSONResponse({"error": "That request was incomplete."}, 400)
     except ValueError as err:
         return JSONResponse({"error": str(err)}, 400)
+
+
+def _write(body) -> JSONResponse:
+    ref = canonical(body["ref"])
+    if body.get("name") is not None:
+        with db.transaction():
+            put(create(body["name"]), ref, True)
+    else:
+        put(int(body["list_id"]), ref, bool(body["on"]))
     return JSONResponse(overview(ref))
 
 

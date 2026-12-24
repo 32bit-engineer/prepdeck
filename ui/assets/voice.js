@@ -13,6 +13,7 @@
   };
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   const clock = (s) => `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+  const MAY_DIFFER = "Prices are estimates. What you actually pay may differ: your provider sets the price and bills you.";
   const money = (d) => (d < 0.01 ? "under $0.01" : `about $${d.toFixed(2)}`);
   const practice = () => val("session_mode") === "practice";
   const who = () => (practice() ? "Your teacher" : "Interviewer");
@@ -72,7 +73,7 @@
       budget: [["Feels like", "A call with a delay"], ["Speaks with", names("speak")], ["You pay for", c ? `About $${(c + e).toFixed(2)} to $${(d + f).toFixed(2)} for 45 minutes, plus your chat model` : "Speech by the minute, and your chat model"]],
       premium: [["Feels like", "A real call"], ["Runs on", names("live")], ["You pay for", a ? `About $${a.toFixed(2)} to $${b.toFixed(2)} for 45 minutes, plus your chat model when it checks your code` : "The speech model, by the minute"]],
     };
-    root.innerHTML = `<div class="vp">${Object.keys(KINDS).map((id) => `<div class="vp-card" data-engine="${ENGINE[id] || id}">${face(id)}<span class="vp-rows">${rows[id].map(([k, v]) => `<span><u>${k}</u> ${text(v)}</span>`).join("")}</span></div>`).join("")}</div><p class="vp-note">Prices are estimates from the providers' public lists. Prepdeck never stores your audio, only the words, in the chat.</p>`;
+    root.innerHTML = `<div class="vp">${Object.keys(KINDS).map((id) => `<div class="vp-card" data-engine="${ENGINE[id] || id}">${face(id)}<span class="vp-rows">${rows[id].map(([k, v]) => `<span><u>${k}</u> ${text(v)}</span>`).join("")}</span></div>`).join("")}</div><p class="vp-note">${MAY_DIFFER} Prepdeck never stores your audio, only the words, in the chat.</p>`;
   };
 
   // ---------- one request at a time to Python ----------
@@ -579,17 +580,18 @@
       c.tick = t;
       const s = c.ready ? (Date.now() - c.began) / 1000 : 0;
       const spent = c.engine === "live" ? c.spent || 0 : c.heard / 60 * minute("listen") + c.spoken / 900 * minute("speak");
+      stage.querySelector(".vs-cost").title = MAY_DIFFER;
       stage.querySelector(".vs-cost").textContent = `${clock(s)} · ${(c.engine === "live" ? minute("live") : minute("listen") + minute("speak")) ? money(spent) : "voice is free"}`;
       const note = stage.querySelector(".vs-note");
       note.hidden = !c.note; note.textContent = c.note;
       const said = stage.querySelector(".vs-said");  // what was understood, so you can tell that you are being heard
       said.hidden = !c.caption; said.textContent = c.caption ? `You: ${c.caption.slice(-160)}` : "";
     }
-    // drawing: tall citron bars while the AI speaks, flowing coral waves while you do
+    // drawing: tall accent bars while the AI speaks, flowing ink waves while you do
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio || 1, g = canvas.getContext("2d");
     // the transcript changes the canvas height too: resize on either, or old frames stay in what is not cleared
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
-    if (!tone || t - toned > 1000) { tone = { ai: tint("--accent"), me: tint("--coral"), rest: tint("--line-hover") }; toned = t; }
+    if (!tone || t - toned > 1000) { tone = { ai: tint("--accent"), me: tint("--mark"), rest: tint("--line-hover") }; toned = t; }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
     const mid = h / 2, time = calm.matches ? 0 : t / 1000;
@@ -641,15 +643,16 @@
     const total = speech + (chat || 0), plus = chat == null ? ", plus your chat model" : "";
     return total < 0.005 ? (plus ? "Speech is free, you pay for your chat model only" : "$0") : `About $${Math.max(0.01, total).toFixed(2)} for 45 minutes${plus || ", chat model included"}`;
   };
+  let rekey = "";  // the part whose saved key is being replaced
   // One part of a voice: who does it, with which model, and a place for the key when there is none yet.
   const part = (half) => {
     const u = options[half], o = offer(half), offers = u.offers, listed = ["browser", "own"].includes(u.provider) ? [] : o?.models || [];
     return `<div class="vd-part" data-half="${half}"><label for="vd_${half}">${LABEL[half]}</label><div class="vd-row"><select id="vd_${half}" data-provider>${offers.map((x) => `<option value="${x.id}"${x.id === u.provider ? " selected" : ""}>${text(x.name)}${x.key ? "" : " (needs a key)"}</option>`).join("")}</select>` +
       (["browser", "server"].includes(u.provider) ? "" : `<input id="vd_${half}_model" data-model aria-label="Model" value="${text(u.model || listed[0] || "")}" placeholder="Model name"${listed.length ? ` list="vd_${half}_list"` : ""} spellcheck="false" autocomplete="off">` +
-        (listed.length ? `<datalist id="vd_${half}_list">${listed.map((m) => `<option value="${text(m)}"></option>`).join("")}</datalist>` : "")) + "</div>" +
+        (listed.length ? `<datalist id="vd_${half}_list">${listed.map((m) => `<option value="${text(m)}"></option>`).join("")}</datalist>` : "")) + (options.can_save && o?.key && o.env ? `<button type="button" data-rekey aria-expanded="${rekey === half}">${rekey === half ? "Keep key" : "Change key"}</button>` : "") + "</div>" +
       (u.provider === "browser" && half === "speak" ? voicePicker() : "") +
       (u.provider === "own" ? `<div class="vd-row"><input data-url type="url" aria-label="Address of your speech server" value="${text(own.url)}" placeholder="http://localhost:8000/v1" spellcheck="false"></div><p class="vd-hint">Any server with OpenAI-style /audio addresses. Your browser talks to it directly, so it has to allow this site (CORS).</p>` : "") +
-      (o && !o.key ? keyForm(o)
+      (o && (!o.key || rekey === half) ? keyForm(o)
         : u.no ? `<p class="vd-no" role="alert">${text(u.no)}</p>` : "") + "</div>";
   };
   const chooser = async () => {
@@ -658,6 +661,7 @@
     const d = document.createElement("dialog"), them = practice() ? "teacher" : "interviewer";
     const before = tier;
     let busy = false, wrong = "", going = false;
+    rekey = "";
     d.className = "voice-dialog list-dialog";
     d.setAttribute("aria-label", `Talk to your ${them}`);
     let shown = "";  // what the dialog shows now: drawing the same thing again must not touch the page
@@ -666,8 +670,9 @@
       const engine = ENGINE[tier], no = why(engine), google = engine === "steps" && using("listen").provider === "browser" && Recognition;
       const next = `<h3>Talk to your ${them}</h3><p class="vd-lead">While you talk, the chat is closed: it is just the two of you. Stop voice at any time to type again.</p>` +
         `<fieldset class="vp"><legend class="vp-legend">Ways to talk</legend>${Object.keys(ENGINE).map((id) => `<label class="vp-card" data-engine="${ENGINE[id]}"><input type="radio" name="voice_now" value="${id}"${id === tier ? " checked" : ""}>${face(id)}</label>`).join("")}</fieldset>` +
+        (options.mute ? `<p class="vd-note">${text(options.brain.split(" · ").pop())} thinks and writes the replies, but it cannot listen or speak. Choose who does that below.</p>` : "") +
         `<div class="vd-parts">${engine === "live" ? part("live") : part("listen") + part("speak")}${`<p class="vd-hint">${engine === "live" ? `When it needs to check your code it asks your chat model: ${text(options.brain)}. While you work in silence the voice is paused, so you pay little or nothing for it.${using("live").provider === "gemini" ? ` ${PRIVATE}` : ""}` : `The answers come from your chat model: ${text(options.brain)}.${["listen", "speak"].some((h) => using(h).provider === "gemini") ? ` ${PRIVATE}` : ""}`} ${practice() ? "" : "Change it on the Models page."}</p>`}</div>` +
-        `<p class="vd-cost">${estimate()}<span>An estimate from public prices. Your audio is never stored.${google ? " In Chrome, the browser sends your speech to Google to turn it into text." : ""}</span></p>` +
+        `<p class="vd-cost">${estimate()}<span>${MAY_DIFFER} Your audio is never stored.${google ? " In Chrome, the browser sends your speech to Google to turn it into text." : ""}</span></p>` +
         `<label class="vd-keep"><input type="checkbox" data-keep${keeping() ? " checked" : ""}${options.keep ? " disabled" : ""}><span>Use this for the whole interview<small>${options.keep ? "Always on: change it on the Models page." : "If you stop the call, Talk starts again without asking."}</small></span></label>` +
         `${wrong ? `<p class="vd-no" role="alert">${text(wrong)}</p>` : ""}<div class="vd-acts"><button type="button" data-close>Cancel</button><button type="button" class="go" data-go>Start talking</button></div>`;
       if (next !== shown) { shown = next; d.innerHTML = next; }
@@ -681,7 +686,7 @@
         const u = options[body.half], o = u.offers.find((x) => x.id === body.provider);
         if (o) Object.assign(u, { provider: o.id, model: body.model || o.models[0] || "", no: "" });
       }
-      busy = true; wrong = ""; draw(); if (at) document.getElementById(at)?.focus();
+      busy = true; wrong = ""; rekey = ""; draw(); if (at) document.getElementById(at)?.focus();
       try { await post(path, body); } catch (e) { wrong = e.message; await load(); }  // the server refused: show what it really has
       busy = false; draw(); if (at) document.getElementById(at)?.focus();
     };
@@ -717,6 +722,11 @@
     d.addEventListener("submit", (e) => { e.preventDefault(); save("/voice/key", { provider: e.target.dataset.key, key: e.target.querySelector("input").value }); });
     d.addEventListener("click", async (e) => {
       if (e.target === d || e.target.closest("[data-close]")) return d.close();
+      if (e.target.closest("[data-rekey]")) {
+        const half = e.target.closest("[data-half]").dataset.half;
+        rekey = rekey === half ? "" : half; draw();
+        return d.querySelector(`[data-half=${half}] ${rekey ? "[data-key] input" : "[data-rekey]"}`).focus();
+      }
       if (e.target.closest("[data-hear]")) {
         const u = new SpeechSynthesisUtterance("Good start. What is the time complexity of your approach?"), voice = browserVoice();
         if (voice) u.voice = voice;

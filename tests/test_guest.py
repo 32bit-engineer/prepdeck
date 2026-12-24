@@ -6,7 +6,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 from starlette.testclient import TestClient
 
-from api import db, models, users
+from api import db, models, stores, users
 from ui import account, coding, community, models as models_ui, problem_tabs, profile
 from utils.errors import APIError
 
@@ -54,7 +54,7 @@ def test_no_model_for_a_visitor_even_when_self_hosted(monkeypatch):
 def test_visitor_databases_are_limited(tmp_path, monkeypatch):
     monkeypatch.delenv("DB_PATH", raising=False)
     monkeypatch.setattr(db, "DATA", tmp_path)
-    monkeypatch.setattr(db, "GUEST_DBS", 3)
+    monkeypatch.setattr(stores, "GUEST_DBS", 3)
     for i in range(6):
         token = users.current.set(f"{users.GUEST}{i:032x}")
         db.set_setting("a", "1")

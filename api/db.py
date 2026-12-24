@@ -1,17 +1,17 @@
-"""SQLite store for problems, attempts, chats and submissions, plus the stats and random picker built on it."""
+"""Problems, attempts, chats and submissions, plus the stats and random picker built on them. Which database they are in: api/stores.py."""
 
 import json
 import os
 import random
 import re
-import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from api import users
+from api import stores, users
+from api.stores import GUEST_TTL, Error, IntegrityError  # for the callers
 from resources.data import topic_groups, topic_lists
 
 RANDOM = "random"
@@ -22,122 +22,12 @@ RECENCY_DECAY = 0.7
 MIN_PROBLEMS = {"coding": 10}  # distinct graded problems before a group gets a grade
 DEFAULT_MIN_PROBLEMS = 3
 
-# AUTOINCREMENT: an id is never given out twice, so a button in an old tab cannot reach what took the place of the thing it was for.
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS problems (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, created_at REAL NOT NULL, type TEXT NOT NULL, topic TEXT NOT NULL,
-    difficulty TEXT NOT NULL, title TEXT NOT NULL, statement TEXT NOT NULL,
-    starter_code TEXT NOT NULL DEFAULT '', model TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS attempts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, problem_id INTEGER NOT NULL REFERENCES problems(id),
-    started_at REAL NOT NULL, ended_at REAL, model TEXT NOT NULL, feedback TEXT, score REAL);
-CREATE TABLE IF NOT EXISTS interviews (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, started_at REAL NOT NULL, ended_at REAL, minutes INTEGER NOT NULL, planned INTEGER NOT NULL,
-    deadline REAL NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'active', feedback TEXT, score REAL);
-CREATE TABLE IF NOT EXISTS messages (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL REFERENCES attempts(id),
-    role TEXT NOT NULL, content TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS submissions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL REFERENCES attempts(id),
-    created_at REAL NOT NULL, code TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS solutions (problem_id INTEGER NOT NULL, lang TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (problem_id, lang));
--- tested solutions of problem-bank questions, kept in the shared database so they are written once for everyone
-CREATE TABLE IF NOT EXISTS bank_solutions (slug TEXT NOT NULL, lang TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (slug, lang));
--- solutions users chose to publish for a problem-bank question; shared database, one per user, problem and language
-CREATE TABLE IF NOT EXISTS community_solutions (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, slug TEXT NOT NULL, lang TEXT NOT NULL, user_id INTEGER NOT NULL, created REAL NOT NULL,
-    title TEXT NOT NULL, notes TEXT NOT NULL, code TEXT NOT NULL, UNIQUE (slug, lang, user_id));
--- pictures uploaded for those posts
-CREATE TABLE IF NOT EXISTS community_images (id TEXT PRIMARY KEY, user_id INTEGER NOT NULL, created REAL NOT NULL, mime TEXT NOT NULL, data BLOB NOT NULL);
--- usernames people gave up: held for them, so nobody else can pass as them
-CREATE TABLE IF NOT EXISTS old_usernames (name TEXT PRIMARY KEY COLLATE NOCASE, user_id INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS follows (follower INTEGER NOT NULL, followed INTEGER NOT NULL, PRIMARY KEY (follower, followed));
--- one row per visitor and day, so reloading a page does not count twice
-CREATE TABLE IF NOT EXISTS profile_views (user_id INTEGER NOT NULL, viewer_id INTEGER NOT NULL, day TEXT NOT NULL, PRIMARY KEY (user_id, viewer_id, day));
-CREATE TABLE IF NOT EXISTS feed_items (
-    url TEXT PRIMARY KEY, kind TEXT NOT NULL, title TEXT NOT NULL, created REAL NOT NULL, rank REAL NOT NULL, data TEXT NOT NULL);
--- posts already judged and turned down, so the next refresh does not fetch and judge them again
-CREATE TABLE IF NOT EXISTS feed_seen (url TEXT PRIMARY KEY, seen REAL NOT NULL);
--- the full text of a post, fetched once when the first user saves it; everyone after copies it from here
-CREATE TABLE IF NOT EXISTS feed_pages (url TEXT PRIMARY KEY, page BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS saved (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
-    created REAL NOT NULL, page BLOB, UNIQUE(kind, key));
-CREATE TABLE IF NOT EXISTS learn_pages (key TEXT PRIMARY KEY, page BLOB NOT NULL);
-CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
--- accounts: only the shared database (data/interviews.db) uses these three
-CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS refresh_tokens (hash TEXT PRIMARY KEY, user_id INTEGER NOT NULL, expires REAL NOT NULL, used REAL);
-CREATE TABLE IF NOT EXISTS otps (email TEXT NOT NULL, purpose TEXT NOT NULL, hash TEXT NOT NULL, expires REAL NOT NULL, tries INTEGER NOT NULL DEFAULT 0, sent REAL NOT NULL, PRIMARY KEY (email, purpose));
-CREATE TABLE IF NOT EXISTS llm_usage (day TEXT NOT NULL, user_id INTEGER NOT NULL, calls INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, user_id));
-CREATE TABLE IF NOT EXISTS llm_keys (user_id INTEGER NOT NULL, provider TEXT NOT NULL, sealed TEXT NOT NULL, tail TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY (user_id, provider));
-CREATE TABLE IF NOT EXISTS activity (id INTEGER PRIMARY KEY AUTOINCREMENT, at REAL NOT NULL, kind TEXT NOT NULL, key TEXT NOT NULL, score REAL);
-CREATE TABLE IF NOT EXISTS plans (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, goal TEXT NOT NULL, target TEXT NOT NULL, minutes INTEGER NOT NULL, weekdays TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS plan_tasks (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, pos REAL NOT NULL, day TEXT NOT NULL, created REAL NOT NULL, kind TEXT NOT NULL,
-    title TEXT NOT NULL, minutes INTEGER NOT NULL, data TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'todo', done_day TEXT NOT NULL DEFAULT '', ref TEXT NOT NULL DEFAULT '');
-CREATE TABLE IF NOT EXISTS sprint_reviews (n INTEGER PRIMARY KEY, created REAL NOT NULL, finished INTEGER NOT NULL, data TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS lists (
-    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE COLLATE NOCASE, created REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS list_items (
-    list_id INTEGER NOT NULL REFERENCES lists(id), ref TEXT NOT NULL, added REAL NOT NULL, PRIMARY KEY (list_id, ref));
-CREATE INDEX IF NOT EXISTS idx_attempts_problem ON attempts(problem_id);
-CREATE INDEX IF NOT EXISTS idx_messages_attempt ON messages(attempt_id);
-CREATE INDEX IF NOT EXISTS idx_submissions_attempt ON submissions(attempt_id);
-"""
-
-# columns added after the first release; existing databases get them on first connect
-ADDED_COLUMNS = [("problems", "tests", "TEXT NOT NULL DEFAULT ''"), ("submissions", "verdict", "TEXT NOT NULL DEFAULT ''"), ("submissions", "lang", "TEXT NOT NULL DEFAULT ''"), ("users", "username", "TEXT NOT NULL DEFAULT ''"), ("users", "username_changed", "REAL NOT NULL DEFAULT 0"), ("users", "about", "TEXT NOT NULL DEFAULT ''"), ("users", "profile", "TEXT NOT NULL DEFAULT ''"), ("users", "avatar", "TEXT NOT NULL DEFAULT ''"), ("problems", "bank_slug", "TEXT NOT NULL DEFAULT ''"), ("plans", "brief", "TEXT NOT NULL DEFAULT ''"), ("plans", "outline", "TEXT NOT NULL DEFAULT ''"),
-    # mode: interview (graded) or practice. status: active, finished or expired (closed for being idle or out of time)
-    ("attempts", "mode", "TEXT NOT NULL DEFAULT 'interview'"), ("attempts", "status", "TEXT NOT NULL DEFAULT 'finished'"),
-    ("attempts", "last_active", "REAL"), ("attempts", "code", "TEXT NOT NULL DEFAULT ''"), ("attempts", "interview_id", "INTEGER"), ("attempts", "lang", "TEXT NOT NULL DEFAULT 'java'"),
-    ("attempts", "tests", "TEXT"),  # NULL: an attempt from before this column, its cases are the problem's
-    ("attempts", "drafts", "TEXT"),  # JSON {language: code} for every language written in; code and lang stay the one used last
-    ("attempts", "saver", "TEXT"),  # the opened page that changed the code last
-    ("attempts", "chat_saver", "TEXT"), ("attempts", "chat_rev", "INTEGER NOT NULL DEFAULT 0")]  # the same for the chat, and how often it was saved
-
-# Indexes on columns that were added after the first release (so they cannot sit in SCHEMA) and on the ones every page filters by.
-INDEXES = """
--- '' is an account that has not chosen one yet
-CREATE UNIQUE INDEX IF NOT EXISTS idx_users_username ON users(username COLLATE NOCASE) WHERE username != '';
-CREATE INDEX IF NOT EXISTS idx_attempts_interview ON attempts(interview_id);
-CREATE INDEX IF NOT EXISTS idx_attempts_started ON attempts(started_at);
-CREATE INDEX IF NOT EXISTS idx_problems_slug ON problems(bank_slug);
-CREATE INDEX IF NOT EXISTS idx_problems_type_topic ON problems(type, topic);
-CREATE INDEX IF NOT EXISTS idx_activity_at ON activity(at);
-CREATE INDEX IF NOT EXISTS idx_activity_kind_key ON activity(kind, key);
-CREATE INDEX IF NOT EXISTS idx_tasks_day ON plan_tasks(day, status);
-CREATE INDEX IF NOT EXISTS idx_feed_kind_rank ON feed_items(kind, rank);
-"""
-
-OLD_ID, NEW_ID = "id INTEGER PRIMARY KEY,", "id INTEGER PRIMARY KEY AUTOINCREMENT,"
-
-
-def _never_reuse_ids(con: sqlite3.Connection) -> None:
-    """Rebuild the tables of a database from before AUTOINCREMENT, all or none. Their indexes go with them: SCHEMA and INDEXES make them again."""
-    old = lambda: con.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table' AND instr(sql, ?)", (OLD_ID,)).fetchall()
-    if not old():
-        return
-    with con:
-        con.execute("BEGIN IMMEDIATE")
-        for name, sql in old():
-            con.execute(re.sub(r'(?i)^CREATE TABLE\s+"?\w+"?', f"CREATE TABLE {name}_new", sql).replace(OLD_ID, NEW_ID))
-            con.execute(f"INSERT INTO {name}_new SELECT * FROM {name}")
-            con.execute(f"DROP TABLE {name}")
-            con.execute(f"ALTER TABLE {name}_new RENAME TO {name}")
-
-
-_ready = set()
-_setup = threading.Lock()  # two requests meeting a new database file must not both alter it
-
-
 DATA = Path(os.getenv("DATA_DIR") or Path(__file__).resolve().parent.parent / "data")
+FILES = stores.Files()
 
 
 def db_path(shared: bool = False) -> str:
-    """The shared database (accounts, feed, learn pages), or the signed-in user's own file. Tests point DB_PATH at one file."""
+    """The shared database file (accounts, feed, learn pages), or the signed-in user's own. Tests point DB_PATH at one file."""
     if os.getenv("DB_PATH"):
         return os.environ["DB_PATH"]
     uid = None if shared else users.current.get()
@@ -146,78 +36,62 @@ def db_path(shared: bool = False) -> str:
     return str(DATA / "users" / f"{uid}.db") if uid else str(DATA / "interviews.db")
 
 
-GUEST_DBS = 300  # visitors who are not signed in, at once
-GUEST_TTL = 86400  # seconds a visitor's database is kept after its last write
-GUEST_PAGES = 2048  # 8 MB each: browsing needs far less, and nobody gets to fill the disk
+_first = threading.Lock()  # two threads must not each open a server of their own
 
 
-def _make_room(folder: Path) -> None:
-    """Before a new visitor's database: drop the stale ones, and the oldest when there are still too many."""
-    files = sorted(folder.glob("*.db"), key=lambda p: p.stat().st_mtime)
-    old = [p for p in files if time.time() - p.stat().st_mtime > GUEST_TTL]
-    for p in old + files[len(old):max(len(old), len(files) - GUEST_DBS + 1)]:
-        for name in (p, Path(f"{p}-wal"), Path(f"{p}-shm")):
-            name.unlink(missing_ok=True)
-        _ready.discard(str(p))
+@lru_cache(maxsize=None)
+def _open(url: str) -> stores.Store:
+    from api import servers  # its drivers are only needed with a server
+    return servers.open_server(url)
 
 
-_open = threading.local()  # database file -> the connection of the transaction this thread is in
+def server() -> Optional[stores.Store]:
+    """The database server in DATABASE_URL. None: the data is in SQLite files. Asked every time: .env is read after this module."""
+    url = os.getenv("DATABASE_URL", "").strip()
+    if not url:
+        return None
+    with _first:
+        return _open(url)
 
 
-@contextmanager
+def ready() -> Optional[stores.Store]:
+    """When a program starts: the server, once it answers and has its tables. One that cannot be used ends the program here, instead of failing every request."""
+    try:
+        if remote := server():
+            query("SELECT 1 FROM settings LIMIT 1", shared=True)
+        return remote
+    except Error as err:
+        raise SystemExit(f"The database in DATABASE_URL cannot be used: {err}") from None
+
+
+def _at(shared: bool = False):
+    """The store to use, and the place in it. A visitor without an account keeps a file on any store: it only lives for a day."""
+    uid = None if shared or os.getenv("DB_PATH") else users.current.get()
+    remote = None if uid and users.is_guest(uid) else server()
+    return (remote, uid or 0) if remote else (FILES, db_path(shared))
+
+
+def place(shared: bool = False):
+    """Whose data this is, as a key to remember something by."""
+    return _at(shared)[1]
+
+
+def home() -> str:
+    """Which data the app runs on: a folder, or a database on a server."""
+    remote = server()
+    return remote.home if remote else str(DATA.resolve())
+
+
 def transaction(shared: bool = False):
     """Everything inside, including other functions that read or write this database, happens together or not at all, and nobody writes in between.
     Never wait for a model, the network or a yield inside: other writers wait for this to end."""
-    path = db_path(shared)
-    mine = _open.__dict__.setdefault("cons", {})
-    with connect(shared) as con:
-        if path in mine:  # already in one: that one decides
-            yield con
-            return
-        con.execute("BEGIN IMMEDIATE")
-        mine[path] = con
-        try:
-            yield con
-        finally:
-            del mine[path]
+    store, where = _at(shared)
+    return store.transaction(where)
 
 
-@contextmanager
 def connect(shared: bool = False):
-    path = db_path(shared)
-    if con := _open.__dict__.get("cons", {}).get(path):
-        yield con
-        return
-    guest = Path(path).parent.name == "guests"
-    if guest and not Path(path).exists():
-        _ready.discard(path)
-        if Path(path).parent.exists():
-            _make_room(Path(path).parent)
-    if path not in _ready:
-        Path(path).parent.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(path, timeout=10)
-    con.row_factory = sqlite3.Row
-    try:
-        if path not in _ready:
-            with _setup:
-                if path not in _ready:
-                    con.execute("PRAGMA journal_mode=WAL")  # readers no longer wait for a writer, and the other way round
-                    _never_reuse_ids(con)
-                    con.executescript(SCHEMA)
-                    for table, column, spec in ADDED_COLUMNS:
-                        if column not in [r["name"] for r in con.execute(f"PRAGMA table_info({table})")]:
-                            con.execute(f"ALTER TABLE {table} ADD COLUMN {column} {spec}")
-                            if column == "status":  # attempts that were never finished before this existed
-                                con.execute("UPDATE attempts SET status = 'expired' WHERE ended_at IS NULL")
-                    con.executescript(INDEXES)
-                    _ready.add(path)
-        if guest:
-            con.execute(f"PRAGMA max_page_count={GUEST_PAGES}")
-        con.execute("PRAGMA synchronous=NORMAL")  # safe with WAL, and much cheaper per commit
-        with con:  # commits, or rolls back on error
-            yield con
-    finally:
-        con.close()
+    store, where = _at(shared)
+    return store.connect(where)
 
 
 def query(sql: str, *args, shared: bool = False) -> List[Dict[str, Any]]:
@@ -230,13 +104,20 @@ def execute(sql: str, *args, shared: bool = False) -> int:
         return con.execute(sql, args).lastrowid
 
 
+def upsert(table: str, key: str, /, shared: bool = False, **row) -> None:
+    """Insert the row, or change the one that has the same key: the names of its columns, "a, b" when there are several."""
+    keys = key.split(", ")
+    execute(f"INSERT INTO {table} ({', '.join(row)}) VALUES ({', '.join('?' * len(row))}) ON CONFLICT({key}) DO UPDATE SET {', '.join(f'{c} = excluded.{c}' for c in row if c not in keys)}",
+            *row.values(), shared=shared)
+
+
 def get_setting(key: str, default: str, shared: bool = False) -> str:
     rows = query("SELECT value FROM settings WHERE key = ?", key, shared=shared)
     return rows[0]["value"] if rows else default
 
 
 def set_setting(key: str, value, shared: bool = False) -> None:
-    execute("INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value", key, str(value), shared=shared)
+    upsert("settings", "key", key=key, value=str(value), shared=shared)
 
 
 def title_of(statement: str) -> str:
@@ -273,10 +154,10 @@ def get_problem(problem_id) -> Optional[Dict[str, Any]]:
     return rows[0] if rows else None
 
 
-def add_attempt(problem_id: int, model: str, mode: str = "interview", interview_id: Optional[int] = None, lang: str = "java") -> int:
+def add_attempt(problem_id: int, model: str, mode: str = "interview", interview_id: Optional[int] = None, lang: str = "java", grill: int = 0) -> int:
     now = time.time()
-    return execute("INSERT INTO attempts (problem_id, started_at, model, mode, status, last_active, interview_id, lang) VALUES (?,?,?,?,'active',?,?,?)",
-                   problem_id, now, model, mode, now, interview_id, lang)
+    return execute("INSERT INTO attempts (problem_id, started_at, model, mode, status, last_active, interview_id, lang, grill) VALUES (?,?,?,?,'active',?,?,?,?)",
+                   problem_id, now, model, mode, now, interview_id, lang, grill)
 
 
 # An interview is closed for changes from the moment it is ended (ended_at), so what is stored is what is graded.
@@ -317,15 +198,19 @@ def touch(attempt_id, code: str, lang: Optional[str] = None, starter: str = "", 
     With a language, the code is also kept as that language's draft, unless it is only the starter; a save that arrives after
     a switch to another language changes nothing but the draft. `end` closes the interview for changes with this last save.
     `page` and `base` (the code it opened with) say who saves: see CURRENT."""
-    now, draft = time.time(), code if code.strip() != starter.strip() else None
-    return _change(
-        f"""UPDATE attempts SET last_active = :now, code = CASE WHEN :lang IS NULL OR lang = :lang THEN :code ELSE code END,
-              drafts = CASE WHEN :lang IS NULL THEN drafts WHEN :draft IS NULL THEN json_remove(drafts, '$.' || :lang)
-                            ELSE json_set(COALESCE(drafts, '{{}}'), '$.' || :lang, :draft) END,
-              saver = CASE WHEN code != :code AND (:lang IS NULL OR lang = :lang) THEN :page ELSE saver END,
-              ended_at = CASE WHEN :end THEN :now ELSE ended_at END
-            WHERE id = :id AND {OPEN} AND {CURRENT}""",
-        page=page, base=base, now=now, lang=lang, code=code, draft=draft, end=end, id=attempt_id)
+    now = time.time()
+    with transaction() as con:
+        row = con.execute(f"SELECT code, lang, drafts, saver, ended_at FROM attempts WHERE id = :id AND {OPEN} AND {CURRENT}", {"id": attempt_id, "page": page, "base": base}).fetchone()
+        if not row:
+            return False
+        shown, drafts = lang is None or lang == row["lang"], drafts_of(row)
+        if lang:
+            drafts.pop(lang, None)
+            if code.strip() != starter.strip():
+                drafts[lang] = code
+        con.execute("UPDATE attempts SET last_active = ?, code = ?, drafts = ?, saver = ?, ended_at = ? WHERE id = ?",
+                    (now, code if shown else row["code"], json.dumps(drafts) if drafts else None, page if shown and code != row["code"] else row["saver"], now if end else row["ended_at"], attempt_id))
+    return True
 
 
 def drafts_of(attempt) -> Dict[str, str]:
@@ -426,7 +311,7 @@ def save_messages(attempt_id: int, chat_history: List[Dict[str, str]], page: Opt
 
 def add_submission(attempt_id: int, code: str, verdict: str = "", lang: str = "") -> bool:
     """Keep submitted code. A snapshot nobody judged is kept once, however often the same code goes out with a message."""
-    if not verdict and query("SELECT 1 FROM (SELECT code, verdict FROM submissions WHERE attempt_id = ? ORDER BY id DESC LIMIT 1) WHERE code = ? AND verdict = ''", attempt_id, code):
+    if not verdict and query("SELECT 1 FROM (SELECT code, verdict FROM submissions WHERE attempt_id = ? ORDER BY id DESC LIMIT 1) latest WHERE code = ? AND verdict = ''", attempt_id, code):
         return True
     return _change(f"INSERT INTO submissions (attempt_id, created_at, code, verdict, lang) SELECT id, ?, ?, ?, ? FROM attempts WHERE id = ? AND {UNGRADED}",
                    time.time(), code, verdict, lang, attempt_id)
@@ -476,9 +361,9 @@ def parse_score(feedback: str) -> Optional[float]:
 
 def list_problems() -> List[Dict[str, Any]]:
     return query(
-        """SELECT p.*, COUNT(a.id) AS attempts, MAX(a.score) AS best
-           FROM problems p LEFT JOIN attempts a ON a.problem_id = p.id
-           GROUP BY p.id ORDER BY p.id DESC"""
+        """SELECT p.*, COALESCE(a.n, 0) AS attempts, a.best
+           FROM problems p LEFT JOIN (SELECT problem_id, COUNT(*) AS n, MAX(score) AS best FROM attempts GROUP BY problem_id) a ON a.problem_id = p.id
+           ORDER BY p.id DESC"""
     )
 
 
@@ -491,16 +376,16 @@ PROBLEM_SORTS = {
     "Highest score": "best IS NULL, best DESC, p.id DESC",
     "Lowest score": "best IS NULL, best ASC, p.id DESC",
 }
-PROBLEM_STATUSES = {"All": "1", "Graded": "best IS NOT NULL", "Ungraded": "best IS NULL"}
+PROBLEM_STATUSES = {"All": "1 = 1", "Graded": "best IS NOT NULL", "Ungraded": "best IS NULL"}
 
 
 def problems_page(page: int, sort: str, status: str, type_: str = "All", search: str = "", size: int = 10):
     """One page of the history table. Returns (rows, total matching, page actually shown)."""
     inner = """SELECT p.id, p.title, p.type, p.topic, p.difficulty, p.created_at,
-                      COUNT(a.id) AS attempts, MAX(a.score) AS best, MAX(MAX(a.started_at, COALESCE(a.last_active, 0))) AS last
+                      COUNT(a.id) AS attempts, MAX(a.score) AS best, MAX(CASE WHEN a.last_active > a.started_at THEN a.last_active ELSE a.started_at END) AS last
                FROM problems p LEFT JOIN attempts a ON a.problem_id = p.id
                WHERE (? = 'All' OR p.type = ?) AND (? = '' OR instr(lower(p.title || ' ' || p.topic), lower(?)) > 0)
-               GROUP BY p.id"""
+               GROUP BY p.id, p.title, p.type, p.topic, p.difficulty, p.created_at"""
     args = (type_, type_, search or "", search or "")
     where = PROBLEM_STATUSES[status]
     total = query(f"SELECT COUNT(*) AS n FROM ({inner}) p WHERE {where}", *args)[0]["n"]
@@ -609,7 +494,7 @@ def resolve(type_: str, difficulty: str, topic, revision_chance: float, rng=rand
         past = query(
             """SELECT p.id, p.type, p.topic, p.difficulty, MAX(a.started_at) AS last, AVG(a.score) AS avg
                FROM problems p JOIN attempts a ON a.problem_id = p.id
-               WHERE p.type = ? AND (? = 'random' OR p.difficulty = ?) GROUP BY p.id""",
+               WHERE p.type = ? AND (? = 'random' OR p.difficulty = ?) GROUP BY p.id, p.type, p.topic, p.difficulty""",
             type_, difficulty, difficulty,
         )
         past = [p for p in past if not chosen or p["topic"] in chosen]

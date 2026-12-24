@@ -31,7 +31,7 @@ e = html.escape
 
 def _find(name: str):
     name = (name or "").strip()
-    rows = db.query("SELECT id, username, about, profile, avatar, created FROM users WHERE username = ? COLLATE NOCASE AND verified = 1",
+    rows = db.query("SELECT id, username, about, profile, avatar, created FROM users WHERE lower(username) = lower(?) AND verified = 1",
                     name, shared=True) if name else []
     return rows[0] if rows else None
 
@@ -65,13 +65,13 @@ def records(user_id: int) -> dict:
 def _solved_counts() -> dict:
     """Problems solved per account, for the rank. shortcut: reads every account's database, kept for 5 minutes; with thousands of
     accounts keep a count in the shared database instead."""
-    at, counts = _ranks.get(str(db.DATA), (0, {}))
+    at, counts = _ranks.get(db.home(), (0, {}))
     if time.time() - at > RANK_SECONDS:
         sql = """SELECT COUNT(DISTINCT p.bank_slug) AS n FROM submissions s JOIN attempts a ON a.id = s.attempt_id
                  JOIN problems p ON p.id = a.problem_id WHERE p.bank_slug != '' AND s.verdict LIKE '%Accepted%'"""
         ids = [r["id"] for r in db.query("SELECT id FROM users WHERE verified = 1", shared=True)]
         counts = {uid: _as(uid, lambda: db.query(sql)[0]["n"]) for uid in ids}
-        _ranks[str(db.DATA)] = (time.time(), counts)
+        _ranks[db.home()] = (time.time(), counts)
     return counts
 
 
@@ -127,7 +127,7 @@ def _head(user, own: bool) -> str:
 
 def _numbers(cells: list) -> str:
     """The strip on top: [(label, value html, line under it)]."""
-    return f'<section class="card numbers">{"".join(f"<div><span>{label}</span><b>{value}</b><small>{under}</small></div>" for label, value, under in cells)}</section>'
+    return f'<section class="numbers">{"".join(f"<div><span>{label}</span><b>{value}</b><small>{under}</small></div>" for label, value, under in cells)}</section>'
 
 
 def _solved(got) -> tuple:
@@ -177,9 +177,9 @@ def _rounds() -> str:
             state = "Ready" if mark >= 4 else "Getting there" if mark >= 3 else "Needs work"
             bars = "".join(f'<i style="height:{max(8, 20 * s):.0f}%"></i>' for s in last)
             out += (f'<li><b>{name}</b><span class="marks" role="img" aria-label="Last scores: {", ".join(f"{s:g}" for s in last)}">{bars}</span><u>{mark:.1f}</u>'
-                    f'<small><span class="state" title="{"Early days: fewer than 3 grades" if len(scores) < 3 else ""}">{state}</span>, {len(scores)} graded</small></li>')
+                    f'<small><span class="state" title="{"Early days: fewer than 3 grades" if len(scores) < 3 else ""}">{state}</span><br>{len(scores)} graded</small></li>')
         else:
-            out += f'<li class="untried"><b>{name}</b><span class="marks"></span><u>-</u><small>Not tried. <a href="#interview">Try one</a></small></li>'
+            out += f'<li class="untried"><b>{name}</b><span class="marks"></span><u>-</u><small>Not tried<br><a href="#interview">Try one</a></small></li>'
     return f'<section class="card rounds"><h2>Rounds</h2><ul>{out}</ul></section>'
 
 
@@ -195,8 +195,12 @@ def _strengths(patterns: dict) -> tuple:
     return strong, weak
 
 
-def _patterns(patterns: dict) -> str:
-    """What to practise next, then what is going well, each with how far along it is."""
+def work_on_next(patterns: dict) -> str:
+    return _patterns(patterns)[0]
+
+
+def _patterns(patterns: dict) -> tuple:
+    """(what to practise next, what is going well), each with how far along it is."""
     strong, weak = _strengths(patterns)
 
     def line(n, action=""):
@@ -204,8 +208,8 @@ def _patterns(patterns: dict) -> str:
         return (f'<li><div><b>{e(n)}</b><div class="track"><i class="{"green" if done * 2 >= total else ""}" style="width:{100 * done // total}%"></i></div></div>'
                 f'<small>{done} of {total}</small>{action}</li>')
     go = lambda n: f'<button type="button" class="quiet" data-bridge="problems_bridge" data-act="ladder" data-key="{e(n)}" data-go="#problems" data-first="1">Practice</button>'
-    part = lambda title, rows: f'<section class="card patterns"><h2>{title}</h2><ul class="rows">{rows}</ul></section>' if rows else ""
-    return part("Work on next", "".join(line(n, go(n)) for n in weak)) + part("Strong", "".join(map(line, strong)))
+    part = lambda title, rows: f'<section class="card patterns"><div class="card-top"><h2>{title}</h2></div><ul class="rows">{rows}</ul></section>' if rows else ""
+    return part("Work on next", "".join(line(n, go(n)) for n in weak)), part("Strong", "".join(map(line, strong)))
 
 
 def _list(title: str, rows: list, more: str = "") -> str:
@@ -214,11 +218,11 @@ def _list(title: str, rows: list, more: str = "") -> str:
     return f'<section class="card"><div class="card-top"><h2>{title}</h2>{more}</div><ul class="rows">{items}</ul></section>' if rows else ""
 
 
-def _latest() -> str:
+def latest(many: int = 7) -> str:
     """Your last interviews and practice sessions, with how each went."""
     db.expire_stale()
     rows = db.query("""SELECT p.id, p.title, p.type, p.difficulty, a.score, a.started_at, a.mode, a.status
-                       FROM attempts a JOIN problems p ON p.id = a.problem_id ORDER BY a.id DESC LIMIT 7""")
+                       FROM attempts a JOIN problems p ON p.id = a.problem_id ORDER BY a.id DESC LIMIT ?""", many)
     return _list("Latest", [(f'<a href="#history/{r["id"]}">{e(r["title"])}</a>', f'{e(KINDS.get(r["type"], r["type"]))}, {e(r["difficulty"])}', f'{status_badge(r)}<small>{ago(r["started_at"])}</small>')
                             for r in rows], '<a class="quiet" href="#history">See history</a>')
 
@@ -273,7 +277,7 @@ def render(name: str) -> tuple:
         return "", empty("No one has that username", "They may have changed it, or the link has a typo.", '<a class="cta" href="#achievements" data-people>Find people</a>')
     own, got = user["id"] == users.current.get(), records(user["id"])
     posts = _shared(user["id"])
-    body = _own_numbers(got) + _calendar() + _rounds() + _columns(_latest() + posts, _patterns(got["patterns"]) + _badges(got)) if own else _public(got, posts)
+    body = _own_numbers(got) + _calendar() + _rounds() + _columns(latest() + posts, "".join(_patterns(got["patterns"])) + _badges(got)) if own else _public(got, posts)
     return _head(user, own), f'<div class="profile page">{body}</div>'
 
 
@@ -296,7 +300,7 @@ def follow(name: str) -> bool:
     if follows(name):
         db.execute("DELETE FROM follows WHERE follower = ? AND followed = ?", me, user["id"], shared=True)
         return False
-    db.execute("INSERT OR IGNORE INTO follows VALUES (?,?)", me, user["id"], shared=True)
+    db.execute("INSERT INTO follows (follower, followed) VALUES (?,?) ON CONFLICT DO NOTHING", me, user["id"], shared=True)
     return True
 
 
@@ -347,7 +351,7 @@ def set_picture(path: str) -> str:
     old = db.query("SELECT avatar FROM users WHERE id = ?", uid, shared=True)[0]["avatar"]
     db.execute("UPDATE users SET avatar = ? WHERE id = ?", name, uid, shared=True)
     db.execute("""DELETE FROM community_images WHERE id = ? AND user_id = ? AND NOT EXISTS
-                  (SELECT 1 FROM community_solutions WHERE instr(notes, ?))""", old, uid, old, shared=True)
+                  (SELECT 1 FROM community_solutions WHERE instr(notes, ?) > 0)""", old, uid, old, shared=True)
     return "Picture saved." if name else "Picture removed."
 
 
