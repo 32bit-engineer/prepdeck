@@ -283,3 +283,15 @@ def test_a_quiet_call_leaves_the_provider_and_comes_back_knowing_what_was_said(w
     finally:
         stop[1].call_soon_threadsafe(stop[0].set)
         thread.join(5)
+
+
+def test_the_models_a_key_has_are_offered_next_to_ours(net, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    net_get = lambda url, **kw: Reply(200, {"data": [{"id": i} for i in ("gpt-live-1.1", "gpt-live-1.2", "gpt-4o-transcribe", "gpt-4o-mini-tts", "tts-1", "gpt-6.1-terra")]})
+    monkeypatch.setattr(voice.requests, "get", net_get)
+    voice._models.clear()
+    offers = {h: next(o for o in voice.options()[h]["offers"] if o["id"] == "openai")["models"] for h in ("live", "listen", "speak")}
+    assert offers["live"] == ["gpt-live-1.2", "gpt-live-1.1"]  # ours first, then the key's other one; no chat models
+    assert offers["listen"] == ["gpt-transcribe", "gpt-4o-transcribe"] and offers["speak"] == ["gpt-4o-mini-tts", "tts-1"]
+    voice.choose("live", "openai", "gpt-live-1.1")  # a name that is typed or picked is kept as it is
+    assert voice.pick("live") == ("openai", "gpt-live-1.1")
