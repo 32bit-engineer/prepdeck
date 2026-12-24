@@ -52,9 +52,10 @@ def grade(json_file_path: str, model: str = "gpt-4o", suffix: str = "") -> Dict[
 
     interview_summary_list = generate_interview_summary(interview_data)
 
+    summary = "\n".join(interview_summary_list)  # a backslash cannot sit inside an f-string expression before Python 3.12
     messages = [
         {"role": "system", "content": grader_prompt},
-        {"role": "user", "content": f"Please evaluate the interviewer based on the following data: \n {'\n'.join(interview_summary_list)}"},
+        {"role": "user", "content": f"Please evaluate the interviewer based on the following data: \n {summary}"},
     ]
 
     feedback = call_openai_api(messages, model)

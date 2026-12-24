@@ -4,11 +4,12 @@ import hashlib
 import json
 import os
 import re
+import time
 import urllib.request
 from types import SimpleNamespace
 from typing import Dict, List, Tuple
 
-from api import db, keys, users
+from api import db, keys, netguard, users
 from api.llm import LLMManager, PromptManager
 from resources.prompts import prompts
 from utils.config import reach_host
@@ -28,6 +29,10 @@ LOCAL = {
     "ollama": ("Ollama", "http://localhost:11434/v1"),
     "lmstudio": ("LM Studio", "http://localhost:1234/v1"),
 }
+CUSTOM = keys.CUSTOM  # a user's own server (see api/netguard.py); only where users bring their own keys
+NAMES = {**LOCAL, **CLOUD, CUSTOM: ("Your server",)}
+NOT_CHAT = re.compile(r"embed|tts|whisper|transcri|moderation|dall-e|image|imagen|audio|realtime|speech|veo|aqa|rerank", re.I)
+LOCKED, PAUSED = "Not available · ", "Turned off · "  # in front of a model the user cannot pick now
 ENV_DEFAULT = "env:default"
 SAME = "same"
 NEED_KEY = "Add your own LLM API key on the Models page to use AI features."
@@ -36,7 +41,74 @@ NEED_KEY = "Add your own LLM API key on the Models page to use AI features."
 def my_providers() -> List[str]:
     """Outside self-hosting: the providers the signed-in user has saved a usable key for."""
     uid = users.current.get()
-    return [k["provider"] for k in keys.saved(uid) if k["ok"] and k["provider"] in CLOUD] if uid else []
+    out = [k["provider"] for k in keys.saved(uid) if k["ok"] and k["provider"] in CLOUD] if uid else []
+    return out + [CUSTOM] if keys.custom(uid).get("url") else out
+
+
+def off() -> set:
+    """The models this user turned off, as '<provider>:<model>'."""
+    try:
+        return set(json.loads(db.get_setting("models.off", "[]")))
+    except ValueError:
+        return set()
+
+
+_listed: dict = {}  # (provider, hash of the key) -> (when, model names): what a key can run, asked of the provider
+
+
+def _fetch(provider: str, key: str) -> List[str]:
+    url, headers = CLOUD[provider][2].rstrip("/") + "/models", {"Authorization": f"Bearer {key}"}
+    if provider == "anthropic":
+        url, headers = "https://api.anthropic.com/v1/models?limit=100", {"x-api-key": key, "anthropic-version": "2023-06-01"}
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=4) as r:
+            names = (m["id"].removeprefix("models/") for m in json.load(r)["data"])
+            return sorted(n for n in names if not NOT_CHAT.search(n))
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def offered(provider: str) -> List[str]:
+    """The chat models this user's key can use, from the provider itself; [] when it cannot be asked right now. Cached for ten minutes."""
+    uid = users.current.get()
+    if provider == CUSTOM:
+        return list(keys.custom(uid).get("models") or [])
+    key = keys.get(uid, provider) if uid else ""
+    if not key or provider not in CLOUD:
+        return []
+    at = (provider, hashlib.sha256(key.encode()).hexdigest())
+    hit = _listed.get(at)
+    if not hit or time.time() - hit[0] > (600 if hit[1] else 60):
+        if len(_listed) > 200:
+            _listed.clear()
+        hit = _listed[at] = (time.time(), _fetch(provider, key))
+    return hit[1]
+
+
+def available(provider: str) -> List[str]:
+    """What this user can pick from a provider they have a key for: what it offers, else the usual suggestions."""
+    return offered(provider) or (CLOUD[provider][4] if provider in CLOUD else [])
+
+
+def all_specs() -> List[str]:
+    """Every model this user's keys offer, turned off or not."""
+    return [f"{p}:{m}" for p in my_providers() for m in available(p)]
+
+
+def unavailable() -> List[Tuple[str, str]]:
+    """(label, spec) for models shown but not pickable: the provider does not give this key access, or the user turned it off.
+    shortcut: a dropdown cannot grey out one option, so choosing one of these is refused with the reason (see check)."""
+    if keys.self_host():
+        return []
+    mine, hidden, out = my_providers(), off(), []
+    for p, info in CLOUD.items():
+        have = set(available(p)) if p in mine else set()
+        for m in info[4]:
+            if m not in have:
+                out.append((f"{LOCKED}{label(f'{p}:{m}')}", f"{p}:{m}"))
+    for s in sorted(hidden):
+        out.append((f"{PAUSED}{label(s)}", s))
+    return out
 
 
 def has_ai() -> bool:
@@ -57,8 +129,8 @@ def installed(provider: str) -> List[str]:
     url = local_url(provider).rstrip("/") + "/models"
     try:
         with urllib.request.urlopen(url, timeout=1.5) as r:
-            return sorted(m["id"] for m in json.load(r)["data"] if "embed" not in m["id"])
-    except (OSError, ValueError, KeyError):
+            return sorted(m["id"] for m in json.load(r)["data"] or [] if "embed" not in m["id"])  # a server with no models says "data": null
+    except (OSError, ValueError, KeyError, TypeError):
         return []
 
 
@@ -74,21 +146,22 @@ def label(spec: str) -> str:
         if name.endswith(("-cloud", ":cloud")):
             return f"Cloud · {name} (via {LOCAL[provider][0]})"
         return f"Local · {name} ({LOCAL[provider][0]})"
-    if provider in CLOUD:
-        return f"Cloud · {name} ({CLOUD[provider][0]})"
+    if provider in CLOUD or provider == CUSTOM:
+        return f"Cloud · {name} ({NAMES[provider][0]})"
     return spec
 
 
 def to_spec(value: str) -> str:
     """Inverse of label(). gr.Dropdown(allow_custom_value=True) sends back the displayed label on blur, not the value."""
     value = re.sub(r"^[^\w]+", "", value)  # labels saved by older versions started with an emoji
+    value = value.removeprefix(LOCKED).removeprefix(PAUSED)
     if value.startswith(("Default from .env", "Default (")):
         return ENV_DEFAULT
     if value == label(SAME):
         return SAME
     m = re.fullmatch(r"(?:Local|Cloud) · (.+) \((?:via )?([^()]+)\)", value)
     if m:
-        for provider, info in {**LOCAL, **CLOUD}.items():
+        for provider, info in NAMES.items():
             if info[0] == m[2]:
                 return f"{provider}:{m[1]}"
     return value.strip()
@@ -96,7 +169,8 @@ def to_spec(value: str) -> str:
 
 def choices() -> List[Tuple[str, str]]:
     if not keys.self_host():  # only what the user's own keys can run: never the server's keys, never a model on the server
-        return [(label(s), s) for s in (f"{p}:{m}" for p in my_providers() for m in CLOUD[p][4])]
+        hidden = off()
+        return [(label(s), s) for s in all_specs() if s not in hidden]
     specs = [f"{p}:{m}" for p in LOCAL for m in installed(p)]
     for p, (_, _, _, key, names) in CLOUD.items():
         if os.getenv(key):
@@ -109,20 +183,29 @@ def check(spec: str, grading: bool = False) -> None:
     provider, _, name = spec.partition(":")
     if spec == ENV_DEFAULT or grading and spec == SAME:
         return
-    if not name.strip() or provider not in {**CLOUD, **LOCAL}:
+    if not name.strip() or provider not in NAMES:
         raise APIError(f"'{spec}' is not a valid model. Pick one from the list, or write provider:model, for example ollama:qwen2.5:7b-instruct.")
     if not usable(spec):
-        raise APIError(f"Add your {CLOUD[provider][0]} key first." if provider in CLOUD else f"{label(spec)} is not available on this site.")
+        raise APIError(f"Add your {NAMES[provider][0]} key first." if provider in CLOUD else "Add your own server on this page first." if provider == CUSTOM else f"{label(spec)} is not available on this site.")
+    if not keys.self_host():
+        if spec in off():
+            raise APIError("You turned this model off. Turn it back on under Models you can use.")
+        if (names := offered(provider)) and name not in names:
+            raise APIError(f"{NAMES[provider][0]} does not offer {name} on your key.")
 
 
 def refused(llm, spec: str) -> str:
     """Why a model does not answer, in the user's words. The provider's own text goes to the log only."""
     provider = spec.partition(":")[0]
-    name = {**CLOUD, **LOCAL}.get(provider, ("The model",))[0]
+    name = NAMES.get(provider, ("The model",))[0]
     if getattr(llm, "test_status", None) in (401, 403):
         return f"{name} did not accept the API key."
     if getattr(llm, "test_status", None) == 404:
         return f"{name} does not have this model."
+    if getattr(llm, "test_status", None) == 429:
+        return f"{name} says you have used up this model's limit for now (common on free keys). Wait a minute, or pick another model."
+    if getattr(llm, "test_status", None) in (500, 502, 503, 504):
+        return f"{name} says this model is overloaded right now. Try again in a moment, or pick another model."
     return f"{name} does not answer. " + ("Check that it is running." if provider in LOCAL else "Try again in a moment, or pick another model.")
 
 
@@ -184,20 +267,26 @@ class Router:
                 raise APIError(NEED_KEY)
             spec = choices()[0][1]
         provider, _, name = spec.partition(":")
-        if not name or provider not in {**CLOUD, **LOCAL}:
+        if not name or provider not in NAMES or provider == CUSTOM and not own:
             raise APIError(f"'{spec}' is not a valid model. Pick another one on the Models page.")
         cached = spec
         if own:
             uid = users.current.get()
-            if provider not in CLOUD:
+            if provider not in CLOUD and provider != CUSTOM:
                 raise APIError(f"{label(spec)} is not available on this site. {NEED_KEY}")
             key = keys.get(uid, provider) if uid else ""
             if not key:
                 raise APIError(NEED_KEY)
+            if spec in off():
+                raise APIError(f"You turned off {label(spec)}. Turn it back on under Models you can use, or pick another model.")
             cached = f"{spec}#{hashlib.sha256(key.encode()).hexdigest()}"  # one client per key, so users never share one
         if cached not in self._cache:
+            headers = None
             if provider in LOCAL:
                 type_, url, key = "OPENAI_API", local_url(provider), provider
+            elif provider == CUSTOM:
+                server = keys.custom(users.current.get())
+                type_, url, key, headers = "OPENAI_API", netguard.check_url(server.get("url", "")), server.get("key", ""), server.get("headers") or {}
             else:
                 _, type_, url, key_var, _ = CLOUD[provider]
                 key = key if own else os.getenv(key_var)
@@ -205,7 +294,7 @@ class Router:
                     raise APIError(f"{key_var} is empty in .env. Add it, or pick another model in the Models tab.")
             if len(self._cache) >= 200:
                 self._cache.clear()
-            config = SimpleNamespace(llm=SimpleNamespace(type=type_, url=url, name=name, key=key))
+            config = SimpleNamespace(llm=SimpleNamespace(type=type_, url=url, name=name, key=key, headers=headers))
             self._cache[cached] = LLMManager(config, prompts)
             retest = False  # a new client has just been tried
         llm = self._cache[cached]

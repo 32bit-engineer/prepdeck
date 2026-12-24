@@ -20,10 +20,10 @@
   const calm = matchMedia("(prefers-reduced-motion: reduce)");
 
   // ---------- what can be offered, and the choice ----------
-  // The ways to talk, by price. Free and budget are the same engine: what differs is who may do the listening and speaking.
-  const ENGINE = { free: "steps", budget: "steps", premium: "live" };
+  // The ways to talk, by price: step by step (listen, think, speak) or live.
+  const ENGINE = { budget: "steps", premium: "live" };
   let options = null, tier = { live: "premium", steps: "budget" }[localStorage.getItem("voice")] || localStorage.getItem("voice");  // the one used last time, offered first
-  if (!ENGINE[tier]) tier = "free";
+  if (!ENGINE[tier]) tier = "budget";  // also what an earlier Free choice becomes
   const load = async () => {
     try { const r = await fetch("/voice/options"); options = r.ok ? await r.json() : { guest: true }; } catch { options = { guest: true }; }
     return options;
@@ -40,13 +40,14 @@
     if (u.provider === "browser" && half === "listen" && !Recognition) return "This browser cannot turn speech into text. Use Chrome or Edge, or pick another provider.";
     return "";
   };
+  const keeping = () => options?.keep || sessionStorage.getItem("voice_keep") === val("attempt_ref");
   const why = (engine) => {
     if (!options) return "Checking what is available";
     if (options.guest) return "Sign in to talk";
     if (!navigator.mediaDevices || !window.RTCPeerConnection) return "Needs a secure page (https or localhost)";
     return engine === "live" ? missing("live") : missing("listen") || missing("speak");
   };
-  const minute = (half) => (tier === "free" || ["browser", "own"].includes(using(half).provider) ? 0 : offer(half)?.minute || 0);
+  const minute = (half) => (["browser", "own"].includes(using(half).provider) ? 0 : offer(half)?.minute || 0);
   const native = () => using("live").provider === "openai" && using("live").model.startsWith("gpt-live");  // over WebRTC, with a standby of its own
   const idle = () => (native() ? offer("live").idle : 0);  // a minute in which nobody talks
   // a 45 minute interview: you talk for about 20 minutes, the interviewer for about 10, and for 15 you work in silence
@@ -54,8 +55,7 @@
   const chatCost = (engine) => options.brain_cost * (engine === "live" ? 0.2 : 1);  // behind a live voice it only checks your work now and then
   const KINDS = {
     text: { name: "Text chat", tag: "Quiet", what: "You type and the interviewer replies in writing." },
-    free: { name: "Free", tag: "$0", what: "Your browser listens and speaks. A free Gemini key can do the thinking, or a model on your computer." },
-    budget: { name: "Budget", tag: "Cheap", what: "Natural voices from a speech service, with a short pause before each reply. Works with any chat model." },
+    budget: { name: "Budget", tag: "Cheap", what: "Natural voices from a speech service, with a short pause before each reply. Works with any chat model, and with a key on a free plan: the provider sets its limits." },
     premium: { name: "Premium", tag: "Most real", what: "One speech model listens and speaks at the same time. You can interrupt it, and it reacts at once." },
   };
   const face = (id) => `<span class="vp-top"><i class="vp-art" aria-hidden="true"><u></u><u></u><u></u><u></u><u></u></i><em>${KINDS[id].tag}</em></span><b>${KINDS[id].name}</b><span class="vp-what">${KINDS[id].what}</span>`;
@@ -69,7 +69,6 @@
     const [a, b] = range("live", (o) => 30 * o.minute + 15 * o.idle), [c, d] = range("listen", (o) => 20 * o.minute), [e, f] = range("speak", (o) => 10 * o.minute);
     const rows = {
       text: [["Feels like", "Messaging"], ["You pay for", "Your chat model only"]],
-      free: [["Feels like", "A call with a delay"], ["You pay for", "Nothing, with a Gemini key that has no billing or a model on your computer. Google limits free use per day"]],
       budget: [["Feels like", "A call with a delay"], ["Speaks with", names("speak")], ["You pay for", c ? `About $${(c + e).toFixed(2)} to $${(d + f).toFixed(2)} for 45 minutes, plus your chat model` : "Speech by the minute, and your chat model"]],
       premium: [["Feels like", "A real call"], ["Runs on", names("live")], ["You pay for", a ? `About $${a.toFixed(2)} to $${b.toFixed(2)} for 45 minutes, plus your chat model when it checks your code` : "The speech model, by the minute"]],
     };
@@ -436,7 +435,7 @@
     const typing = setInterval(() => { if (val("code") !== code) { code = val("code"); c.quiet = Date.now(); } }, 1000);
     c.stops.push(() => { clearInterval(timer); clearInterval(typing); finish(true); mouth.hush(); });
     const turned = document.querySelectorAll("#chat [data-testid=user]").length > 0;
-    mouth.say(turned ? "I'm back. Let's pick up where we stopped." : practice()
+    if (!(forced && turned)) mouth.say(turned ? "I'm back. Let's pick up where we stopped." : practice()
       ? "Hi, I'm your teacher for this problem. Tell me what you've understood so far, or what you'd like to try first."
       : "Hello, and welcome. I'll be your interviewer today. Take a moment to read the problem, then tell me in your own words what it asks for.");
   }
@@ -585,7 +584,8 @@
     }
     // drawing: tall citron bars while the AI speaks, flowing coral waves while you do
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = devicePixelRatio || 1, g = canvas.getContext("2d");
-    if (canvas.width !== Math.round(w * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
+    // the transcript changes the canvas height too: resize on either, or old frames stay in what is not cleared
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }
     if (!tone || t - toned > 1000) { tone = { ai: tint("--accent"), me: tint("--coral"), rest: tint("--line-hover") }; toned = t; }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, w, h);
@@ -632,23 +632,14 @@
     return all.length ? `<div class="vd-row"><select data-voice-name aria-label="Voice">${mine ? "" : '<option value="">Browser default</option>'}${all.map((v) => `<option value="${text(v.name)}"${v.name === mine ? " selected" : ""}>${text(v.name)} (${text(v.lang)}${v.localService ? "" : ", online"})</option>`).join("")}</select><button type="button" data-hear>Hear it</button></div><p class="vd-hint">These come from your computer and browser. Premium or enhanced voices sound the most natural; a speech service sounds better still.</p>` : "";
   };
   const keyForm = (o) => (options.can_save ? `<form class="vd-row" data-key="${o.id}"><input type="password" aria-label="${text(o.name)} API key" placeholder="Paste your ${text(o.name)} API key" autocomplete="off" required minlength="8"><button type="submit">Save key</button></form><p class="vd-hint">Stored encrypted, and also used for ${text(o.name)} chat models. You can remove it on the Models page.</p>` : `<p class="vd-hint">Set ${text(o.env)} in .env, then restart the app.</p>`);
-  const GEMINI_KEY = '<a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Get a free Gemini key</a>';
-  const PRIVATE = "On a key without billing, Google limits use per day and may use what you say to improve its products, so leave out private details.";
-  // What the free way still needs: a chat model that is free too.
-  const freeBrain = () => {
-    const gemini = options.live.offers.find((o) => o.id === "gemini");
-    if (options.brain_free === "local") return `<p class="vd-hint">The answers come from ${text(options.brain)}, on your own computer.</p>`;
-    if (options.brain_free) return `<p class="vd-hint">The answers come from ${text(options.brain)}. It is free while your Gemini key has no billing. ${PRIVATE}</p>`;
-    return `<p class="vd-no">Speech is free, but your chat model is not: ${text(options.brain)}. ${gemini.key ? "Pick a Gemini model on the Models page, then start a new interview." : `${GEMINI_KEY}, then pick a Gemini model on the Models page and start a new interview.`}</p>${gemini.key ? "" : keyForm(gemini)}`;
-  };
   const estimate = () => {
-    const engine = ENGINE[tier], speech = cost(engine), chat = tier === "free" && options.brain_free ? 0 : options.brain_cost == null ? null : chatCost(engine);
+    const engine = ENGINE[tier], speech = cost(engine), chat = options.brain_cost == null ? null : chatCost(engine);
     const total = speech + (chat || 0), plus = chat == null ? ", plus your chat model" : "";
-    return total < 0.005 ? (plus ? "Speech is free, you pay for your chat model only" : tier === "free" && options.brain_free === "gemini" ? "$0 on a Gemini key without billing" : "$0") : `About $${Math.max(0.01, total).toFixed(2)} for 45 minutes${plus || ", chat model included"}`;
+    return total < 0.005 ? (plus ? "Speech is free, you pay for your chat model only" : "$0") : `About $${Math.max(0.01, total).toFixed(2)} for 45 minutes${plus || ", chat model included"}`;
   };
   // One part of a voice: who does it, with which model, and a place for the key when there is none yet.
   const part = (half) => {
-    const u = options[half], o = offer(half), offers = u.offers.filter((x) => tier !== "free" || x.free), listed = ["browser", "own"].includes(u.provider) ? [] : o?.models || [];
+    const u = options[half], o = offer(half), offers = u.offers, listed = ["browser", "own"].includes(u.provider) ? [] : o?.models || [];
     return `<div class="vd-part" data-half="${half}"><label for="vd_${half}">${LABEL[half]}</label><div class="vd-row"><select id="vd_${half}" data-provider>${offers.map((x) => `<option value="${x.id}"${x.id === u.provider ? " selected" : ""}>${text(x.name)}${x.key ? "" : " (needs a key)"}</option>`).join("")}</select>` +
       (["browser", "server"].includes(u.provider) ? "" : `<input data-model aria-label="Model name" list="vd_${half}_models" value="${text(u.model)}" placeholder="Model name" spellcheck="false" autocomplete="off"><datalist id="vd_${half}_models">${listed.map((m) => `<option value="${text(m)}"></option>`).join("")}</datalist>`) + "</div>" +
       (u.provider === "browser" && half === "speak" ? voicePicker() : "") +
@@ -669,8 +660,9 @@
       const engine = ENGINE[tier], no = why(engine), google = engine === "steps" && using("listen").provider === "browser" && Recognition;
       d.innerHTML = `<h3>Talk to your ${them}</h3><p class="vd-lead">While you talk, the chat is closed: it is just the two of you. Stop voice at any time to type again.</p>` +
         `<fieldset class="vp"><legend class="vp-legend">Ways to talk</legend>${Object.keys(ENGINE).map((id) => `<label class="vp-card" data-engine="${ENGINE[id]}"><input type="radio" name="voice_now" value="${id}"${id === tier ? " checked" : ""}>${face(id)}</label>`).join("")}</fieldset>` +
-        `<div class="vd-parts">${engine === "live" ? part("live") : part("listen") + part("speak")}${tier === "free" ? freeBrain() : `<p class="vd-hint">${engine === "live" ? `When it needs to check your code it asks your chat model: ${text(options.brain)}. While you work in silence the voice is paused, so you pay little or nothing for it.${using("live").provider === "gemini" ? ` ${PRIVATE} Such a key makes this voice free as well. ${GEMINI_KEY}.` : ""}` : `The answers come from your chat model: ${text(options.brain)}.`} ${practice() ? "" : "Change it on the Models page."}</p>`}</div>` +
+        `<div class="vd-parts">${engine === "live" ? part("live") : part("listen") + part("speak")}${`<p class="vd-hint">${engine === "live" ? `When it needs to check your code it asks your chat model: ${text(options.brain)}. While you work in silence the voice is paused, so you pay little or nothing for it.${using("live").provider === "gemini" ? ` ${PRIVATE} Such a key makes this voice free as well. ${GEMINI_KEY}.` : ""}` : `The answers come from your chat model: ${text(options.brain)}.`} ${practice() ? "" : "Change it on the Models page."}</p>`}</div>` +
         `<p class="vd-cost">${estimate()}<span>An estimate from public prices. Your audio is never stored.${google ? " In Chrome, the browser sends your speech to Google to turn it into text." : ""}</span></p>` +
+        `<label class="vd-keep"><input type="checkbox" data-keep${keeping() ? " checked" : ""}${options.keep ? " disabled" : ""}><span>Use this for the whole interview<small>${options.keep ? "Always on: change it on the Models page." : "If you stop the call, Talk starts again without asking."}</small></span></label>` +
         `${wrong ? `<p class="vd-no" role="alert">${text(wrong)}</p>` : ""}<div class="vd-acts"><button type="button" data-close>Cancel</button><button type="button" class="go" data-go${no || busy ? " disabled" : ""}>Start talking</button></div>`;
     };
     const save = async (path, body) => {
@@ -679,17 +671,17 @@
       try { await post(path, body); } catch (e) { wrong = e.message; }
       busy = false; draw(); if (at) document.getElementById(at)?.focus();
     };
-    // Free: only what costs nothing. Budget: a speech service instead of the browser, the cheapest one there is a key for.
+    // Budget: a speech service instead of the browser, the cheapest one there is a key for. Once only: after that, what you pick stays.
     const fit = async () => {
-      if (options.guest || tier === "premium") return;
+      if (options.guest || tier === "premium" || localStorage.getItem("voice_fit")) return;
       const all = ["listen", "speak"], to = {};
-      if (tier === "free") all.filter((half) => !offer(half)?.free).forEach((half) => { to[half] = half === "speak" || Recognition ? "browser" : "gemini"; });
-      else if (all.every((half) => options[half].provider === "browser")) {
+      if (all.every((half) => options[half].provider === "browser")) {
         const both = options.listen.offers.filter((o) => o.minute).map((o) => ({ ...o, sum: 20 * o.minute + 10 * options.speak.offers.find((x) => x.id === o.id).minute }));
         const best = both.sort((a, b) => b.key - a.key || a.sum - b.sum)[0].id;
         to.listen = to.speak = best;
       }
       for (const half in to) await save("/voice/choose", { half, provider: to[half], model: "" });
+      localStorage.setItem("voice_fit", "1");
     };
     draw();
     fit();
@@ -699,6 +691,7 @@
     d.addEventListener("change", (e) => {
       const t = e.target, half = t.closest("[data-half]")?.dataset.half;
       if (t.name === "voice_now") { tier = t.value; wrong = ""; draw(); d.querySelector("input:checked").focus(); fit(); }
+      else if (t.matches("[data-keep]")) { const ref = val("attempt_ref"); t.checked && ref ? sessionStorage.setItem("voice_keep", ref) : sessionStorage.removeItem("voice_keep"); }
       else if (t.matches("[data-voice-name]")) localStorage.setItem("voice_name", t.value);
       else if (t.matches("[data-provider]")) save("/voice/choose", { half, provider: t.value, model: "" });
       else if (t.matches("[data-model]")) save("/voice/choose", { half, provider: options[half].provider, model: t.value });
@@ -726,7 +719,11 @@
   document.addEventListener("click", async (e) => {
     const b = e.target.closest?.("[data-voice]");
     if (b) {
-      if (b.dataset.voice === "choose") chooser();
+      if (b.dataset.voice === "choose") {
+        await load();  // asked once for the whole interview (the box in the chooser), or always (Models page): start with the last choice, if it still works
+        const engine = ENGINE[tier];
+        if (!options.guest && keeping() && localStorage.getItem("voice") && !why(engine)) { forced = false; start(engine); } else chooser();
+      }
       else if (b.dataset.voice === "mute" && call?.mic) mute(call);
       else if (b.dataset.voice === "hangup") stop();
       else if (b.dataset.voice === "script") { const on = document.body.toggleAttribute("data-script"); b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Hide transcript" : "Show transcript"; }

@@ -104,16 +104,16 @@ Gmail needs the full address as `SMTP_USER` and a 16-character App Password (the
 
 ## Voice interviews
 
-Open an interview (or a practice problem) and press **Talk to the interviewer** (or **Talk to your teacher**). You pick a price (**Free**, **Budget** or **Premium**), who provides the voice and which model, and you can paste a missing API key right there. While you talk, the chat is closed; stop the voice to type again.
+Open an interview (or a practice problem) and press **Talk to the interviewer** (or **Talk to your teacher**). You pick a price (**Budget** or **Premium**), who provides the voice and which model, and you can paste a missing API key right there. While you talk, the chat is closed; stop the voice to type again.
 
-| | Live voice (Premium) | Step-by-step voice (Free and Budget) |
+| | Live voice (Premium) | Step-by-step voice (Budget) |
 | --- | --- | --- |
 | How it works | One speech model listens and speaks at the same time, so you can interrupt it. | Your speech becomes text, your own chat model answers, and the answer is read aloud. |
 | Providers | OpenAI, Gemini, Grok, or a server with the OpenAI Realtime protocol (`LIVE_URL`) | Listening and speaking are chosen separately: OpenAI, Gemini, Grok, Groq, your own server, or your browser |
 | Chat model | Any. It checks your code when the voice asks it to. | Any, including Claude and local models |
 | Speech cost for 45 minutes | About $1 to $2.40, by provider, when 15 of them are silent | Free with the browser or your own server, otherwise about $0.15 to $0.30 |
 
-- **Free:** your browser listens and speaks, and a chat model that costs nothing answers: a Gemini model on [a key without billing](https://aistudio.google.com/apikey), or a model on your computer. Google limits free use per day and may use what is said to improve its products.
+- **Free keys:** a key on a provider's free plan works in Budget too, within that provider's own daily limits. Google, for one, may use what is said on a key without billing to improve its products, so leave out private details.
 - **Silence:** after 20 seconds without a word a live session is paused, and it comes back when you speak. Gemini, Grok and `LIVE_URL` servers are disconnected meanwhile; OpenAI goes on standby, at $0.02 instead of $0.05 a minute.
 
 - **Claude** has no speech API, so it cannot be the voice itself. It works as the interviewer behind either kind of voice.
@@ -125,7 +125,7 @@ Open an interview (or a practice problem) and press **Talk to the interviewer** 
 - The interviewer follows your editor, test results and diagram as text. It never sees your screen or camera.
 - A microphone needs `https://` or `localhost`. API keys and the interviewer's instructions stay on the server; the browser never receives them.
 - Audio is passed through and never stored. The words are kept in the chat and graded with it, communication included.
-- Each voice request counts toward the daily model limits: one per live call (with OpenAI one more when it goes on standby, and per check-in after a long silence), and one per thing said or read aloud in step-by-step voice.
+- Each voice request is a call on your own provider key: one per live call (with OpenAI one more when it goes on standby, and per check-in after a long silence), and one per thing said or read aloud in step-by-step voice.
 - Behind a proxy, live voice needs WebSocket upgrades for `/voice/live`.
 - A timed LLD simulation has no live voice, because its replies are checked before you see them.
 
@@ -144,7 +144,7 @@ A slow model never hangs the app. Every call to a model is bounded, and every li
 
 If a model takes longer than `LLM_TIMEOUT` to start answering (a large local model that is still loading, say), raise it.
 
-**Spend limits for public sites** (`DAILY_MODEL_CALLS_PER_USER`, `DAILY_MODEL_CALLS_TOTAL`, `REGISTER_PER_IP_HOUR`, `CODE_RUNS_PER_MINUTE`) are described in [deployment](deployment.md#public-server).
+**Limits for public sites** (`REGISTER_PER_IP_HOUR`, `CODE_RUNS_PER_MINUTE`) are described in [deployment](deployment.md#public-server).
 
 ## What is created on first run
 

@@ -1,10 +1,12 @@
 """Models tab: which model runs each interview type, and how often old problems come back."""
 
 import html
+import json
+import re
 
 import gradio as gr
 
-from api import db, keys, models, users
+from api import db, keys, models, netguard, users
 from api.models import Router
 from resources.data import interview_types
 from ui.progress import NAMES
@@ -57,6 +59,49 @@ def save_key(router: Router, provider: str, key: str):
     return f"Not saved. {message}", False
 
 
+def discover(url: str, key: str, headers: dict) -> list:
+    """The model names a server lists at /models, or [] when it does not say."""
+    try:
+        with netguard.client(6) as c:
+            r = c.get(url + "/models", headers={**({"Authorization": f"Bearer {key}"} if key else {}), **headers})
+            r.raise_for_status()
+            return sorted(n for n in (m["id"] for m in r.json()["data"]) if not models.NOT_CHAT.search(n))[:100]
+    except Exception:
+        return []
+
+
+def save_server(router: Router, url: str, key: str, headers: str, names: str):
+    """(message, ok). The server is tried once, and a server that fails is not kept."""
+    uid = users.current.get()
+    if not uid or users.is_guest(uid):
+        return "Sign in first.", False
+    key = (key or "").strip()
+    try:
+        url, extra = netguard.check_url(url), netguard.check_headers(headers)
+        if key and (len(key) > 400 or not key.isascii() or any(c.isspace() for c in key)):
+            raise APIError("That does not look like an API key.")
+    except APIError as e:
+        return str(e), False
+    wanted = [n for n in re.split(r"[,\n]", names or "") if n.strip()]
+    wanted = [n.strip() for n in wanted][:50] or discover(url, key, extra)
+    if not wanted or any(not re.fullmatch(r"[\w./:@-]{1,120}", n) for n in wanted):
+        return "Type the model names this server runs, separated by commas. It did not list them itself.", False
+    before = keys.custom(uid)
+    added = keys.save_custom(uid, {"url": url, "key": key, "headers": extra, "models": wanted})
+    ok, message = test_model(router, f"{keys.CUSTOM}:{wanted[0]}")
+    if ok:
+        return f"Saved. {message}", True
+    keys.save_custom(uid, before) if before else keys.remove(uid, keys.CUSTOM, added)
+    return f"Not saved. {message}", False
+
+
+def server_note(uid) -> str:
+    s = keys.custom(uid) if uid else {}
+    if not s.get("url"):
+        return "No server saved yet."
+    return f"Saved: {html.escape(s['url'])} · {len(s.get('models') or [])} model(s)" + (f" · {len(s.get('headers') or {})} extra header(s)" if s.get("headers") else "")
+
+
 def stored(type_: str) -> str:
     """The model in use for this role, as the boxes show it."""
     if type_ == "grading":
@@ -80,7 +125,7 @@ def get_models_ui(router: Router) -> None:
                     provider = gr.Radio(providers(None), value=None, show_label=False, container=False, elem_id="provider_pick")
                     with gr.Row(equal_height=True, elem_classes=["model-row"]):
                         key_box = gr.Textbox(type="password", placeholder="Paste your API key", show_label=False, container=False, scale=2, min_width=220)
-                        save_btn = gr.Button("Save key", size="sm", variant="primary", scale=0, min_width=100)
+                        save_btn = gr.Button("Save key", size="sm", variant="primary", scale=0, min_width=100, interactive=False)
                         remove_btn = gr.Button("Remove", size="sm", scale=0, min_width=90, interactive=False)
                     asked = gr.State(("", 0))  # the provider, and when its key was added
                     with gr.Column(elem_classes=["off"], elem_id="key_question") as confirm:
@@ -88,6 +133,22 @@ def get_models_ui(router: Router) -> None:
                         with gr.Row(elem_classes=["button-row"]):
                             yes_btn = gr.Button("Remove key", size="sm", variant="stop", scale=0, min_width=120)
                             no_btn = gr.Button("Cancel", size="sm", scale=0, min_width=90)
+
+                with gr.Group(elem_classes=["settings-card"]):
+                    gr.Markdown("#### Models you can use\nThe models your keys offer. Turn off the ones you do not want to pick by mistake, for example an expensive one. "
+                                "A model you turn off cannot be chosen for any interview until you turn it on again.")
+                    usable = gr.CheckboxGroup(choices=[], value=[], show_label=False, container=False, elem_id="models_on")
+                with gr.Group(elem_classes=["settings-card"]):
+                    gr.Markdown("#### Your own server\nAny server that speaks the OpenAI chat API, for example one you run in the cloud. It needs a public https address: this site "
+                                "cannot reach a server inside a private network, and it never follows redirects. The key and headers are stored encrypted like your other keys.")
+                    server_url = gr.Textbox(label="Address", placeholder="https://models.example.com/v1", max_lines=1)
+                    server_key = gr.Textbox(label="API key (if it needs one)", type="password", max_lines=1)
+                    server_headers = gr.Textbox(label="Extra headers (one per line, Name: value)", placeholder="x-api-key: ...", lines=2)
+                    server_models = gr.Textbox(label="Model names (optional, separated by commas)", placeholder="Left empty, the server is asked for its list", max_lines=1)
+                    with gr.Row(elem_classes=["button-row"]):
+                        server_save = gr.Button("Test and save server", size="sm", variant="primary", scale=0, min_width=160, interactive=False)
+                        server_remove = gr.Button("Remove server", size="sm", scale=0, min_width=130)
+                    server_status = gr.Markdown(server_note(None))
 
             def row(label: str, type_: str) -> None:
                 with gr.Column(elem_classes=["role-card"], min_width=0):
@@ -136,6 +197,10 @@ def get_models_ui(router: Router) -> None:
                         gr.Markdown("#### Grader\nWrites the debrief and the score. A strong cloud model grades more honestly than a small local one.")
                         row("All interviews", "grading")
                     with gr.Group(elem_classes=["settings-card"]):
+                        gr.Markdown("#### Voice\nTalk to the interviewer instead of typing. You pick the speech setup the first time.")
+                        keep = gr.Checkbox(label="Start voice without asking", info="Talk uses your last voice choice straight away, so stopping the call by mistake costs nothing to undo.", elem_id="voice_keep")
+                        keep.input(lambda v: db.set_setting("voice.keep", "1" if v else "0"), inputs=[keep])
+                    with gr.Group(elem_classes=["settings-card"]):
                         gr.Markdown("#### Revision\nHow often a random interview brings back a problem you have already done. Low scores come back first.")
                         chance = gr.Slider(0, 100, step=1, label="Chance (%)")
                         chance.release(lambda v: db.set_setting("revision_chance", int(v)), inputs=[chance], js="(v) => Math.min(100, Math.max(0, Math.round(v)))")  # the box corrects a number that is too big, but sends it as typed
@@ -146,19 +211,24 @@ def get_models_ui(router: Router) -> None:
         def load():
             choices = models.choices()
             known = {s for _, s in choices}
+            blocked = [(l, s) for l, s in models.unavailable() if s not in known]  # shown, but refused with the reason when chosen
             out = []
             for type_ in [t for _, t in interview_types] + ["lld_sim"]:
                 current = stored(type_)
                 extra = [] if current in known else [(models.label(current), current)]
-                out.append(gr.update(choices=choices + extra, value=current))
+                out.append(gr.update(choices=choices + extra + [b for b in blocked if b[1] != current], value=current))
             grading = stored("grading")
             options = [(models.label(models.SAME), models.SAME)] + choices
             if grading not in {s for _, s in options}:
                 options.append((models.label(grading), grading))
             out.append(gr.update(choices=options, value=grading))
-            return out + [float(db.get_setting("revision_chance", "20")), db.get_setting("agent.enabled", "1") == "1"] + ([tiles()] if own_keys else [])
+            extras = []
+            if own_keys:
+                every = models.all_specs()
+                extras = [gr.update(choices=[(models.label(s), s) for s in every], value=[s for s in every if s not in models.off()]), server_note(users.current.get()), tiles()]
+            return out + [float(db.get_setting("revision_chance", "20")), db.get_setting("agent.enabled", "1") == "1", db.get_setting("voice.keep", "0") == "1"] + extras
 
-        view = dropdowns + [chance, agentic] + ([provider] if own_keys else [])
+        view = dropdowns + [chance, agentic, keep] + ([usable, server_status, provider] if own_keys else [])
         tab.select(lambda: (*load(), "", box(True)), outputs=[*view, failed, body])
         if own_keys:
             def add(name, key):
@@ -180,7 +250,30 @@ def get_models_ui(router: Router) -> None:
                 (gr.Info if gone else gr.Warning)(f"{models.CLOUD[name][0]} key removed." if gone else "That key was changed or removed in another tab, so nothing was removed.", duration=4 if gone else 8)
                 return tiles(), box()
 
-            save_btn.click(add, inputs=[provider, key_box], outputs=[key_box, provider]).then(load, outputs=view).then(has_key, inputs=[provider], outputs=[remove_btn])
+            def ready(name, key):
+                return gr.update(interactive=bool(name and key and key.strip()))
+
+            def turn(chosen):
+                db.set_setting("models.off", json.dumps(sorted(set(models.all_specs()) - set(chosen or []))))
+
+            def add_server(url, key, headers, names):
+                message, ok = save_server(router, url, key, headers, names)
+                (gr.Info if ok else gr.Warning)(html.escape(message), duration=4 if ok else 10)
+                return ("", "", "", "") if ok else (url, key, headers, names)
+
+            def drop_server():
+                uid = users.current.get()
+                added = next((k["added"] for k in keys.saved(uid) if k["provider"] == keys.CUSTOM), 0) if uid else 0
+                gone = bool(added) and keys.remove(uid, keys.CUSTOM, added)
+                (gr.Info if gone else gr.Warning)("Server removed." if gone else "There was no server to remove.", duration=4)
+
+            usable.input(turn, inputs=[usable]).then(load, outputs=view)
+            server_url.input(lambda u: gr.update(interactive=bool(u and u.strip())), inputs=[server_url], outputs=[server_save], show_progress="hidden")
+            server_save.click(add_server, inputs=[server_url, server_key, server_headers, server_models], outputs=[server_url, server_key, server_headers, server_models]).then(load, outputs=view)
+            server_remove.click(drop_server).then(load, outputs=view)
+            provider.change(ready, inputs=[provider, key_box], outputs=[save_btn], show_progress="hidden")
+            key_box.input(ready, inputs=[provider, key_box], outputs=[save_btn], show_progress="hidden")
+            save_btn.click(add, inputs=[provider, key_box], outputs=[key_box, provider]).then(load, outputs=view).then(has_key, inputs=[provider], outputs=[remove_btn]).then(ready, inputs=[provider, key_box], outputs=[save_btn])
             remove_btn.click(ask, inputs=[provider], outputs=[question, confirm, asked]).then(None, js="() => setTimeout(() => document.getElementById('key_question').scrollIntoView({ block: 'center' }), 100)")
             no_btn.click(lambda: box(), outputs=[confirm])
             yes_btn.click(drop, inputs=[asked], outputs=[provider, confirm]).then(load, outputs=view).then(has_key, inputs=[provider], outputs=[remove_btn])

@@ -58,15 +58,13 @@ SITE_ADDRESS=prepdeck.example.com      # your domain; Caddy gets the HTTPS certi
 COMPOSE_PROFILES=public                # starts Caddy, the HTTPS front
 COOKIE_SECURE=1                        # the site is served over HTTPS
 TRUSTED_PROXY=1                        # Caddy is in front: read each visitor's address from X-Forwarded-For
-DAILY_MODEL_CALLS_TOTAL=400            # the most model requests the whole site may make per day
-DAILY_MODEL_CALLS_PER_USER=40          # the most one account may make per day
 LLM_TYPE=...  LLM_URL=...  LLM_NAME=...  LLM_KEY=...   # a cloud model (a local Ollama is not on the server)
 SMTP_HOST=... and the other SMTP_ settings            # so sign-up codes are emailed (otherwise they only go to the log)
 ```
 
 Then run `docker compose up -d --build` (or deploy with GitHub Actions, below). Caddy gets the certificate on the first request.
 
-**Choose the limits from your budget.** A call is one request to the model (a chat message, a generated problem, a grading). The most a day can cost is about `DAILY_MODEL_CALLS_TOTAL` times the cost of one call on your model. Sign-up is open, so a stranger can create accounts, but each one is held to the per-user limit, all of them together to the site limit, and each address may start only 10 sign-ups an hour (`REGISTER_PER_IP_HOUR`).
+**Sign-up limits.** Sign-up is open, so a stranger can create accounts. Each address may start only 10 sign-ups an hour (`REGISTER_PER_IP_HOUR`).
 
 **What a visitor can and cannot do.** Anyone can sign up and use the app within those limits, and run their own code in the sandbox: one run at a time each, at most 40 steps a minute (`CODE_RUNS_PER_MINUTE`; a compile and a run are two), up to 25 seconds each, within the sandbox's memory and process limits. The sandbox has no network at all, so code run in it cannot reach the app, the server or the internet. There is no invite system: if you want a closed site, keep the domain private or put your own access control in front.
 
@@ -115,4 +113,4 @@ Prepdeck is a standard container image, so it runs anywhere containers do. This 
 - **Code execution.** With Docker, code from the editor runs in the separate sandbox container described above. Without Docker it runs on your machine: inside the system sandbox on macOS, and not at all on Linux, which has none. It is also switched off when the app is exposed beyond localhost. `ALLOW_CODE_RUN=1` overrides both: on Linux that code can then read your `.env`, so use it only if you trust everyone who can reach the app.
 - **Accounts.** Passwords are bcrypt hashes; login tokens last 10 minutes and renew themselves; the refresh token expires 1 day after sign-in. Every response carries `X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy` and `Permissions-Policy`.
 - **What leaves your server:** your users' messages and code to the model you chose, the one-time problem bank download, public blog and interview-experience feeds on the Dashboard, and Learn pages when someone opens them.
-- **Spend.** Always set the daily model-call limits on a public site, and a spend limit in your model provider's console.
+- **Spend.** Every user pays their own provider with their own key, so the site has no model bill. Users should set a spend limit in their provider's console.
