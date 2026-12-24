@@ -347,7 +347,9 @@
   }
 
   // ---------- step by step ----------
-  const PAUSE = 1600, LONGEST = 240000;  // how long a silence ends your turn; a turn that never pauses is sent anyway
+  const PAUSE = 1600, LONGEST = 240000;  // a silence this long sends what you said to be turned into text; so does a recording this long
+  // How long a silence ends your turn, once the words are known: a pause to think is not the end, least of all after "and" or "um".
+  const patience = (text) => (/(,|\.\.\.|…|\b(and|or|but|so|because|then|if|when|while|where|which|the|an?|to|of|for|with|from|by|is|are|was|um+|uh+m?|hmm+|er+m?|like|well|wait|hold on|let me (think|see)|i|we|my|i'll|we'll|i'm))[\s.…,?!-]*$/i.test(text) ? 5000 : 2500);
   async function steps(c) {
     await load();
     const inBrowser = using("listen").provider === "browser";
@@ -361,7 +363,7 @@
     };
     const mouth = speaker(c, fallback);
     const queue = [];
-    let speaking = 0, quietSince = 0, over = 0, heardText = "";
+    let speaking = 0, quietSince = 0, ended = 0, over = 0, heardText = "";
     // The microphone, 400 ms late: recording starts when speech is noticed, and still catches its first syllable.
     const late = context().createDelay(1), tap = context().createMediaStreamDestination();
     late.delayTime.value = 0.4;
@@ -374,20 +376,19 @@
       r.onstop = async () => {
         if (call !== c || r.dropped) return;
         const seconds = (Date.now() - from) / 1000;
-        c.thinking = (c.thinking || 0) + 1;
         try {
           const res = await listenTo(new Blob(parts, { type: mime.split(";")[0] }));
           const out = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(out.error || "Your speech could not be turned into text.");
           c.heard += seconds;
           c.note = "";
-          if (/[\p{L}\p{N}]/u.test(out.text)) { queue.push(out.text); c.caption = out.text; }
+          if (/[\p{L}\p{N}]/u.test(out.text)) { queue.push(out.text); c.caption = out.text; mouth.hush(); }  // a reply to less than this is out of date
           else c.note = "That was not clear. Could you say it again?";
         } catch (e) { fallback(e.message); } finally { c.thinking--; }
       };
       r.start();
     };
-    const finish = (drop) => { if (recorder?.state === "recording") { recorder.dropped = drop; recorder.stop(); } recorder = null; speaking = quietSince = 0; };
+    const finish = (drop) => { if (recorder?.state === "recording") { recorder.dropped = drop; if (!drop) c.thinking = (c.thinking || 0) + 1; recorder.stop(); } recorder = null; ended = quietSince || Date.now(); speaking = quietSince = 0; };
     c.onmute = () => finish(false);
     let rec = null, pending = false, failed = 0;
     if (inBrowser) {
@@ -417,13 +418,14 @@
       if (busy || over >= 3) c.quiet = now;
       if (over >= 3) c.nudged = false;
       if (busy && over >= 10) mouth.hush();  // about half a second of clear, close speech: you interrupted
-      if (inBrowser) { if (heardText.trim() && !pending && now - quietSince > PAUSE) { queue.push(heardText.trim()); heardText = ""; } }
+      if (inBrowser) { if (heardText.trim() && !pending && now - quietSince > PAUSE) { queue.push(heardText.trim()); heardText = ""; ended = quietSince; mouth.hush(); } }
       else if (!speaking && over >= (busy ? 10 : 3)) { speaking = now; quietSince = 0; record(); }
       else if (speaking) {
         if (over) quietSince = 0; else quietSince ||= now;
         if ((quietSince && now - quietSince > PAUSE) || now - speaking > LONGEST) finish(false);
       }
-      if (queue.length && !mouth.writing() && !speaking && !$("send_btn")?.disabled) {  // what you added while it was thinking goes out together
+      c.talking = !!speaking || !!c.thinking || pending || !!heardText.trim();  // still being said, or being turned into text: no reply starts now
+      if (queue.length && !mouth.writing() && !c.talking && now - ended > patience(queue.at(-1)) && !$("send_btn")?.disabled) {  // what you added while it was thinking goes out together
         const text = queue.splice(0).join(" ");
         mouth.expect(); c.quiet = now;
         put("msg", text);
@@ -510,6 +512,7 @@
       }
       try {
         const buffer = await sound;
+        while (c.talking && mine === run && call === c) await wait(50);  // you went on: let you finish first
         if (mine !== run || call !== c) return;
         const src = playing.source = context().createBufferSource();
         src.buffer = buffer; src.connect(node); src.onended = end; src.start();
@@ -534,8 +537,8 @@
     c.stops.push(() => clearInterval(timer));
     c.speaking = () => inBrowser && !!playing;  // a browser voice cannot be measured, so the bars are told
     return {
-      say, ownVoice: inBrowser, busy: () => !!playing || !!ready.length, writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = false; },
-      hush: () => { run++; ready.length = 0; hushed = !done; if (inBrowser) speechSynthesis.cancel(); try { playing?.source?.stop(); } catch {} playing = null; },
+      say, ownVoice: inBrowser, busy: () => !!(playing?.source || playing?.voice), writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = false; },
+      hush: () => { run++; ready.length = 0; hushed = !!asked || !done; if (inBrowser) speechSynthesis.cancel(); try { playing?.source?.stop(); } catch {} playing = null; },
     };
   }
 
@@ -564,7 +567,7 @@
     const loud = c.speaking?.() ? 0.07 + 0.05 * Math.abs(Math.sin(t / 170) * Math.sin(t / 430)) : level(c.out), mic = c.muted ? 0 : level(c.in);
     ai += (loud - ai) * (loud > ai ? 0.5 : 0.08);
     me += (mic - me) * (mic > me ? 0.5 : 0.08);
-    const state = !c.ready ? "connecting" : ai > 0.006 ? "speaking" : c.muted ? "muted" : me > Math.max(0.012, c.floor * 3) ? "hearing" : c.thinking || (c.engine === "steps" && replying()) ? "thinking" : c.asleep ? "resting" : "listening";
+    const state = !c.ready ? "connecting" : ai > 0.006 ? "speaking" : c.muted ? "muted" : me > Math.max(0.012, c.floor * 3) ? "hearing" : (c.engine === "steps" ? replying() : c.thinking) ? "thinking" : c.asleep ? "resting" : "listening";
     if (state !== c.state || !stage.dataset.set) {
       if (state !== "listening" || !c.since || t - c.since > 350) { c.state = stage.dataset.state = state; stage.dataset.set = 1; stage.querySelector("b").textContent = WORDS[state](); c.since = 0; } else c.since ||= t;
     }
