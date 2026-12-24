@@ -626,6 +626,7 @@
     if (!r.ok) throw new Error(out.error || "That could not be saved. Try again.");
     options = out;
   };
+  const PRIVATE = "On a Gemini key without billing, Google limits use per day and may use what you say to improve its products, so leave out private details.";
   const LABEL = { live: "Voice model", listen: "Turns your speech into text", speak: "Reads the answers aloud" };
   const voicePicker = () => {
     const all = englishVoices(), mine = browserVoice()?.name || "";
@@ -641,7 +642,8 @@
   const part = (half) => {
     const u = options[half], o = offer(half), offers = u.offers, listed = ["browser", "own"].includes(u.provider) ? [] : o?.models || [];
     return `<div class="vd-part" data-half="${half}"><label for="vd_${half}">${LABEL[half]}</label><div class="vd-row"><select id="vd_${half}" data-provider>${offers.map((x) => `<option value="${x.id}"${x.id === u.provider ? " selected" : ""}>${text(x.name)}${x.key ? "" : " (needs a key)"}</option>`).join("")}</select>` +
-      (["browser", "server"].includes(u.provider) ? "" : `<input data-model aria-label="Model name" list="vd_${half}_models" value="${text(u.model)}" placeholder="Model name" spellcheck="false" autocomplete="off"><datalist id="vd_${half}_models">${listed.map((m) => `<option value="${text(m)}"></option>`).join("")}</datalist>`) + "</div>" +
+      (["browser", "server"].includes(u.provider) ? "" : `<input id="vd_${half}_model" data-model aria-label="Model" value="${text(u.model || listed[0] || "")}" placeholder="Model name"${listed.length ? ` list="vd_${half}_list"` : ""} spellcheck="false" autocomplete="off">` +
+        (listed.length ? `<datalist id="vd_${half}_list">${listed.map((m) => `<option value="${text(m)}"></option>`).join("")}</datalist>` : "")) + "</div>" +
       (u.provider === "browser" && half === "speak" ? voicePicker() : "") +
       (u.provider === "own" ? `<div class="vd-row"><input data-url type="url" aria-label="Address of your speech server" value="${text(own.url)}" placeholder="http://localhost:8000/v1" spellcheck="false"></div><p class="vd-hint">Any server with OpenAI-style /audio addresses. Your browser talks to it directly, so it has to allow this site (CORS).</p>` : "") +
       (o && !o.key ? keyForm(o)
@@ -655,20 +657,29 @@
     let busy = false, wrong = "", going = false;
     d.className = "voice-dialog list-dialog";
     d.setAttribute("aria-label", `Talk to your ${them}`);
+    let shown = "";  // what the dialog shows now: drawing the same thing again must not touch the page
     const draw = () => {
       if (options.guest) { d.innerHTML = `<h3>Talk to your ${them}</h3><p class="vd-lead">Sign in to talk. Voice runs on your own API keys, or on your browser.</p><div class="vd-acts"><button type="button" data-close>Close</button></div>`; return; }
       const engine = ENGINE[tier], no = why(engine), google = engine === "steps" && using("listen").provider === "browser" && Recognition;
-      d.innerHTML = `<h3>Talk to your ${them}</h3><p class="vd-lead">While you talk, the chat is closed: it is just the two of you. Stop voice at any time to type again.</p>` +
+      const next = `<h3>Talk to your ${them}</h3><p class="vd-lead">While you talk, the chat is closed: it is just the two of you. Stop voice at any time to type again.</p>` +
         `<fieldset class="vp"><legend class="vp-legend">Ways to talk</legend>${Object.keys(ENGINE).map((id) => `<label class="vp-card" data-engine="${ENGINE[id]}"><input type="radio" name="voice_now" value="${id}"${id === tier ? " checked" : ""}>${face(id)}</label>`).join("")}</fieldset>` +
-        `<div class="vd-parts">${engine === "live" ? part("live") : part("listen") + part("speak")}${`<p class="vd-hint">${engine === "live" ? `When it needs to check your code it asks your chat model: ${text(options.brain)}. While you work in silence the voice is paused, so you pay little or nothing for it.${using("live").provider === "gemini" ? ` ${PRIVATE} Such a key makes this voice free as well. ${GEMINI_KEY}.` : ""}` : `The answers come from your chat model: ${text(options.brain)}.`} ${practice() ? "" : "Change it on the Models page."}</p>`}</div>` +
+        `<div class="vd-parts">${engine === "live" ? part("live") : part("listen") + part("speak")}${`<p class="vd-hint">${engine === "live" ? `When it needs to check your code it asks your chat model: ${text(options.brain)}. While you work in silence the voice is paused, so you pay little or nothing for it.${using("live").provider === "gemini" ? ` ${PRIVATE}` : ""}` : `The answers come from your chat model: ${text(options.brain)}.${["listen", "speak"].some((h) => using(h).provider === "gemini") ? ` ${PRIVATE}` : ""}`} ${practice() ? "" : "Change it on the Models page."}</p>`}</div>` +
         `<p class="vd-cost">${estimate()}<span>An estimate from public prices. Your audio is never stored.${google ? " In Chrome, the browser sends your speech to Google to turn it into text." : ""}</span></p>` +
         `<label class="vd-keep"><input type="checkbox" data-keep${keeping() ? " checked" : ""}${options.keep ? " disabled" : ""}><span>Use this for the whole interview<small>${options.keep ? "Always on: change it on the Models page." : "If you stop the call, Talk starts again without asking."}</small></span></label>` +
-        `${wrong ? `<p class="vd-no" role="alert">${text(wrong)}</p>` : ""}<div class="vd-acts"><button type="button" data-close>Cancel</button><button type="button" class="go" data-go${no || busy ? " disabled" : ""}>Start talking</button></div>`;
+        `${wrong ? `<p class="vd-no" role="alert">${text(wrong)}</p>` : ""}<div class="vd-acts"><button type="button" data-close>Cancel</button><button type="button" class="go" data-go>Start talking</button></div>`;
+      if (next !== shown) { shown = next; d.innerHTML = next; }
+      const go = d.querySelector("[data-go]");
+      if (go) go.disabled = !!(no || busy);  // set apart from the markup, so waiting for the server never redraws the dialog
     };
     const save = async (path, body) => {
-      const at = document.activeElement?.id;
-      busy = true; wrong = ""; d.querySelector("[data-go]")?.setAttribute("disabled", "");
-      try { await post(path, body); } catch (e) { wrong = e.message; }
+      const on = document.activeElement, at = on?.matches("[data-model]") ? "" : on?.id;  // a model box lets go: given the focus again it would empty itself
+      if (!at) on?.blur?.();
+      if (path === "/voice/choose") {  // the new choice shows at once; the server's answer follows and only changes what differs
+        const u = options[body.half], o = u.offers.find((x) => x.id === body.provider);
+        if (o) Object.assign(u, { provider: o.id, model: body.model || o.models[0] || "", no: "" });
+      }
+      busy = true; wrong = ""; draw(); if (at) document.getElementById(at)?.focus();
+      try { await post(path, body); } catch (e) { wrong = e.message; await load(); }  // the server refused: show what it really has
       busy = false; draw(); if (at) document.getElementById(at)?.focus();
     };
     // Budget: a speech service instead of the browser, the cheapest one there is a key for. Once only: after that, what you pick stays.
@@ -688,6 +699,9 @@
     window.speechSynthesis?.addEventListener("voiceschanged", draw);  // some browsers list their voices late
     document.body.appendChild(d);
     d.addEventListener("close", () => { if (!going) tier = before; window.speechSynthesis?.removeEventListener("voiceschanged", draw); window.speechSynthesis?.cancel(); d.remove(); });
+    // A model box with a list shows only the names that match what is in it: empty while it has the focus, so the whole list opens, and put back if nothing was chosen.
+    d.addEventListener("focusin", (e) => { const t = e.target; if (t.matches?.("input[data-model][list]")) { t.dataset.was = t.value; t.placeholder = t.value; t.value = ""; } });
+    d.addEventListener("focusout", (e) => { const t = e.target; if (t.matches?.("input[data-model][list]") && !t.value.trim()) t.value = t.dataset.was || ""; });
     d.addEventListener("change", (e) => {
       const t = e.target, half = t.closest("[data-half]")?.dataset.half;
       if (t.name === "voice_now") { tier = t.value; wrong = ""; draw(); d.querySelector("input:checked").focus(); fit(); }

@@ -15,6 +15,9 @@ document.addEventListener("click", (e) => {
   const b = e.target.closest?.("[data-bridge]");
   if (!b) return;
   if (b.tagName === "A") { if (!fresh(e)) return; e.preventDefault(); }
+  // the pressed topic or saved item is marked at once; the server's answer (a moment later) draws the same mark
+  const list = b.matches(".learn-menu button, .saved-row .open") && b.closest(".learn-menu, .saved-list");
+  if (list) { list.querySelectorAll("[aria-current]").forEach((x) => x.removeAttribute("aria-current")); b.setAttribute("aria-current", "true"); }
   if (b.dataset.bridge === "learn_bridge") return goTopic(b.dataset.key);
   // only a running interview is worth a warning: a practice problem is autosaved and replaced freely
   const running = ["starting", "active", "grading"].includes(document.querySelector("#session_state textarea")?.value) && document.querySelector("#session_mode textarea")?.value !== "practice";

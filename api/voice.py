@@ -132,13 +132,11 @@ def _mark(key: str) -> str:
     return hashlib.sha256(key.encode()).hexdigest()
 
 
-def may_use(provider: str, key: str, model: str, fresh: bool = False) -> bool:
-    """Whether this key can reach this model. A key can be limited to a few models, and then speech is refused although chat works."""
+def _ids(provider: str, key: str, fresh: bool = False):
+    """The models this key may use, or None when the provider would not say (or does not list them)."""
     mark, now = _mark(key), time.time()
-    if now - _refused.get((mark, model), 0) < 300:
-        return False
     if provider not in LISTS:
-        return True
+        return None
     if (provider, mark) not in _models or now - _models[provider, mark][0] > (15 if fresh else 300):
         if len(_models) > 500:
             _models.clear(), _refused.clear()
@@ -147,8 +145,26 @@ def may_use(provider: str, key: str, model: str, fresh: bool = False) -> bool:
             _models[provider, mark] = now, {m["id"] for m in r.json()["data"]} if r.status_code == 200 else None
         except (requests.RequestException, ValueError, KeyError, TypeError):
             _models[provider, mark] = now, None
-    known = _models[provider, mark][1]
+    return _models[provider, mark][1]
+
+
+def may_use(provider: str, key: str, model: str, fresh: bool = False) -> bool:
+    """Whether this key can reach this model. A key can be limited to a few models, and then speech is refused although chat works."""
+    if time.time() - _refused.get((_mark(key), model), 0) < 300:
+        return False
+    known = _ids(provider, key, fresh)
     return known is None or model in known
+
+
+WORDS = {"live": ("gpt-live",), "listen": ("transcribe", "whisper"), "speak": ("tts",)}  # what a model's name says it is for, in the lists that name them
+
+
+def offered(provider: str, half: str, key: str) -> list:
+    """The models to suggest: ours first, then whatever else this key's own list has for this job (a newer one, or one an older account still has).
+    shortcut: only OpenAI and Groq say what a key may use; for the others a model name can be typed in."""
+    ours = list(SPEECH[provider][half][0])
+    more = sorted((m for m in (_ids(provider, key) or ()) if m not in ours and any(w in m.lower() for w in WORDS[half])), reverse=True) if key else []
+    return ours + more
 
 
 def problem(half: str, provider: str, model: str, fresh: bool = False) -> str:
@@ -196,7 +212,7 @@ def options() -> dict:
     out = {"can_save": not keys.self_host() and not users.is_guest(), "keep": db.get_setting("voice.keep", "0") == "1", **brain()}
     for half in HALVES:
         provider, model = pick(half, fresh=True)
-        offers = [{"id": p, "name": name(p), "models": SPEECH[p][half][0], "minute": SPEECH[p][half][1], "idle": IDLE.get(p, 0), "free": p in FREE, "key": bool(key_for(p)), "env": models.CLOUD[p][3]} for p in SPEECH if half in SPEECH[p]]
+        offers = [{"id": p, "name": name(p), "models": offered(p, half, key_for(p)), "minute": SPEECH[p][half][1], "idle": IDLE.get(p, 0), "free": p in FREE, "key": bool(key_for(p)), "env": models.CLOUD[p][3]} for p in SPEECH if half in SPEECH[p]]
         if server(half):
             offers.insert(0, {"id": SERVER, "name": name(SERVER), "models": [server(half)[1]], "minute": 0, "free": True, "key": True})
         if half != "live":

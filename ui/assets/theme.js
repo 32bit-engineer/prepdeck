@@ -15,6 +15,10 @@
     f.referrerPolicy = "no-referrer";
     f.setAttribute(src ? "src" : "srcdoc", what);
     holder.shown = what;
+    holder.classList.remove("ready");  // the placeholder shows until the article has drawn, then the article fades in
+    const ready = () => holder.shown === what && holder.classList.add("ready");
+    f.addEventListener("load", ready, { once: true });
+    setTimeout(ready, 5000);  // a frame that never reports (a blocked or very slow page) still shows what it has
     holder.replaceChildren(f);
   };
 

@@ -1695,7 +1695,7 @@ dialog.ask form { display: flex; justify-content: flex-end; flex-wrap: wrap; gap
 #difficulty_select { width: max-content !important; max-width: 100%; }
 #iv_more, #iv_resume { border: 1px solid var(--line) !important; border-radius: var(--r-card) !important; background: var(--surface-2) !important; } #iv_resume[hidden] { display: none !important; }
 #timer_row > * { min-width: 0; } #count_select .wrap { border: 1px solid var(--field-line) !important; border-radius: var(--r-in) !important; }
-.gradio-container #iv_bar#iv_bar { position: sticky; bottom: calc(1rem + var(--tabbar, 0px)); z-index: 6; display: flex; flex-wrap: nowrap !important; align-items: center; gap: 1rem !important; margin-top: 0.5rem; padding: 0.75rem 0.75rem 0.75rem 1rem; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface-2); }
+.gradio-container #iv_bar#iv_bar { position: relative; display: flex;  /* in the flow, after the form: pinned to the window it covered the end of an opened accordion */ flex-wrap: nowrap !important; align-items: center; gap: 1rem !important; margin-top: 0.5rem; padding: 0.75rem 0.75rem 0.75rem 1rem; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface-2); }
 #iv_summary_host { flex: 1 1 0 !important; min-width: 0 !important; padding: 0 !important; } #iv_summary { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 0.875rem/1.25rem var(--font); }
 .gradio-container #start_btn { flex: none !important; width: auto !important; padding: 0 1.25rem !important; white-space: nowrap; }
 @media (max-width: 900px) { #interview_type_select .wrap { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
@@ -1916,8 +1916,17 @@ html[data-phone] .rounds li > b { order: 1; } html[data-phone] .gradio-container
 .gradio-container :is(#learn_cols, #saved_cols:has(.saved-bar)) > .column:first-child { position: sticky; top: 1rem; max-height: calc(100dvh - 2rem); overflow-y: auto; }
 html[data-narrow] .gradio-container :is(#learn_cols, #saved_cols) { grid-template-columns: minmax(0, 1fr) !important; } html[data-narrow] .gradio-container :is(#learn_cols, #saved_cols) > .column:first-child { position: static; max-height: none; }
 html[data-narrow] .gradio-container :is(#learn_cols:has(.topic-open), #saved_cols:has(.saved-bar)) > .column:first-child, html[data-narrow] #learn_page:has(.topic-open) .block:has(> .html-container > #learn_search), html[data-narrow] #learn_page:has(.topic-open) #learn_search { display: none; }
-iframe.reader { display: block; width: 100%; height: calc(100dvh - 12rem); min-height: 26rem; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface-2); }
-html[data-phone] iframe.reader { height: calc(100dvh - 15rem); min-height: 20rem; }
+/* the header has no side margin on a wide screen, like the list and the reader under it */
+@media (min-width: 1900px) { #learn_page .page, #saved_page .page { max-width: none; margin-inline: 0; } }
+/* the reader: a placeholder of grey lines until the article has drawn, then the article fades in (theme.js adds .ready) */
+.reader-holder { position: relative; overflow: hidden; height: calc(100dvh - 12rem); min-height: 26rem; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface-2); }
+.reader-holder:not(.ready)::before { content: ""; position: absolute; inset: 2.5rem 2.5rem auto; height: 18rem; max-width: 40rem;
+  background: repeating-linear-gradient(to bottom, var(--surface-3) 0 1.25rem, transparent 1.25rem 2.25rem); animation: reader-wait 1.4s ease-in-out infinite; }
+@keyframes reader-wait { 0% { opacity: .35; } 50% { opacity: .8; } 100% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .reader-holder:not(.ready)::before { animation: none; } }
+iframe.reader { display: block; width: 100%; height: 100%; border: 0; opacity: 0; transition: opacity .2s ease; }
+.reader-holder.ready iframe.reader { opacity: 1; }
+html[data-phone] .reader-holder { height: calc(100dvh - 15rem); min-height: 20rem; }
 #learn_search { display: flex; flex-direction: column; gap: 0.375rem; }
 .learn-menu { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface-2); overflow: hidden; } .learn-menu details + details { border-top: 1px solid var(--line); }
 .learn-menu summary { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; align-items: center; gap: 0.75rem; padding: 0.75rem 1rem; cursor: pointer; font: 600 0.875rem/1.25rem var(--font); } .learn-menu summary:hover { background: var(--surface-3); }
@@ -2030,7 +2039,17 @@ body[data-over] .attempt-only { opacity: .5; }
 .gradio-container .wrap-inner input[role=combobox][readonly] { padding-right: 1.25rem !important; text-overflow: ellipsis; }
 
 /* the "More info" under an option: closed, it is one quiet line */
-.more-info { margin: -0.25rem 0 0.5rem 1.625rem; font-size: 0.75rem; color: var(--muted); }
+/* sits right under the checkbox: Gradio puts a gap between blocks, pulled back here */
+#ai_more { margin-top: calc(-1 * var(--layout-gap, 1rem) + 0.125rem) !important; padding: 0 !important; }
+.more-info { margin: 0 0 0.5rem 1.625rem; font-size: 0.75rem; color: var(--muted); }
 .more-info summary { cursor: pointer; width: fit-content; text-decoration: underline; text-underline-offset: 3px; }
 .more-info summary:hover { color: var(--text); }
 .more-info ul { margin: 0.375rem 0 0; padding-left: 1.125rem; line-height: 1.5; } .more-info li + li { margin-top: 0.25rem; }
+
+/* a provider's list of turned-off models: a bordered field like the others, at the left edge of its card (Gradio would draw it as bare text, in the middle) */
+.gradio-container #models_page .model-off { align-self: flex-start; width: 100% !important; max-width: 36rem; min-width: 0 !important; margin: 0 0 0.75rem !important; }
+.gradio-container #models_page .model-off .wrap-inner { border: 1px solid var(--field-line) !important; border-radius: var(--r-in) !important; background: var(--surface) !important; padding: 0.125rem 0.5rem !important; }
+.gradio-container #models_page .model-off .wrap-inner:focus-within { border-color: var(--accent) !important; }
+.gradio-container #models_page .model-off [data-testid=block-info] { font-weight: 600; font-size: 0.875rem; }
+.gradio-container #models_page .model-off .info-text { margin: 0.125rem 0 0.375rem; color: var(--muted); font-size: 0.75rem; }
+.gradio-container #models_page .muted-note p { color: var(--muted); font-size: 0.875rem; }

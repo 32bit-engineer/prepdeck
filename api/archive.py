@@ -188,6 +188,10 @@ PALETTE = """<style>
 :root { --bg: #1d1f1a; --text: #f3f2ea; --link: #bccf74; --code: #0f100d; --line: #2c2e28; --inline: #2b2d26; --cell: #45483e; --quote: #a5a699; }
 html[data-theme=light] { --bg: #fffefa; --text: #1b1c16; --link: #55691f; --code: #f4f2ea; --line: #dfdbcd; --inline: #eae7db; --cell: #dfdbcd; --quote: #62645a; }
 article > :first-child { margin-top: 0; } blockquote { border-left-color: var(--link); }
+/* read from the left edge like the rest of the page, in a comfortable measure */
+body { font: 16px/1.75 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; } article { max-width: 46rem; margin: 0; padding: 2rem 2.5rem 4rem; }
+h1 { font-size: 1.75rem; letter-spacing: -0.02em; margin-top: 0; } h2 { margin-top: 2em; padding-top: 0.25em; } li + li { margin-top: .25em; }
+@media (max-width: 640px) { article { padding: 1.25rem 1.25rem 3rem; } }
 </style>"""
 # for a saved post at its own address; theme.js gives the frame the same
 SANDBOX = "allow-popups allow-popups-to-escape-sandbox"
