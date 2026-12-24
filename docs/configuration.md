@@ -65,7 +65,6 @@ Reasoning models spend output tokens before they answer, and those tokens cost m
 | `MEMO_MAX_CHARS` | 1500 | Size of the memo of older turns. |
 | `CODE_LIMIT_CHARS` | 24000 | The most of the candidate's code sent with a message. Longer code is cut in the middle, and the model is told. |
 | `RESUME_MAX_CHARS` | 6000 | Resume text is cut to this and sent once per session. |
-| `REMOTE_IDE` | off | On a Mac the IDE tab opens VS Code or IntelliJ itself. On a server (Linux, a container) it cannot reach your screen, so the tab offers **Download project** (a zip to open on your computer) and **Upload it back** (your folder, zipped, to bring the code back). `1` forces that on a Mac too. |
 | `SKIP_LLM_TEST` | 0 | `1` skips the tiny health check at startup. |
 | `DEMO_WORD_LIMIT` | off | For example `60` forces very short replies. |
 
@@ -153,7 +152,7 @@ None of this is in the repository. It is created on first start and is listed in
 | What | Where | Created by |
 | --- | --- | --- |
 | Settings | `.env` | copied from `.env.example` |
-| Accounts, history, plans, scores, workspaces | `data/*.db`, `data/users/`, `data/workspaces/` | the app, when first needed (empty databases and the login secret are generated) |
+| Accounts, history, plans, scores | `data/*.db`, `data/users/` | the app, when first needed (empty databases and the login secret are generated) |
 | Problem bank (about 2,600 problems with test cases) | `data/problem_bank.db` | downloaded and built automatically, see below |
 | Interview transcripts | `sessions/` | the app, after each finished interview (only with `SELF_HOST=true`) |
 | Logs | `logs/app.log` | `start.sh` |

@@ -40,6 +40,8 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
             raise APIError("Open a problem first.")
         if coding.is_closed(ctx) or (ctx.get("deadline") and time.time() > ctx["deadline"]):
             raise APIError("This interview is over.")
+        if not coding.chat_current(ctx):
+            raise APIError(coding.OLD_CHAT)
         practice = ctx.get("mode") == "practice"
         if practice and not coding.teaching_on():
             raise APIError(coding.TEACH_OFF)
@@ -59,6 +61,8 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
                 display[-1][side] += " " + text
             else:
                 display.append([text, None] if role == "user" else [None, text])
+        if len(history) > 1 and not coding.save_chat(ctx, history):  # before any model is asked, as in send_and_record
+            raise APIError(coding.OLD_CHAT)
         if op == "live":
             history[:] = with_teaching(history, practice)
             reply = voice.live_session(history, work, "practice" if practice else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""))
@@ -73,7 +77,7 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
                 history[-1]["content"] += f"\n{NOTES_MARK}\n{notes.strip()}"
             reply = {"text": said.strip()[:1500]}
         if len(history) > 1:
-            db.save_messages(ctx["attempt_id"], history)
+            coding.save_chat(ctx, history, reply=True)
     except (APIError, KeyError) as e:
         reply = {"error": str(e) if isinstance(e, APIError) else "The voice call sent something unexpected."}
     except Exception:

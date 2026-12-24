@@ -95,7 +95,8 @@ ADDED_COLUMNS = [("problems", "tests", "TEXT NOT NULL DEFAULT ''"), ("submission
     ("attempts", "last_active", "REAL"), ("attempts", "code", "TEXT NOT NULL DEFAULT ''"), ("attempts", "interview_id", "INTEGER"), ("attempts", "lang", "TEXT NOT NULL DEFAULT 'java'"),
     ("attempts", "tests", "TEXT"),  # NULL: an attempt from before this column, its cases are the problem's
     ("attempts", "drafts", "TEXT"),  # JSON {language: code} for every language written in; code and lang stay the one used last
-    ("attempts", "saver", "TEXT")]  # the opened page that changed the code last
+    ("attempts", "saver", "TEXT"),  # the opened page that changed the code last
+    ("attempts", "chat_saver", "TEXT"), ("attempts", "chat_rev", "INTEGER NOT NULL DEFAULT 0")]  # the same for the chat, and how often it was saved
 
 # Indexes on columns that were added after the first release (so they cannot sit in SCHEMA) and on the ones every page filters by.
 INDEXES = """
@@ -160,9 +161,33 @@ def _make_room(folder: Path) -> None:
         _ready.discard(str(p))
 
 
+_open = threading.local()  # database file -> the connection of the transaction this thread is in
+
+
+@contextmanager
+def transaction(shared: bool = False):
+    """Everything inside, including other functions that read or write this database, happens together or not at all, and nobody writes in between.
+    Never wait for a model, the network or a yield inside: other writers wait for this to end."""
+    path = db_path(shared)
+    mine = _open.__dict__.setdefault("cons", {})
+    with connect(shared) as con:
+        if path in mine:  # already in one: that one decides
+            yield con
+            return
+        con.execute("BEGIN IMMEDIATE")
+        mine[path] = con
+        try:
+            yield con
+        finally:
+            del mine[path]
+
+
 @contextmanager
 def connect(shared: bool = False):
     path = db_path(shared)
+    if con := _open.__dict__.get("cons", {}).get(path):
+        yield con
+        return
     guest = Path(path).parent.name == "guests"
     if guest and not Path(path).exists():
         _ready.discard(path)
@@ -260,6 +285,8 @@ OPEN = "NOT (mode = 'interview' AND ended_at IS NOT NULL)"
 # Practice can be open in two browsers. A page may save while it was the last to change the code, or the code is still what it opened with;
 # otherwise somebody wrote newer code elsewhere. Without a page (:page is NULL) nothing is compared.
 CURRENT = "(mode != 'practice' OR :page IS NULL OR saver = :page OR code = :base)"
+# The same for the chat, also in an interview: each save replaces all of it, so an older page would delete what was said since.
+CHAT_CURRENT = "(:page IS NULL OR chat_saver = :page OR chat_rev = :rev)"
 UNGRADED = "NOT (mode = 'interview' AND feedback IS NOT NULL)"
 
 
@@ -317,10 +344,19 @@ def close_attempt(attempt_id) -> None:
 
 def resume_attempt(attempt_id) -> Optional[Dict[str, Any]]:
     """Reopen an attempt as practice: an interview that was closed is not graded late, and one that has ended stays as it was graded."""
-    if not (a := get_attempt(attempt_id)) or ended_interview(a):
+    if not _change("""UPDATE attempts SET mode = 'practice', status = 'active', ended_at = NULL, interview_id = NULL, last_active = ?
+                      WHERE id = ? AND NOT (mode = 'interview' AND status = 'finished')""", time.time(), attempt_id):
         raise ValueError("This interview has ended, so it cannot be continued.")
-    execute("UPDATE attempts SET mode = 'practice', status = 'active', ended_at = NULL, interview_id = NULL, last_active = ? WHERE id = ?", time.time(), attempt_id)
     return get_attempt(attempt_id)
+
+
+def next_attempt(previous: int, *args) -> Optional[int]:
+    """Leave one problem of an interview and begin the next (see add_attempt) in one step, so there is always a problem to come back to.
+    None when the previous one was already left: a second press, or another tab."""
+    with transaction():
+        if not _change("UPDATE attempts SET status = 'finished', ended_at = ? WHERE id = ? AND status = 'active' AND ended_at IS NULL", time.time(), previous):
+            return None
+        return add_attempt(*args)
 
 
 def ended_interview(attempt) -> bool:
@@ -353,7 +389,7 @@ def expire_stale(now: Optional[float] = None) -> int:
         n = con.execute(
             """UPDATE attempts SET status = 'expired' WHERE status = 'active' AND mode = 'interview' AND (
                  COALESCE(last_active, started_at) < ?
-                 OR EXISTS (SELECT 1 FROM interviews i WHERE i.id = attempts.interview_id AND i.deadline > 0 AND i.deadline + ? < ?))""",
+                 OR ended_at IS NULL AND EXISTS (SELECT 1 FROM interviews i WHERE i.id = attempts.interview_id AND i.deadline > 0 AND i.deadline + ? < ?))""",
             (now - idle, GRACE, now),
         ).rowcount
         con.execute(
@@ -366,22 +402,32 @@ def expire_stale(now: Optional[float] = None) -> int:
 
 
 def finish_interview_row(interview_id: int, feedback: str, score: Optional[float]) -> None:
-    execute("UPDATE interviews SET status = 'finished', ended_at = ?, feedback = ?, score = ? WHERE id = ?", time.time(), feedback, score, interview_id)
+    execute("UPDATE interviews SET status = 'finished', ended_at = ?, feedback = ?, score = ? WHERE id = ? AND feedback IS NULL", time.time(), feedback, score, interview_id)
 
 
-def save_messages(attempt_id: int, chat_history: List[Dict[str, str]]) -> None:
+def chat_is_current(attempt_id: int, page: Optional[str], rev: int) -> bool:
     with connect() as con:
-        con.execute("BEGIN IMMEDIATE")
-        if not con.execute(f"SELECT 1 FROM attempts WHERE id = ? AND {UNGRADED}", (attempt_id,)).fetchone():
-            return
+        return bool(con.execute(f"SELECT 1 FROM attempts WHERE id = :id AND {CHAT_CURRENT}", {"id": attempt_id, "page": page, "rev": rev}).fetchone())
+
+
+def save_messages(attempt_id: int, chat_history: List[Dict[str, str]], page: Optional[str] = None, rev: int = 0, reply: bool = False) -> bool:
+    """Replace the stored chat. `page` and `rev` (chat_rev when it opened) say who saves: False when another page has gone on with this chat, or it is graded.
+    `reply`: only the answer to what is already stored. It can come after its page was reloaded, so it does not make the page opened since out of date."""
+    with transaction() as con:
+        if not _change(f"UPDATE attempts SET chat_saver = :page, chat_rev = chat_rev + :more WHERE id = :id AND {UNGRADED} AND {CHAT_CURRENT}", id=attempt_id, page=page, rev=rev, more=int(not reply)):
+            return False
         con.execute("DELETE FROM messages WHERE attempt_id = ?", (attempt_id,))
         con.executemany(
             "INSERT INTO messages (attempt_id, role, content) VALUES (?,?,?)",
             [(attempt_id, m["role"], m["content"]) for m in chat_history if m["role"] != "system"],
         )
+    return True
 
 
 def add_submission(attempt_id: int, code: str, verdict: str = "", lang: str = "") -> bool:
+    """Keep submitted code. A snapshot nobody judged is kept once, however often the same code goes out with a message."""
+    if not verdict and query("SELECT 1 FROM (SELECT code, verdict FROM submissions WHERE attempt_id = ? ORDER BY id DESC LIMIT 1) WHERE code = ? AND verdict = ''", attempt_id, code):
+        return True
     return _change(f"INSERT INTO submissions (attempt_id, created_at, code, verdict, lang) SELECT id, ?, ?, ?, ? FROM attempts WHERE id = ? AND {UNGRADED}",
                    time.time(), code, verdict, lang, attempt_id)
 
@@ -408,8 +454,9 @@ def save_attempt_tests(attempt_id: int, tests: str, page: Optional[str] = None, 
     return _change(f"UPDATE attempts SET tests = :tests WHERE id = :id AND {OPEN} AND {CURRENT}", tests=tests, id=attempt_id, page=page, base=base)
 
 
-def finish_attempt(attempt_id: int, feedback: str, score: Optional[float]) -> None:
-    execute("UPDATE attempts SET ended_at = ?, feedback = ?, score = ?, status = 'finished' WHERE id = ?", time.time(), feedback, score, attempt_id)
+def finish_attempt(attempt_id: int, feedback: str, score: Optional[float]) -> bool:
+    """Store the grade. The first one stays: False when there already is one."""
+    return _change("UPDATE attempts SET ended_at = ?, feedback = ?, score = ?, status = 'finished' WHERE id = ? AND feedback IS NULL", time.time(), feedback, score, attempt_id)
 
 
 def unfence(text: str) -> str:

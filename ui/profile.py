@@ -1,10 +1,11 @@
 """Profile tab: your own page and everyone else's.
 
-Yours is the sheet of an interview loop: a mark per round, what is strong, what to work on, what you did last. Others see what you wrote
+Who you are stands on the left. Yours goes on with the numbers, a year of activity, a mark per interview round, what you did last and what to work on. Others see what you wrote
 about yourself, which problem-bank questions you solved, your badges and the solutions you shared. Never your grades, your email, your
 code, your chats or your own AI-written problems."""
 
 import collections
+import datetime as dt
 import html
 import json
 import re
@@ -12,7 +13,7 @@ import time
 
 import gradio as gr
 
-from api import auth, bank, db, game, reset, roadmap, users
+from api import auth, bank, db, game, plan, reset, roadmap, users
 from ui import community
 from utils.ui import FAILED, box, empty, visible_if
 
@@ -57,7 +58,7 @@ def records(user_id: int) -> dict:
                 languages[r["lang"]].add(r["slug"])
         return {"solved": solved, "languages": {k: len(v) for k, v in languages.items()},
                 "patterns": roadmap.progress() if bank.count() else {},
-                "badges": [b for b in game.state()["badges"] if b["have"] >= b["need"]]}
+                "game": (now := game.state()), "badges": [b for b in now["badges"] if b["have"] >= b["need"]]}
     return _as(user_id, read)
 
 
@@ -96,6 +97,9 @@ def _icon(paths: str) -> str:
 
 ICONS = {
     "github": '<path d="M9 19c-4 1.500-4-2-6-2.500M15 21v-3.500c0-1 .100-1.500-.500-2 3-.300 5.500-1.500 5.500-6a4.600 4.600 0 0 0-1.300-3.200 4.200 4.200 0 0 0-.100-3.200s-1-.300-3.400 1.300a11.600 11.600 0 0 0-6 0C6.800 2.800 5.800 3.100 5.800 3.100a4.200 4.200 0 0 0-.100 3.200A4.600 4.600 0 0 0 4.400 9.500c0 4.500 2.500 5.700 5.500 6-.600.500-.600 1.200-.500 2V21"/>',
+    "work": '<rect x="3" y="7" width="18" height="13" rx="2"/><path d="M9 7V5a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M3 12h18"/>',
+    "location": '<path d="M12 21s7-6 7-11a7 7 0 0 0-14 0c0 5 7 11 7 11z"/><circle cx="12" cy="10" r="2.5"/>',
+    "school": '<path d="M2 9l10-5 10 5-10 5zM6 11.500V16c2 2 10 2 12 0v-4.500"/>',
     "linkedin": '<path d="M5 9v11M5 4.500v.010M10 20V9M10 13c0-5 9-6 9 1v6"/>',
 }
 
@@ -108,16 +112,56 @@ def _head(user, own: bool) -> str:
     """Who this is: picture, names, what they wrote, where to find them."""
     info = json.loads(user["profile"] or "{}")
     name = info.get("name")
-    line = ", ".join(e(x) for x in (f'@{user["username"]}' if name else "", info.get("work"), info.get("location"), info.get("school")) if x)
+    handle = f'<p class="muted">@{e(user["username"])}</p>' if name else ""
     about = f'<p class="about">{e(user["about"])}</p>' if user["about"] else ""
-    facts = "".join(f'<a class="fact" href="{address}{e(info[key])}" target="_blank" rel="noopener noreferrer nofollow">{_icon(ICONS[key])}{e(info[key])}</a>'
-                    for key, address in (("github", "https://github.com/"), ("linkedin", "https://www.linkedin.com/in/")) if info.get(key))
-    facts += "".join(f'<span class="chip">{e(s)}</span>' for s in info.get("skills", []))
+    lines = "".join(f'<li>{_icon(ICONS[key])}<span>{e(info[key])}</span></li>' for key in ("work", "location", "school") if info.get(key))
+    lines += "".join(f'<li>{_icon(ICONS[key])}<a href="{address}{e(info[key])}" target="_blank" rel="noopener noreferrer nofollow">{e(info[key])}</a></li>'
+                     for key, address in (("github", "https://github.com/"), ("linkedin", "https://www.linkedin.com/in/")) if info.get(key))
+    skills = "".join(f'<span class="chip">{e(s)}</span>' for s in info.get("skills", []))
     followers, following = (db.query(f"SELECT COUNT(*) AS n FROM follows WHERE {side} = ?", user["id"], shared=True)[0]["n"] for side in ("followed", "follower"))
-    facts += f'<a class="fact" href="#achievements" data-people>{followers} follower{"s" if followers != 1 else ""}, {following} following</a>'
     back = '' if own else '<a class="back" href="#achievements" data-people>Back to people</a>'
-    return (f'<div class="profile">{back}<div class="who">{picture_html(name or user["username"], user["avatar"])}<div><h1>{e(name or user["username"])}</h1>'
-            f'<p class="muted">{line}</p></div></div>{about}<div class="facts">{facts}</div></div>')
+    return (f'<div class="profile">{back}<div class="who">{picture_html(name or user["username"], user["avatar"])}<div><h1>{e(name or user["username"])}</h1>{handle}</div></div>{about}'
+            f'<a class="follows" href="#achievements" data-people><b>{followers}</b> follower{"s" if followers != 1 else ""} <b>{following}</b> following</a>'
+            f'{f"<ul class=about-lines>{lines}</ul>" if lines else ""}{f"<div class=facts>{skills}</div>" if skills else ""}</div>')
+
+
+def _numbers(cells: list) -> str:
+    """The strip on top: [(label, value html, line under it)]."""
+    return f'<section class="card numbers">{"".join(f"<div><span>{label}</span><b>{value}</b><small>{under}</small></div>" for label, value, under in cells)}</section>'
+
+
+def _solved(got) -> tuple:
+    kinds = collections.Counter(r["difficulty"] for r in got["solved"].values())
+    split = ", ".join(f"{kinds[d]} {d.lower()}" for d in ("Easy", "Medium", "Hard") if kinds[d])
+    return "Solved", len(got["solved"]), split or "Problems from the problem bank"
+
+
+def _own_numbers(got) -> str:
+    grades = [r["score"] for r in db.query("SELECT score FROM attempts WHERE score IS NOT NULL AND mode = 'interview'")]
+    now = got["game"]
+    return _numbers([
+        _solved(got),
+        ("Interview average", f"{sum(grades) / len(grades):.1f}<i>/5</i>" if grades else "-", f"{len(grades)} graded" if grades else '<a href="#interview">Take your first one</a>'),
+        ("Streak", f'{now["streak"]}<i> day{"s" if now["streak"] != 1 else ""}</i>', "Keep it going today" if now["streak"] else "Do one thing today to start one"),
+        (f'Level {now["level"]}', e(now["name"]), f'{now["to_go"]:,} XP to {e(now["next"])}' if now["next"] else f'{now["xp"]:,} XP'),
+    ])
+
+
+def _calendar(today: dt.date = None) -> str:
+    """A year of days, a column per week, darker to brighter by how much was done."""
+    today, days = today or dt.date.today(), plan.daily()
+    monday, month, weeks = today - dt.timedelta(today.weekday() + 52 * 7), None, ""
+    active = sum(1 for d in days if d and monday.isoformat() <= d <= today.isoformat())
+    for w in range(53):
+        cells, first = "", monday + dt.timedelta(7 * w)
+        for day in (first + dt.timedelta(i) for i in range(7)):
+            n = sum(days.get(day.isoformat(), {}).values())
+            cells += f'<i data-n="{0 if not n else 1 if n < 2 else 2 if n < 4 else 3 if n < 7 else 4}" title="{day.day} {day:%b %Y}: {n or "nothing"}{" done" if n else ""}"></i>' if day <= today else "<i></i>"
+        label, month = (f"{first:%b}" if first.month != month and w < 51 else ""), first.month
+        weeks += f'<div{" class=old" if w < 27 else ""}><small>{label if w else ""}</small>{cells}</div>'
+    said = f'{active} active day{"s" if active != 1 else ""} in the last year'
+    return (f'<section class="card"><div class="card-top"><h2>Activity</h2><small class="muted">{said}</small></div>'
+            f'<div class="yearmap" role="img" aria-label="{said}">{weeks}</div></section>')
 
 
 def _rounds() -> str:
@@ -133,9 +177,9 @@ def _rounds() -> str:
             state = "Ready" if mark >= 4 else "Getting there" if mark >= 3 else "Needs work"
             bars = "".join(f'<i style="height:{max(8, 20 * s):.0f}%"></i>' for s in last)
             out += (f'<li><b>{name}</b><span class="marks" role="img" aria-label="Last scores: {", ".join(f"{s:g}" for s in last)}">{bars}</span><u>{mark:.1f}</u>'
-                    f'<small>{len(scores)} graded</small><span class="state" title="{"Early days: fewer than 3 grades" if len(scores) < 3 else ""}">{state}</span></li>')
+                    f'<small><span class="state" title="{"Early days: fewer than 3 grades" if len(scores) < 3 else ""}">{state}</span>, {len(scores)} graded</small></li>')
         else:
-            out += f'<li class="untried"><b>{name}</b><span class="marks"></span><u>-</u><small>Not tried</small><a class="quiet" href="#interview">Try one</a></li>'
+            out += f'<li class="untried"><b>{name}</b><span class="marks"></span><u>-</u><small>Not tried. <a href="#interview">Try one</a></small></li>'
     return f'<section class="card rounds"><h2>Rounds</h2><ul>{out}</ul></section>'
 
 
@@ -152,13 +196,16 @@ def _strengths(patterns: dict) -> tuple:
 
 
 def _patterns(patterns: dict) -> str:
+    """What to practise next, then what is going well, each with how far along it is."""
     strong, weak = _strengths(patterns)
-    line = lambda n, action="": f'<li><div><b>{e(n)}</b></div><small>{patterns[n]["done"]} of {patterns[n]["total"]}</small>{action}</li>'
+
+    def line(n, action=""):
+        done, total = patterns[n]["done"], patterns[n]["total"]
+        return (f'<li><div><b>{e(n)}</b><div class="track"><i class="{"green" if done * 2 >= total else ""}" style="width:{100 * done // total}%"></i></div></div>'
+                f'<small>{done} of {total}</small>{action}</li>')
     go = lambda n: f'<button type="button" class="quiet" data-bridge="problems_bridge" data-act="ladder" data-key="{e(n)}" data-go="#problems" data-first="1">Practice</button>'
-    left = "".join(map(line, strong)) or '<li><small>Finish half of a pattern and it shows up here.</small></li>'
-    right = "".join(line(n, go(n)) for n in weak)
-    return (f'<div class="two"><section class="card"><h2>Strong</h2><ul class="rows">{left}</ul></section>'
-            f'<section class="card"><h2>Work on next</h2><ul class="rows">{right}</ul></section></div>') if right or strong else ""
+    part = lambda title, rows: f'<section class="card patterns"><h2>{title}</h2><ul class="rows">{rows}</ul></section>' if rows else ""
+    return part("Work on next", "".join(line(n, go(n)) for n in weak)) + part("Strong", "".join(map(line, strong)))
 
 
 def _list(title: str, rows: list, more: str = "") -> str:
@@ -171,7 +218,7 @@ def _latest() -> str:
     """Your last interviews and practice sessions, with how each went."""
     db.expire_stale()
     rows = db.query("""SELECT p.id, p.title, p.type, p.difficulty, a.score, a.started_at, a.mode, a.status
-                       FROM attempts a JOIN problems p ON p.id = a.problem_id ORDER BY a.id DESC LIMIT 8""")
+                       FROM attempts a JOIN problems p ON p.id = a.problem_id ORDER BY a.id DESC LIMIT 7""")
     return _list("Latest", [(f'<a href="#history/{r["id"]}">{e(r["title"])}</a>', f'{e(KINDS.get(r["type"], r["type"]))}, {e(r["difficulty"])}', f'{status_badge(r)}<small>{ago(r["started_at"])}</small>')
                             for r in rows], '<a class="quiet" href="#history">See history</a>')
 
@@ -190,16 +237,24 @@ def _badges(got) -> str:
     return f'<section class="card"><div class="card-top"><h2>Badges</h2><a class="quiet" href="#achievements">See all</a></div><div class="facts">{chips}</div></section>'
 
 
+def _columns(left: str, right: str) -> str:
+    return f'<div class="sheet-cols"><div>{left}</div><div>{right}</div></div>' if left and right else left + right
+
+
 def _public(got, posts: str) -> str:
     """What everyone may see of someone's work: problem-bank questions only."""
-    langs = ", ".join(f"{e(LANGUAGES.get(k, k))} {n}" for k, n in sorted(got["languages"].items(), key=lambda kv: -kv[1]))
-    strong = ", ".join(map(e, _strengths(got["patterns"])[0]))
-    facts = "".join(f"<div><dt>{k}</dt><dd>{v}</dd></div>" for k, v in (("Solved", len(got["solved"])), ("Languages", langs), ("Strong", strong)) if v)
-    recent = sorted(got["solved"].values(), key=lambda s: -s["at"])[:5]
+    langs = [f"{e(LANGUAGES.get(k, k))} {n}" for k, n in sorted(got["languages"].items(), key=lambda kv: -kv[1])]
+    strong = list(map(e, _strengths(got["patterns"])[0]))
+    recent = sorted(got["solved"].values(), key=lambda s: -s["at"])[:7]
     solved = _list("Recently solved", [(f'<a href="/problem/{e(s["slug"])}">{e(s["title"])}</a>', e(s["difficulty"]), f'<small>{ago(s["at"])}</small>') for s in recent])
     if not (recent or posts):
-        return empty("Nothing to show yet", "They have not solved or shared anything so far.")
-    return f'{f"<dl class=card>{facts}</dl>" if facts else ""}{posts}{solved}'
+        return empty("Nothing to show yet", "They have not solved or shared anything so far.") + _badges(got)
+    cells = [_solved(got)]
+    if langs:
+        cells.append(("Main language", langs[0].rsplit(" ", 1)[0], "Solved with " + ", ".join(langs)))
+    if strong:
+        cells.append(("Strongest pattern", strong[0], ", ".join(strong[1:]) or "More than half done"))
+    return _numbers(cells) + _columns(solved, posts + _badges(got))
 
 
 def status_badge(r) -> str:
@@ -218,7 +273,7 @@ def render(name: str) -> tuple:
         return "", empty("No one has that username", "They may have changed it, or the link has a typo.", '<a class="cta" href="#achievements" data-people>Find people</a>')
     own, got = user["id"] == users.current.get(), records(user["id"])
     posts = _shared(user["id"])
-    body = _rounds() + _patterns(got["patterns"]) + _latest() + _badges(got) + posts if own else _public(got, posts) + _badges(got)
+    body = _own_numbers(got) + _calendar() + _rounds() + _columns(_latest() + posts, _patterns(got["patterns"]) + _badges(got)) if own else _public(got, posts)
     return _head(user, own), f'<div class="profile page">{body}</div>'
 
 
@@ -330,7 +385,7 @@ def show(name: str):
 def get_profile_ui() -> None:
     with gr.Tab("Profile") as tab:
         with gr.Column(elem_id="profile_page"):
-            with gr.Column() as sheet:
+            with gr.Column(elem_id="profile_sheet") as sheet:
                 with gr.Row(elem_id="profile_head"):
                     head = gr.HTML()
                     with gr.Row(elem_classes=["button-row"]):

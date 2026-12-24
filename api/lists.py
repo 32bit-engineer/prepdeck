@@ -47,10 +47,14 @@ def delete(list_id: int) -> None:
 
 
 def put(list_id: int, ref: str, on: bool) -> None:
-    if not db.query("SELECT 1 FROM lists WHERE id = ?", list_id):
-        raise ValueError("That list no longer exists.")
     if on:
-        db.execute("INSERT OR IGNORE INTO list_items VALUES (?,?,?)", list_id, canonical(ref), time.time())
+        ref = canonical(ref)
+        with db.transaction() as con:
+            if not con.execute("SELECT 1 FROM lists WHERE id = ?", (list_id,)).fetchone():
+                raise ValueError("That list no longer exists.")
+            con.execute("INSERT OR IGNORE INTO list_items VALUES (?,?,?)", (list_id, ref, time.time()))
+    elif not db.query("SELECT 1 FROM lists WHERE id = ?", list_id):
+        raise ValueError("That list no longer exists.")
     else:
         db.execute("DELETE FROM list_items WHERE list_id = ? AND ref = ?", list_id, ref)
 
@@ -100,7 +104,8 @@ async def write(request) -> JSONResponse:
         body = await request.json()
         ref = canonical(body["ref"])
         if body.get("name") is not None:
-            put(create(body["name"]), ref, True)
+            with db.transaction():
+                put(create(body["name"]), ref, True)
         else:
             put(int(body["list_id"]), ref, bool(body["on"]))
     except (KeyError, TypeError, OverflowError):

@@ -21,7 +21,10 @@ MAX_AGE_DAYS = 400
 KEEP = 100  # most new items taken from one fetch
 MAX_STORED = 2000  # per kind, a couple of MB at most; the oldest posts are dropped beyond this
 MAX_SEEN = 20000
-PAGE_SIZE = 20
+PAGE_SIZE = 24  # full rows in a grid of 2, 3 or 4
+BEST = "Best first"
+SORTS = {"Newest first": "created DESC", "Oldest first": "created",
+         BEST: "CASE kind WHEN 'blogs' THEN json_extract(data, '$.points') ELSE rank END DESC, created DESC"}  # a blog post's rank is its date
 
 LIST_QUERY = """query($orderBy: ArticleOrderByEnum, $keywords: [String]!, $tagSlugs: [String!], $skip: Int, $first: Int) {
   ugcArticleDiscussionArticles(orderBy: $orderBy, keywords: $keywords, tagSlugs: $tagSlugs, skip: $skip, first: $first) {
@@ -183,8 +186,8 @@ def load(search: str = "") -> Dict[str, Any]:
     return out
 
 
-def page(kind: str, area: str = "", search: str = "", number: int = 0, size: int = PAGE_SIZE):
-    """(items, total): one page of the archive, best first. Only the page asked for is read and decoded."""
+def page(kind: str, area: str = "", search: str = "", number: int = 0, size: int = PAGE_SIZE, sort: str = BEST):
+    """(items, total): one page of the archive, in one of the SORTS. Only the page asked for is read and decoded."""
     where, args = "kind = ?", [kind]
     if search.strip():
         where += " AND instr(lower(data), lower(?)) > 0"
@@ -193,7 +196,7 @@ def page(kind: str, area: str = "", search: str = "", number: int = 0, size: int
         where += " AND EXISTS (SELECT 1 FROM json_each(feed_items.data, '$.areas') WHERE value = ?)"
         args.append(area)
     total = db.query(f"SELECT COUNT(*) AS n FROM feed_items WHERE {where}", *args, shared=True)[0]["n"]
-    rows = db.query(f"SELECT data FROM feed_items WHERE {where} ORDER BY rank DESC, created DESC LIMIT ? OFFSET ?", *args, size, max(number, 0) * size, shared=True)
+    rows = db.query(f"SELECT data FROM feed_items WHERE {where} ORDER BY {SORTS.get(sort, SORTS[BEST])}, url LIMIT ? OFFSET ?", *args, size, max(number, 0) * size, shared=True)
     return [json.loads(r["data"]) for r in rows], total
 
 

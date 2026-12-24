@@ -43,7 +43,19 @@ def intro_html() -> str:
     if not nxt:
         return '<div class="page"><section class="card learn-next"><div><h2>You have read everything</h2><p>Open any topic to read it again.</p></div></section></div>'
     return (f'<div class="page"><section class="card learn-next"><div><small>{"Continue" if read else "Start here"}</small><h2>{e(nxt[1])}</h2><p>{e(nxt[2])}</p></div>'
-            f'<button type="button" class="primary" data-bridge="learn_bridge" data-act="open" data-key="{nxt[0]}">Read</button></section></div>')
+            f'<button type="button" class="primary" data-bridge="learn_bridge" data-act="open" data-key="{nxt[0]}">Read</button></section>{_sections_html(read)}</div>')
+
+
+def _sections_html(read: set) -> str:
+    """A card per category with the topic to read next in it, so the page beside the menu is not empty."""
+    cards = ""
+    for cat, label, _, topics in learn.CATALOG:
+        done = sum(f"{cat}/{s}" in read for s, _ in topics)
+        slug, title = next(((s, t) for s, t in topics if f"{cat}/{s}" not in read), topics[0])
+        cards += (f'<section class="card"><div class="card-top"><h2>{e(label)}</h2><small class="muted">{done} of {len(topics)} read</small></div>'
+                  f'<div class="track"><i style="width:{100 * done // len(topics)}%"></i></div><p>{e(BLURBS.get(cat, ""))}</p>'
+                  f'{_button(f"{cat}/{slug}", f"Read again: {title}" if done == len(topics) else title, "secondary")}</section>')
+    return f'<div class="learn-grid">{cards}</div>'
 
 
 def menu_html(selected: str = "") -> str:

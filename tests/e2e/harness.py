@@ -37,7 +37,7 @@ class Server:
     def env(self) -> dict:
         env = {"PATH": os.environ["PATH"], "HOME": str(self.data), "ENV_FILE": str(self.env_file), "DATA_DIR": str(self.data), "PORT": str(self.port),
                "ACCESS_TTL_SECONDS": str(self.access), "REFRESH_TTL_SECONDS": str(self.refresh), "SKIP_LLM_TEST": "1", "BANK_AUTO_DOWNLOAD": "0",
-               "GRADIO_ANALYTICS_ENABLED": "False", "WORKSPACES_DIR": str(self.data / "ws"), "BANK_DB": str(self.data / "bank.db"), "PYTHONDONTWRITEBYTECODE": "1"}
+               "GRADIO_ANALYTICS_ENABLED": "False", "BANK_DB": str(self.data / "bank.db"), "PYTHONDONTWRITEBYTECODE": "1"}
         if self.secret:
             env["JWT_SECRET"] = self.secret
         return env

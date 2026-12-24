@@ -187,3 +187,5 @@ resume/
 # personal files, never published
 myresume/
 *.pyi
+brag-output/
+website-builder/

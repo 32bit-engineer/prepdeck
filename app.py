@@ -13,7 +13,7 @@ from api.models import Router
 from utils.config import Config
 from utils.errors import hook_failures
 from resources.prompts import prompts
-from api import auth, bank, game, keys, lists, relay, sheet, voice, workspace
+from api import auth, bank, game, keys, lists, relay, sheet, voice
 from ui.admin import get_admin_ui
 from ui.achievements import get_achievements_ui
 from ui.coding import get_problem_solving_ui
@@ -32,7 +32,6 @@ from ui.roadmap import routes as roadmap_routes
 from ui.profile import get_profile_ui
 from ui.progress import get_progress_ui
 from ui.quiz import get_quiz_ui
-from ui.workspaces import get_workspaces_ui
 
 
 def load_model():
@@ -90,7 +89,6 @@ def create_interface(llm):
             get_achievements_ui(demo)
             get_learn_ui()
             get_saved_ui()
-            get_workspaces_ui()
             get_models_ui(router)
             get_profile_ui()
             get_admin_ui()
@@ -119,7 +117,7 @@ def main():
     # One slow model call must never block everyone else: Gradio's default is a single running call per event function for all
     # users, and an unbounded queue. Calls are bounded in api/llm.py (timeouts and slots); here the queue is sized.
     demo.queue(default_concurrency_limit=int(os.getenv("QUEUE_CONCURRENCY", "8")), max_size=int(os.getenv("QUEUE_MAX_SIZE", "64")), api_open=False)
-    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *sheet.routes, *voice.routes, *relay.routes, *workspace.routes, *problem_routes, *roadmap_routes, *community_routes, *saved_routes, *account.routes], "middleware": account.middleware, "exception_handlers": {404: account.not_found}}, ssr_mode=False, run_history=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")), **look())
+    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *sheet.routes, *voice.routes, *relay.routes, *problem_routes, *roadmap_routes, *community_routes, *saved_routes, *account.routes], "middleware": account.middleware, "exception_handlers": {404: account.not_found}}, ssr_mode=False, run_history=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")), **look())
 
 
 if __name__ == "__main__":

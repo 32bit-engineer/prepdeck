@@ -1,5 +1,6 @@
 // The code of an open problem is saved on the server as it changes. While the connection is down it is not, and when it is back Gradio
 // reloads the page, so what the editor held is kept in this tab and put back after that reload.
+// A chat message that is typed but not sent is never on the server, so it is kept here too, for any reload.
 const drafts = {
   hash: (text) => { let h = 0; for (const c of text.trim()) h = (Math.imul(h, 31) + c.codePointAt(0)) | 0; return h; },
   // what to keep, from what was kept and what the editor holds now: however the code got there (typed, reset, another language)
@@ -11,10 +12,12 @@ const drafts = {
   },
   // the kept code goes back only into its own attempt and language, and only over something this tab had before it: anything else is newer
   wins: (kept, now) => !!kept?.code.trim() && kept.attempt === now.attempt && kept.lang === now.lang && kept.code !== now.code && !!kept.seen?.includes(drafts.hash(now.code)),
+  // the unsent message to put back after a reload: only in its own attempt, and never over something already typed
+  message: (kept, now) => (kept && kept.attempt === now.attempt && !now.text.trim() ? kept.text : ""),
 };
 if (typeof module !== "undefined") module.exports = drafts;
 else (() => {
-  const DRAFT = "draft", LOST = "draft.lost";
+  const DRAFT = "draft", LOST = "draft.lost", MESSAGE = "draft.message";
   const val = (id) => document.querySelector(`#${id} textarea, #${id} input`)?.value || "";
   const send = window.fetch;
   window.fetch = (input, init) => {  // only a page that lost the server asks for app_id
@@ -36,5 +39,19 @@ else (() => {
     }
     const next = drafts.next(kept, now);
     if (next !== kept) sessionStorage.setItem(DRAFT, JSON.stringify(kept = next));
+  }, 250);
+  let unsent = JSON.parse(sessionStorage.getItem(MESSAGE) || "null"), fresh = true;
+  setInterval(() => {
+    const box = document.querySelector("#msg textarea"), now = { attempt: val("attempt_ref"), text: box?.value || "" };
+    if (!box || box.disabled || !now.attempt || val("session_state") !== "active") return;
+    const back = fresh && drafts.message(unsent, now);
+    fresh = false;
+    if (back) {
+      box.value = now.text = back;
+      box.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+    if (unsent?.attempt === now.attempt && unsent.text === now.text) return;
+    unsent = now;
+    now.text ? sessionStorage.setItem(MESSAGE, JSON.stringify(now)) : sessionStorage.removeItem(MESSAGE);
   }, 250);
 })();

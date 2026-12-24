@@ -3,6 +3,7 @@ import os
 import re
 import glob
 import time
+import uuid
 import logging
 import threading
 from typing import List, Dict, Generator, Optional, Tuple, Any
@@ -668,7 +669,8 @@ class LLMManager:
         code = (code or langs.fallback_starter(lang, interview_type).rstrip()) + "\n"
         return code, code
 
-    def update_chat_history(self, code, previous_code, chat_history, chat_display):
+    @staticmethod
+    def update_chat_history(code, previous_code, chat_history, chat_display):
         message = chat_display[-1][0] or ""
         if code != previous_code:
             message += CODE_MARK + code
@@ -741,7 +743,7 @@ class LLMManager:
         try:
             os.makedirs(self.sessions_dir, exist_ok=True)
             ts = time.strftime("%Y-%m-%d_%H%M")
-            path = os.path.join(self.sessions_dir, f"{ts}_{interview_type}.md")
+            path = os.path.join(self.sessions_dir, f"{ts}_{interview_type}_{uuid.uuid4().hex[:6]}.md")  # two can end in the same minute
             body = [f"# {interview_type} - {ts}", f"Model: {self.config.llm.name}", "## Problem", problem, "## Debrief", feedback, "## Transcript"]
             for m in chat_history[1:]:
                 who = "Interviewer" if m["role"] == "assistant" else "Me"

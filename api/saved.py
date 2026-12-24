@@ -10,7 +10,8 @@ from api import archive, db, learn, users
 
 log = logging.getLogger(__name__)
 _downloads = ThreadPoolExecutor(4, thread_name_prefix="save-post")  # a page with its pictures can take half a minute
-_fetching: Set[tuple] = set()  # (user, url) while the text is on its way; after a restart such a post keeps its link only
+_fetching: Set[tuple] = set()  # (user, url) while the text is on its way
+_tried: Set[tuple] = set()  # asked for since the app started
 
 
 def keys(kind: str) -> Set[str]:
@@ -48,9 +49,21 @@ def add_post(url: str) -> str:
     cached = db.query("SELECT page FROM feed_pages WHERE url = ?", url, shared=True)
     _add("post", url, rows[0]["title"], url, cached[0]["page"] if cached else None)
     if not cached:
-        _fetching.add((users.current.get(), url))
-        _downloads.submit(contextvars.copy_context().run, _fetch_text, url)  # the context carries whose database this is
+        _fetch(url)
     return "Saved."
+
+
+def _fetch(url: str) -> None:
+    _tried.add((users.current.get(), url))
+    _fetching.add((users.current.get(), url))
+    _downloads.submit(contextvars.copy_context().run, _fetch_text, url)  # the context carries whose database this is
+
+
+def fetch_again(url: str) -> bool:
+    """For a post without text: get it now, unless that failed since the app started. A restart cuts off what was on its way."""
+    if (users.current.get(), url) not in _tried:
+        _fetch(url)
+    return fetching(url)
 
 
 def _fetch_text(url: str) -> None:

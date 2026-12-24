@@ -200,11 +200,12 @@ def change_username(user_id: int, name: str) -> str:
     wait = rename_from(user_id)
     if wait > time.time():
         raise AuthError(f"You can change your username once every {RENAME_DAYS} days. Next: {time.strftime('%d %b %Y', time.localtime(wait))}.", 429)
-    old = (user_by_id(user_id) or {}).get("username")
-    claim_username(user_id, name)
-    if old:
-        _run("INSERT OR REPLACE INTO old_usernames (name, user_id) VALUES (?, ?)", old, user_id)
-    _run("UPDATE users SET username_changed = ? WHERE id = ?", time.time(), user_id)
+    with db.transaction(shared=True):  # the old name is held in the same step, so nobody can take it in between
+        old = (user_by_id(user_id) or {}).get("username")
+        claim_username(user_id, name)
+        if old:
+            _run("INSERT OR REPLACE INTO old_usernames (name, user_id) VALUES (?, ?)", old, user_id)
+        _run("UPDATE users SET username_changed = ? WHERE id = ?", time.time(), user_id)
     return name
 
 
@@ -225,16 +226,24 @@ def send_otp(email: str, purpose: str, template: str) -> None:
 
 
 def check_otp(email: str, purpose: str, code: str) -> None:
+    """Use up the code. Raises AuthError when it is not the right one."""
+    with db.transaction(shared=True):  # guesses sent at the same moment are counted one by one, and a code works once
+        problem = _use_otp(email, purpose, code)
+    if problem:  # raised out here, or the counted try would be rolled back
+        raise problem
+
+
+def _use_otp(email: str, purpose: str, code: str) -> Optional[AuthError]:
     row = _shared("SELECT * FROM otps WHERE email = ? AND purpose = ?", email, purpose)
     code = re.sub(r"\D", "", code or "")
     if not row or row[0]["expires"] < time.time():
-        raise AuthError("That code has expired. Ask for a new one.")
+        return AuthError("That code has expired. Ask for a new one.")
     if row[0]["tries"] >= OTP_TRIES:
         _run("DELETE FROM otps WHERE email = ? AND purpose = ?", email, purpose)
-        raise AuthError("Too many wrong codes. Ask for a new one.", 429)
+        return AuthError("Too many wrong codes. Ask for a new one.", 429)
     if not hmac.compare_digest(row[0]["hash"], _hash(f"{email}|{purpose}|{code}")):
         _run("UPDATE otps SET tries = tries + 1 WHERE email = ? AND purpose = ?", email, purpose)
-        raise AuthError("That code is not right.")
+        return AuthError("That code is not right.")
     _run("DELETE FROM otps WHERE email = ? AND purpose = ?", email, purpose)
 
 
@@ -292,7 +301,10 @@ def register(email: str, password: str, username: str, where: str = "") -> None:
         uid = row[0]["id"]
         _run("UPDATE users SET pw_hash = ? WHERE id = ?", hash_password(password), uid)
     else:
-        uid = _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hash_password(password), time.time())
+        try:
+            uid = _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hash_password(password), time.time())
+        except sqlite3.IntegrityError:  # the form was sent twice, and the other one was first: it does the rest
+            return
     claim_username(uid, username)
     try:
         send_otp(email, "verify", "verify")
@@ -372,8 +384,10 @@ def reset(email: str, code: str, password: str) -> None:
     user = _shared("SELECT id FROM users WHERE email = ? AND verified = 1", email)
     if not user:
         raise AuthError("That code has expired. Ask for a new one.")
-    _run("UPDATE users SET pw_hash = ? WHERE id = ?", hash_password(password), user[0]["id"])
-    _run("DELETE FROM refresh_tokens WHERE user_id = ?", user[0]["id"])  # every device signs in again
+    hashed = hash_password(password)  # slow on purpose, so not inside the transaction
+    with db.transaction(shared=True):
+        _run("UPDATE users SET pw_hash = ? WHERE id = ?", hashed, user[0]["id"])
+        _run("DELETE FROM refresh_tokens WHERE user_id = ?", user[0]["id"])  # every device signs in again
     try:
         mailer.send(email, "password_changed")
     except OSError:

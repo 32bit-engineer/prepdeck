@@ -107,7 +107,7 @@
     render();
     editor.focus();
   }
-  function setBundle(text) {  // the server changed the code: starter, reset, pulled from an IDE
+  function setBundle(text) {  // the server changed the code: starter, reset
     applying = true;
     if (over) editor.updateOptions({ readOnly: (over = false) });  // it would refuse the server's text too; follow() closes it again
     const parsed = ideMode ? parse(text) : [{ name: "", text }];

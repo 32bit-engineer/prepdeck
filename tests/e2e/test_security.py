@@ -84,7 +84,7 @@ def test_a_visitor_sees_the_app_but_no_files_and_no_account(servers):
     with httpx.Client(base_url=a.url, timeout=20) as c:
         assert c.get("/", headers=PAGE).status_code == 200 and c.get("/config").status_code == 200
         assert c.get("/auth/me").status_code == 401
-        for path in ("/gradio_api/file=/etc/hosts", "/gradio_api/file=.env", "/gradio_api/file=data/interviews.db", "/plan/export.xlsx", "/workspace/download/x.zip", "/voice/options"):
+        for path in ("/gradio_api/file=/etc/hosts", "/gradio_api/file=.env", "/gradio_api/file=data/interviews.db", "/plan/export.xlsx", "/voice/options"):
             assert c.get(path).status_code == 401, path
         assert c.get("/gradio_api/proxy=http://127.0.0.1/").status_code == 404  # closed to everyone
         assert c.post("/voice/speak", json={"text": "hi"}).status_code == 401

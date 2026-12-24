@@ -16,11 +16,10 @@ def open_problem(kind: str, topic: str, difficulty: str = "Medium") -> int:
     text = questions.statement(kind, topic)
     if not text:
         raise ValueError("That design question does not exist.")
-    old = db.query("SELECT id FROM problems WHERE type = ? AND statement = ?", kind, text)
-    if old:
-        return old[0]["id"]
     starter = langs.fallback_starter("java", "lld") if kind == "lld" else ""
-    return db.add_problem(kind, topic, difficulty, text, starter, models.ENV_DEFAULT)
+    with db.transaction():
+        old = db.query("SELECT id FROM problems WHERE type = ? AND statement = ?", kind, text)
+        return old[0]["id"] if old else db.add_problem(kind, topic, difficulty, text, starter, models.ENV_DEFAULT)
 
 
 def done() -> set:
@@ -37,6 +36,7 @@ def split_score(review: str):
 def record(kind: str, topic: str, score: int) -> bool:
     """Log a review. True when this one counts the design as done for the first time."""
     key = f"{kind}:{topic}"
-    first = score >= BAR and key not in done()
-    plan.log("design", key, score)
+    with db.transaction():
+        first = score >= BAR and key not in done()
+        plan.log("design", key, score)
     return first

@@ -6,7 +6,7 @@ GROUPS = (
     ("Practice", ("Interview", "Problems", "Quiz")),
     ("Learn", ("Plan", "Learn", "Saved")),
     ("Track", ("Progress", "History", "Achievements")),
-    ("You", ("Profile", "Models", "Workspaces")),
+    ("You", ("Profile", "Models")),
 )
 ADMIN = "Admin"  # shown by auth.js when the server says this account is the admin; the page itself checks again
 TABBAR = (("Dashboard", "Home"), ("Problems", "Problems"), ("Interview", "Interview"), ("Learn", "Learn"))

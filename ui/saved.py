@@ -74,7 +74,7 @@ def detail_html(row) -> str:
             return bar + archive.reader(src=f"/saved/{row['id']}")
         except (OSError, EOFError, ValueError, zlib.error):  # a damaged copy
             return bar + '<p class="empty">This copy cannot be opened. Open the original instead.</p>'
-    if saved.fetching(row["key"]):
+    if saved.fetch_again(row["key"]):
         return bar + '<p class="empty">The text is still being fetched. Open this again in a moment.</p>'
     return bar + '<p class="empty">Only the link could be saved for this one.</p>'
 
@@ -112,6 +112,11 @@ def get_saved_ui() -> None:
         def refresh(label):
             return list_html(KINDS[label]), ""
 
+        def visit(label):
+            """Opens on a tab that has something in it, when there is one."""
+            label = next((k for k in (label, *KINDS) if saved.listing(KINDS[k])), label)
+            return label, *refresh(label)
+
         def act(message, label):
             try:
                 m = json.loads(message)
@@ -128,6 +133,6 @@ def get_saved_ui() -> None:
                 return list_html(KINDS[label]), ""
             return list_html(KINDS[label], row["id"]), detail_html(row)
 
-        tab.select(refresh, inputs=[kind], outputs=[items, view])
+        tab.select(visit, inputs=[kind], outputs=[kind, items, view])
         kind.input(refresh, inputs=[kind], outputs=[items, view])
         go.click(act, inputs=[bridge, kind], outputs=[items, view])

@@ -114,7 +114,6 @@
   // pages with nothing for a guest: the server refuses their events (ui/account.py GUEST_EVENTS), so they are not asked for
   const LOCKED = {
     profile: "Your profile shows how ready you are, round by round.",
-    workspaces: "Workspaces are the project folders of the problems you solve in your own editor.",
     admin: "This page is for the people who run this site.",
   };
   const guest = () => document.documentElement.hasAttribute("data-guest");
@@ -212,7 +211,7 @@
   window.addEventListener("popstate", show);
   window.addEventListener("hashchange", show);
   // A reload keeps you where you were. The page is in the URL; when the URL has none (a bare address, or a sign-in that dropped it) the last one is used.
-  const LAST = "lastPage", ACTIVE = "activeAttempt";
+  const LAST = "lastPage", ACTIVE = "activeAttempt", ENDED = "endedInterview";
   const attempt = sessionStorage.getItem(ACTIVE), query = new URLSearchParams(location.search);
   // What this page load should open: the problem of a link, or, after a reload, the one that was open (it is saved on the server as you work).
   const first = query.has("retry") || query.has("resume") ? location.href : location.hash === "#session" && attempt ? "/?resume=" + encodeURIComponent(attempt) : "";
@@ -223,7 +222,7 @@
     history.replaceState(null, "", location.pathname + "#session");
   } else if (location.search || location.hash === "#session" || !location.hash) {
     const who = ["", "#profile"].includes(location.hash) && query.get("profile");  // a shared profile: the name is part of the address
-    history.replaceState(null, "", who ? `${location.pathname}?profile=${encodeURIComponent(who)}#profile` : location.pathname + (location.hash === "#session" ? "#interview" : location.hash || (last && last !== "#session" ? last : "")));
+    history.replaceState(null, "", who ? `${location.pathname}?profile=${encodeURIComponent(who)}#profile` : location.pathname + (location.hash === "#session" ? (sessionStorage.getItem(ENDED) ? "#history" : "#interview") : location.hash || (last && last !== "#session" ? last : "")));
   }
   const keepPage = () => { if (location.hash !== "#session") sessionStorage.setItem(LAST, location.hash); };
   window.addEventListener("hashchange", keepPage);
@@ -256,9 +255,14 @@
   };
   setInterval(() => {
     const s = val("session_state"), id = val("attempt_ref");
+    if (s === "starting") sessionStorage.removeItem(ENDED);  // a reload now belongs to the new interview, not to the one before it
     if (s === "active" && opening && location.hash !== "#session") opening = null;  // it opened after you had left
-    if (s === "active" && id) { if (id !== told) tabsOf.postMessage((told = id)); sessionStorage.setItem(ACTIVE, id); sawActive = true; }
-    else if (sawActive && (s === "finished" || s === "")) { sessionStorage.removeItem(ACTIVE); sawActive = false; }
+    if (s === "active" && id) { if (id !== told) tabsOf.postMessage((told = id)); sessionStorage.setItem(ACTIVE, id); sessionStorage.removeItem(ENDED); sawActive = true; }
+    else if (sawActive && ["grading", "finished", ""].includes(s)) {
+      if (s && val("session_mode") === "interview") sessionStorage.setItem(ENDED, id);  // a reload leads to its feedback; if grading fails it is active again
+      sessionStorage.removeItem(ACTIVE);
+      sawActive = false;
+    }
   }, 500);
   // An interview takes over the screen (no sidebar) until it is ended; a practice problem is just a page, so the page it was opened from stays lit.
   setInterval(() => {

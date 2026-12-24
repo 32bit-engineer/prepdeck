@@ -256,12 +256,6 @@ def split_files(code: str) -> List[Tuple[str, str]]:
     return files
 
 
-def join_files(files: List[Tuple[str, str]]) -> str:
-    if len(files) == 1:
-        return files[0][1]
-    return "\n".join(f"// File: {name}\n{text.rstrip()}\n" for name, text in files)
-
-
 def _main_class(files: dict) -> str:
     """Qualified name of the class that declares main, preferring Main.java; '' if none does."""
     for name in sorted(files, key=lambda n: n != "Main.java"):

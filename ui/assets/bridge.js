@@ -337,3 +337,8 @@ new MutationObserver(() => {  // the server drew the list again: the words are s
   addEventListener("focusin", (e) => { last = e.target; });
   addEventListener("popstate", soon);
 })();
+
+// Boxes, tables and arrows drawn with characters fall apart when their lines wrap: those scroll sideways instead (style.css).
+setInterval(() => {
+  for (const pre of document.querySelectorAll("#problem_description pre")) pre.toggleAttribute("data-drawn", /[\u2500-\u257f]|\+-{2,}|-{2,}\+|^\s*\|.*\|\s*$/m.test(pre.textContent));
+}, 500);

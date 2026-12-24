@@ -272,7 +272,9 @@ def adjust(change: str, llm, today: dt.date) -> None:
     queue = expand(outline)
     used = sum(t["minutes"] for t in done if t["done_day"] == today.isoformat())
     dates = layout([t["minutes"] for t in queue], today, p["weekdays"], p["minutes"], used)
-    with db.connect() as con:
+    with db.transaction() as con:
+        if (current() or {}).get("id") != p["id"]:  # the model took its time, and the plan was replaced meanwhile
+            raise Replaced("Your plan was replaced or deleted in another tab, so it was not adjusted.")
         con.execute("DELETE FROM plan_tasks WHERE status = 'todo'")
         con.execute("UPDATE plan_tasks SET data = json_remove(data, '$.phase')")
         con.execute("UPDATE plans SET outline = ? WHERE id = ?", (json.dumps(outline), p["id"]))
@@ -296,10 +298,12 @@ def update(name: str, minutes, weekdays: List[str], today: dt.date) -> None:
     week = [i for i, d in enumerate(WEEKDAYS) if isinstance(weekdays, list) and d in weekdays]
     if not week:
         raise ValueError("Pick at least one day of the week to study on.")
-    db.execute("UPDATE plans SET goal = ?, minutes = ?, weekdays = ? WHERE id = ?", name, minutes, json.dumps(week), p["id"])
-    if (minutes, week) != (p["minutes"], p["weekdays"]):
-        every = tasks()
-        _relay(current(), today, [t for t in every if t["status"] == "todo"], used=sum(t["minutes"] for t in every if t["done_day"] == today.isoformat()))
+    with db.transaction() as con:
+        if not con.execute("UPDATE plans SET goal = ?, minutes = ?, weekdays = ? WHERE id = ?", (name, minutes, json.dumps(week), p["id"])).rowcount:
+            raise Replaced("Your plan was replaced or deleted in another tab, so nothing was changed.")
+        if (minutes, week) != (p["minutes"], p["weekdays"]):
+            every = tasks()
+            _relay(current(), today, [t for t in every if t["status"] == "todo"], used=sum(t["minutes"] for t in every if t["done_day"] == today.isoformat()))
 
 
 REVISE_AFTER = [3, 7, 21, 60]
@@ -386,26 +390,28 @@ def task(task_id: int) -> Dict[str, Any]:
 
 
 def finish(task_id: int, status: str, today: dt.date, ref: str = "manual") -> None:
-    plan = current()
-    t = task(task_id)
-    if not plan or t["status"] != "todo" or status not in ("done", "struggled"):
-        return
-    db.execute("UPDATE plan_tasks SET status = ?, done_day = ?, ref = ? WHERE id = ?", status, today.isoformat(), ref, task_id)
-    if status == "struggled":
-        _add_revision(plan, t, today)
+    with db.transaction():  # two pages can tick the same task at once; only one of them may add its revision
+        plan = current()
+        t = task(task_id)
+        if not plan or t["status"] != "todo" or status not in ("done", "struggled"):
+            return
+        db.execute("UPDATE plan_tasks SET status = ?, done_day = ?, ref = ? WHERE id = ?", status, today.isoformat(), ref, task_id)
+        if status == "struggled":
+            _add_revision(plan, t, today)
 
 
 def undo(task_id: int, today: dt.date) -> bool:
     """Take back a tick given by hand, and the revision that "I'm stuck" added for it. One the app gave for work it saw stays: the next sync would only tick it again."""
-    t = task(task_id)
-    if t["status"] == "todo" or t["ref"] != "manual":
-        return False
-    db.execute("UPDATE plan_tasks SET status = 'todo', done_day = '', ref = '' WHERE id = ?", task_id)
-    if t["status"] == "struggled":
-        for x in tasks():
-            if x["data"].get("for") == task_id and x["status"] == "todo":
-                db.execute("DELETE FROM plan_tasks WHERE id = ?", x["id"])
-        _relay(current(), today + dt.timedelta(1), [x for x in tasks() if x["status"] == "todo" and x["day"] > today.isoformat()])
+    with db.transaction():
+        t = task(task_id)
+        if t["status"] == "todo" or t["ref"] != "manual":
+            return False
+        db.execute("UPDATE plan_tasks SET status = 'todo', done_day = '', ref = '' WHERE id = ?", task_id)
+        if t["status"] == "struggled":
+            for x in tasks():
+                if x["data"].get("for") == task_id and x["status"] == "todo":
+                    db.execute("DELETE FROM plan_tasks WHERE id = ?", x["id"])
+            _relay(current(), today + dt.timedelta(1), [x for x in tasks() if x["status"] == "todo" and x["day"] > today.isoformat()])
     return True
 
 
@@ -458,6 +464,13 @@ def sync(today: dt.date) -> int:
     """Tick off what the user has done, then move anything left from earlier days. Returns how many tasks were moved.
 
     The number is also remembered for the day: whichever page syncs first, the Plan page still says what happened."""
+    if not current():  # most page loads: nothing to lock for
+        return 0
+    with db.transaction():
+        return _sync(today)
+
+
+def _sync(today: dt.date) -> int:
     plan = current()
     if not plan:
         return 0

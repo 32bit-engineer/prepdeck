@@ -3,8 +3,10 @@ import logging
 import gradio as gr
 import html
 import os
+import queue
 import random
 import re
+import threading
 import time
 import uuid
 import contextvars
@@ -14,7 +16,7 @@ from functools import partial
 
 from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import Chat, add_candidate_message, add_interviewer_message, fence_code, visible_if, box
-from api import bank, design, langs, runlang, db, lists, models, runner, saved, workspace
+from api import bank, design, langs, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
 from api import agent
 from api.llm import CODE_MARK, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, load_resume_text, with_teaching
@@ -159,7 +161,7 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
             planned = random.choice((1, 2, 3)) if count == "random" else max(1, min(5, int(count)))
         except (TypeError, ValueError):
             planned = 1
-        ctx.update(interview_id=db.add_interview(minutes, planned), planned=planned, index=1, choice=choice)
+        ctx.update(planned=planned, index=1, choice=choice)  # begin_attempt stores the interview, once there is a problem in it
     return ctx
 
 
@@ -172,6 +174,10 @@ def running_interview(attempt_id) -> Optional[Dict[str, Any]]:
     group = db.query("SELECT * FROM interviews WHERE id = ?", a["interview_id"]) if a["interview_id"] else []
     if not group:
         return {"minutes": 0}
+    if a["ended_at"] and group[0]["deadline"] and group[0]["deadline"] < time.time() + 60 and not being_graded(a["id"]):
+        # a restart cut off its grading: a minute on the clock, so it opens and is graded instead of being closed for being late
+        group[0]["deadline"] = time.time() + 60
+        db.set_deadline(a["interview_id"], group[0]["deadline"])
     index = db.query("SELECT COUNT(*) AS n FROM attempts WHERE interview_id = ? AND id <= ?", a["interview_id"], a["id"])[0]["n"]
     return {"minutes": group[0]["minutes"], "interview_id": a["interview_id"], "planned": group[0]["planned"], "index": index, "deadline": group[0]["deadline"]}
 
@@ -183,6 +189,8 @@ def unfinished_html() -> str:
                        WHERE a.mode = 'interview' AND a.status = 'active' ORDER BY a.id DESC LIMIT 1""")
     if not rows:
         return ""
+    if being_graded(rows[0]["id"]):
+        return f'<div class="unfinished"><p><b>Your interview is being graded</b><span>{html.escape(rows[0]["title"])}. The result will be in History in a minute or two.</span></p><a class="cta" href="#history">Open History</a></div>'
     left = ""
     if rows[0]["deadline"]:
         mins = -int(-(rows[0]["deadline"] - time.time()) // 60)  # rounded up
@@ -195,7 +203,7 @@ def stored_problem(interview_type: str, difficulty: str, topic: str):
     """A stored problem for this pick, one not practised yet when there is one; None for the types only a model can write (resume, concepts, SQL, custom)."""
     if interview_type not in ("coding", "lld", "system_design"):
         return None
-    ask = f'Nothing in the problem bank fits {topic or "this pick"}. Pick another topic or difficulty, or tick "Surprise me with a new problem" to have an AI write one.'
+    ask = f'Nothing in the problem bank fits {topic or "this pick"}. Pick another topic or difficulty, or tick "Surprise me with a problem never seen before" to have an AI write one.'
     if interview_type != "coding":
         try:
             return design.open_problem(interview_type, topic, difficulty)
@@ -224,6 +232,14 @@ def save_code(ctx, code: str, end: bool = False) -> bool:
     return db.touch(ctx["attempt_id"], code, lang, (ctx.get("starters") or {}).get(lang, ""), end, ctx.get("page"), ctx.get("base", ""))
 
 
+def save_chat(ctx, chat_history, reply: bool = False) -> bool:
+    return db.save_messages(ctx["attempt_id"], chat_history, ctx.get("page"), ctx.get("chat_rev", 0), reply)
+
+
+def chat_current(ctx) -> bool:
+    return db.chat_is_current(ctx["attempt_id"], ctx.get("page"), ctx.get("chat_rev", 0))
+
+
 def refusal(ctx) -> str:
     """Why nothing is saved any more, for routing.js: the attempt's id, with "newer" when another browser went on with this practice."""
     a = db.get_attempt(ctx["attempt_id"])
@@ -236,12 +252,14 @@ def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router
         raise gr.Error("This was the last problem. Use End the interview to get your verdict.", duration=None)
     aid = ctx["attempt_id"]
     code = with_diagram(code, diagram)
-    if code != previous_code and code.strip():
-        db.add_submission(aid, code)
-    db.save_messages(aid, chat_history)
-    save_code(ctx, code)
-    db.close_attempt(aid)
-    group = {k: ctx[k] for k in ("interview_id", "planned", "deadline", "choice")} | {"index": ctx["index"] + 1}
+    with db.transaction():
+        if not save_chat(ctx, chat_history):
+            raise gr.Error(OLD_CHAT, duration=None)
+        if code != previous_code and code.strip():
+            db.add_submission(aid, code)
+        save_code(ctx, code)
+    # begin_attempt closes this problem once the next one is there: until then a reload or a model that fails comes back to it
+    group = {k: ctx[k] for k in ("interview_id", "planned", "deadline", "choice")} | {"index": ctx["index"] + 1, "previous": aid}
     c = ctx["choice"]
     return prepare_interview(c["type"], c["difficulty"], c["topic"], None, True, ctx["minutes"], router, group=group, stored=ctx.get("stored", False))
 
@@ -357,6 +375,8 @@ def begin_attempt(ctx, description, router: Router):
     lang = langs.norm(ctx.get("lang")) if code_langs(ctx["type"]) else "java"  # the language picked in the editor, set by start_attempt
     if ctx.get("resume"):  # pick up an unfinished attempt where it stopped: same chat, same code, same test cases
         going = ctx.get("mode") == "interview"
+        if being_graded(ctx["resume"]):
+            raise gr.Error(GRADING, duration=None)
         if going:
             db.reopen(ctx["resume"])
         a = db.get_attempt(ctx["resume"]) if going else db.resume_attempt(ctx["resume"])
@@ -365,10 +385,10 @@ def begin_attempt(ctx, description, router: Router):
         if a["tests"] is not None and (lang == "java" or bank.slug_of(ctx)):  # another attempt may have changed them since
             db.save_tests(a["problem_id"], a["tests"])
         code = a["code"] or (last[0]["code"] if last else starter_for(a["problem_id"]))
-        saved_chat = db.query("SELECT role, content FROM messages WHERE attempt_id = ? ORDER BY id", a["id"])
+        saved_chat = db.query("SELECT role, content FROM messages WHERE attempt_id = ? AND content != '' ORDER BY id", a["id"])
         limited = going and ctx.get("minutes") and ctx["type"] == "lld"
         bot = with_language(with_mode(llm.init_bot(description, "lld_sim" if limited else ctx["type"]), ctx.get("mode", "practice")), lang) + saved_chat
-        return {**ctx, "page": uuid.uuid4().hex, "base": a["code"], "problem_id": a["problem_id"], "attempt_id": a["id"], "deadline": ctx.get("deadline", 0) if going else 0, "lang": lang,
+        return {**ctx, "page": uuid.uuid4().hex, "base": a["code"], "chat_rev": a["chat_rev"], "problem_id": a["problem_id"], "attempt_id": a["id"], "deadline": ctx.get("deadline", 0) if going else 0, "lang": lang,
                 "starters": {lang: starter_text(ctx, lang)} if starter_known(ctx, lang) else {}, "drafts": {k: {"code": v} for k, v in db.drafts_of(a).items()}}, bot, code, code
     if ctx["problem_id"] is None:
         # the problem is stored with a Java starter (what Java, the history and Reset code use); another language gets its own, made once
@@ -383,11 +403,16 @@ def begin_attempt(ctx, description, router: Router):
         db.save_tests(problem_id, bank.with_examples(slug, db.get_problem(problem_id)["tests"]))
     ctx = {**ctx, "starters": {lang: code}}
     deadline = ctx.get("deadline") or (time.time() + 60 * ctx["minutes"] if ctx.get("minutes") else 0)  # one clock for the whole interview
-    if deadline and ctx.get("interview_id") and not ctx.get("deadline"):
-        db.set_deadline(ctx["interview_id"], deadline)
-    ctx = {**ctx, "page": uuid.uuid4().hex, "base": code, "problem_id": problem_id, "deadline": deadline,
-           "lang": lang, "attempt_id": db.add_attempt(problem_id, ctx["model"], ctx.get("mode", "interview"), ctx.get("interview_id"), lang)}
-    db.touch(ctx["attempt_id"], code)
+    with db.transaction():
+        if ctx.get("planned") and not ctx.get("interview_id"):
+            ctx["interview_id"] = db.add_interview(ctx["minutes"], ctx["planned"])
+            db.set_deadline(ctx["interview_id"], deadline)
+        new = (problem_id, ctx["model"], ctx.get("mode", "interview"), ctx.get("interview_id"), lang)
+        aid = db.next_attempt(ctx["previous"], *new) if ctx.get("previous") else db.add_attempt(*new)
+        if aid is None:
+            raise gr.Error(CLOSED if db.get_attempt(ctx["previous"])["status"] == "expired" else "You already went on to the next problem. Open the Interview page to continue it.", duration=None)
+        db.touch(aid, code)
+    ctx = {**ctx, "page": uuid.uuid4().hex, "base": code, "chat_rev": 0, "previous": None, "problem_id": problem_id, "deadline": deadline, "lang": lang, "attempt_id": aid}
     if code_langs(ctx["type"]):
         db.set_setting("code.lang", lang)
     limited = ctx.get("minutes") and ctx["type"] == "lld"
@@ -430,7 +455,8 @@ def reset_chat(chat_history, ctx):
         return gr.skip(), gr.skip(), gr.skip(), gr.skip()
     if not db.is_open(ctx["attempt_id"], ctx.get("page"), ctx.get("base", "")):
         return gr.skip(), gr.skip(), gr.skip(), refusal(ctx)
-    db.save_messages(ctx["attempt_id"], [])
+    if not save_chat(ctx, []):
+        raise gr.Error(OLD_CHAT, duration=None)
     return chat_history[:1], [[None, greeting(ctx)]], (ctx.get("starters") or {}).get(ctx.get("lang"), ""), gr.skip()
 
 
@@ -445,14 +471,18 @@ def autosave(code, diagram, ctx):
 def exit_practice(code, diagram, chat_history, ctx, state="active"):
     """(session state, refusal): a page whose save is refused stays until its owner has been told."""
     if ctx.get("attempt_id"):
-        if not save_code(ctx, with_diagram(code, diagram)):
+        with db.transaction():
+            saved = save_code(ctx, with_diagram(code, diagram))
+            if saved:
+                save_chat(ctx, chat_history)
+                db.close_attempt(ctx["attempt_id"])
+        if not saved:
             return (gr.skip(), refusal(ctx)) if state == "active" else ("", "")
-        db.save_messages(ctx["attempt_id"], chat_history)
-        db.close_attempt(ctx["attempt_id"])
         gr.Info("Saved. Open this problem again to go on where you stopped.", duration=4)  # only events that go through the queue can say something
     return "", ""
 
 
+OLD_CHAT = "This chat went on in another browser, so this page is out of date. Reload the page to go on here."
 TEACH_OFF = "AI teaching is off. Switch it on at the top of this panel to ask how to solve this problem."
 ASK = "Explain your approach or ask a clarifying question. Enter to send, 'hint' if stuck."
 ASK_PRACTICE = "Ask how to solve it, why a choice works, or what goes wrong otherwise. Enter to send."
@@ -540,28 +570,36 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
                              else "This attempt was deleted, so nothing more is saved. Open the problem again to go on."])
         yield chat_history, chat_display, previous_code
         return
+    if ctx.get("mode") == "practice" and not teaching_on() and models.has_ai():  # the teacher is switched off: no model call, just say so
+        chat_display.append([None, TEACH_OFF])
+        yield chat_history, chat_display, previous_code
+        return
+    # The question is stored before the model is asked (which costs money and takes time): a page loaded meanwhile then has it too, and an older page stops here.
+    sends = chat_display[-1][0] is not None or code != previous_code
+    if not save_chat(ctx, LLMManager.update_chat_history(code, previous_code, [*chat_history], chat_display) if sends else chat_history):
+        chat_display.append([None, OLD_CHAT])
+        yield chat_history, chat_display, previous_code
+        return
     before = len(chat_history)
     if code != previous_code and code.strip():
         db.add_submission(ctx["attempt_id"], code)
     try:
         llm = router.get(ctx.get("chat_model") or ctx["model"])
     except APIError as e:
-        db.save_messages(ctx["attempt_id"], chat_history)
+        save_chat(ctx, chat_history, reply=True)  # it was not sent after all
         chat_display.append([None, str(e)])
         yield chat_history, chat_display, previous_code
         return
     if ctx.get("mode") == "practice":  # a lesson only in practice, never in a graded interview; read each turn, so the switch works mid-conversation
-        if not teaching_on() and models.has_ai():  # the teacher is switched off: no model call, just say so
-            chat_display.append([None, TEACH_OFF])
-            yield chat_history, chat_display, previous_code
-            return
         chat_history[:] = with_teaching(chat_history, True)
     tools = interviewer_tools(raw_code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
     try:
         yield from send_request(code, previous_code, chat_history, chat_display, llm, tools)
     finally:
+        if len(chat_history) != before and not chat_history[-1]["content"]:
+            chat_history.pop()  # the model failed before its first word: no empty answer on screen later, or in what a model is sent
         if len(chat_history) != before:
-            db.save_messages(ctx["attempt_id"], chat_history)
+            save_chat(ctx, chat_history, reply=True)
 
 
 def timing_note(ctx) -> str:
@@ -611,25 +649,70 @@ def interview_sections(ctx, code, chat_history) -> Tuple[str, int, set]:
 TYPE_NAMES = {v: k for k, v in interview_types}
 
 
+GRADING = "This interview is being graded. The result will be in History in a minute or two."
+_grading = set()  # (database, attempt) while a grade is written. shortcut: one process; with several, put a lease in the database. Empty after a restart, so an interview cut off there can go on
+
+
+def _grading_key(attempt_id) -> tuple:
+    return db.db_path(), int(attempt_id)
+
+
+def being_graded(attempt_id) -> bool:
+    return _grading_key(attempt_id) in _grading
+
+
+def grading_now() -> set:
+    """The attempts of this user a grade is being written for."""
+    return {aid for path, aid in list(_grading) if path == db.db_path()}
+
+
 def finish_interview(description, code, previous_code, chat_history, ctx, diagram="", *, router: Router):
     if is_closed(ctx):
         yield f"**This interview was closed**, so it was not graded.\n\n{CLOSED}"
         return
+    if not being_graded(ctx["attempt_id"]) and db.is_open(ctx["attempt_id"]) and not chat_current(ctx):  # it would be graded without what was said since
+        yield OLD_CHAT
+        return
     code = with_diagram(code, diagram)
     if not save_code(ctx, code, end=True):
-        yield "**This interview has already ended.** Its feedback is in History."
+        yield "**This interview has already ended.** " + (GRADING if being_graded(ctx["attempt_id"]) else "Its feedback is in History.")
         return
-    try:
-        yield from grade_interview(description, code, previous_code, chat_history, ctx, router)
-    finally:
-        db.reopen(ctx["attempt_id"])  # does nothing once it is graded: only an interview without a grade can go on
+    # In a thread of its own: Gradio stops an event when its page is reloaded or closed, and the grade would be lost with it.
+    key, said = _grading_key(ctx["attempt_id"]), queue.Queue()
+
+    def work():
+        try:
+            for text in grade_interview(description, code, previous_code, chat_history, ctx, router):
+                said.put((text, None))
+            said.put((None, None))
+        except Exception as e:
+            logging.getLogger(__name__).exception("grading failed")  # the page may be gone
+            said.put((None, e))
+        finally:
+            try:
+                db.reopen(ctx["attempt_id"])  # does nothing once it is graded: only an interview without a grade can go on
+            finally:
+                _grading.discard(key)
+                over.set()
+
+    over = threading.Event()
+    _grading.add(key)
+    threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True, name="grading").start()
+    while True:
+        text, error = said.get()
+        if text is None:
+            break
+        yield text
+    over.wait()  # the page asks the database how it ended
+    if error:
+        raise error
 
 
 def grade_interview(description, code, previous_code, chat_history, ctx, router: Router):
     if code != previous_code and code.strip():  # written but never sent: still a submission, and still graded
         db.add_submission(ctx["attempt_id"], code)
         chat_history.append({"role": "user", "content": "(final code, submitted on finish)" + CODE_MARK + code})
-    db.save_messages(ctx["attempt_id"], chat_history)
+    save_chat(ctx, chat_history)
     graded = any(m["role"] == "user" for m in chat_history)
     grader = models.grader_for(ctx["model"])
     group = ctx.get("planned", 1) > 1
@@ -654,12 +737,14 @@ def grade_interview(description, code, previous_code, chat_history, ctx, router:
     overall = db.parse_score(feedback) if graded else None
     if group:
         per = {int(n): float(v) for n, v in re.findall(r"^\W*PROBLEM\s+(\d+)\W+([1-5](?:\.\d+)?)\s*/\s*5", feedback, re.M | re.I)}
-        for i, a in enumerate(db.query("SELECT id FROM attempts WHERE interview_id = ? ORDER BY id", ctx["interview_id"]), 1):
-            db.finish_attempt(a["id"], feedback, per.get(i, overall))
-    else:
-        db.finish_attempt(ctx["attempt_id"], feedback, overall)
-    if ctx.get("interview_id"):
-        db.finish_interview_row(ctx["interview_id"], feedback, overall)
+    with db.transaction():  # all problems of an interview get their grade together
+        if group:
+            for i, a in enumerate(db.query("SELECT id FROM attempts WHERE interview_id = ? ORDER BY id", ctx["interview_id"]), 1):
+                db.finish_attempt(a["id"], feedback, per.get(i, overall))
+        else:
+            db.finish_attempt(ctx["attempt_id"], feedback, overall)
+        if ctx.get("interview_id"):
+            db.finish_interview_row(ctx["interview_id"], feedback, overall)
 
 
 def verdict_of(output: str) -> str:
@@ -1053,21 +1138,6 @@ def get_problem_solving_ui(
                                 elem_id="debug_box",
                             )
                             debug_btn = gr.Button("Run", size="sm")
-                        with gr.Tab("IDE", id="ide_tab", visible="hidden"):  # hidden for now: opening an IDE needs a better way than the Mac-only buttons / the zip round trip
-                            template = gr.Radio(workspace.TEMPLATES, value="Java", show_label=False)
-                            with gr.Row():
-                                if workspace.local():  # the app is on this Mac: it opens the IDE here
-                                    vscode_btn = gr.Button("Open in VS Code", size="sm", min_width=80)
-                                    idea_btn = gr.Button("Open in IntelliJ", size="sm", min_width=80)
-                                    pull_btn = gr.Button("Pull code back", size="sm", min_width=80)
-                                    ide_buttons = [vscode_btn, idea_btn, pull_btn]
-                                else:  # the app is on a server: the project goes to the browser as a zip, and comes back as one
-                                    download_btn = gr.Button("Download project", size="sm", min_width=80)
-                                    upload_btn = gr.UploadButton("Upload it back", file_types=[".zip"], size="sm", min_width=80)
-                                    download_url = gr.Textbox(visible="hidden")
-                                    ide_buttons = [download_btn, upload_btn]
-                            if not workspace.local():
-                                gr.HTML('<p class="ide-note">Download the project, open the folder in VS Code or IntelliJ on your computer, then zip the folder and upload it back to bring your code into the editor.</p>')
 
                 with gr.Column(elem_id="panel_chat", min_width=0):
                     chat_head = panel_head("Interviewer")
@@ -1096,7 +1166,7 @@ def get_problem_solving_ui(
             began = db.query("SELECT MIN(started_at) AS t FROM attempts WHERE id = ? OR interview_id = ?", c.get("attempt_id"), c.get("interview_id") or -1)[0]["t"]
             return f"Interview duration: {max(1, round((time.time() - began) / 60))} min" if began else ""
 
-        needs_attempt = [send_btn, msg, clear_btn, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn, *ide_buttons]
+        needs_attempt = [send_btn, msg, clear_btn, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn]
         for part in (*needs_attempt, lang_select, end_btn, next_btn):
             part.elem_classes.append("attempt-only")  # closed by editor.js once the interview is over
 
@@ -1223,6 +1293,8 @@ def get_problem_solving_ui(
                 p = None
             if not p:
                 raise gr.Error("That problem is not here. It may have been deleted, or the link is wrong.", duration=None)
+            if attempt and being_graded(attempt["id"]):
+                raise gr.Error(GRADING, duration=None)
             if attempt and db.ended_interview(attempt):
                 raise gr.Error("This interview has ended, so it cannot be continued. You can practice the problem from History.", duration=None)
             if not attempt and not fresh:
@@ -1335,14 +1407,6 @@ def get_problem_solving_ui(
         submit_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=submit_solution, inputs=[code, tests_box, ctx, code_lang], outputs=[run_output]).then(**draw).then(
             fn=problem_tabs.submissions_html, inputs=[ctx], outputs=[submissions_view], show_progress="hidden").then(**check)
         tests_box.change(fn=remember_tests, inputs=[tests_box, ctx], outputs=[refused], show_progress="hidden")
-        if workspace.local():
-            for button, app_name in ((vscode_btn, "VS Code"), (idea_btn, "IntelliJ")):
-                button.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=partial(workspace.open_in, app_name), inputs=[template, description, code, ctx], outputs=[run_output]).then(**draw)
-            pull_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=workspace.pull, inputs=[template, code, ctx], outputs=[code, run_output]).then(**draw)
-        else:
-            download_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=workspace.download, inputs=[template, description, code, ctx], outputs=[run_output, download_url]).then(**draw).then(
-                fn=None, inputs=[download_url], js="(u) => { if (u) { const a = document.createElement('a'); a.href = u; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); } }")
-            upload_btn.upload(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=workspace.pull_zip, inputs=[upload_btn, template, code, ctx], outputs=[code, run_output]).then(**draw)
 
         compile_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=runlang.compile_code, inputs=[code, code_lang], outputs=[run_output]).then(**draw)
         play_btn.click(fn=show_result, outputs=[console_tabs, run_view], show_progress="hidden").then(fn=runlang.run_project, inputs=[code, code_lang], outputs=[run_output]).then(**draw)
@@ -1362,8 +1426,7 @@ def get_problem_solving_ui(
             try:
                 for text in finish_interview(description, code, previous_code, chat_history, c, diagram, router=router):
                     yield {feedback: text}
-            except Exception:  # the state has to become "finished" whatever happens, or the page waits for ever
-                logging.getLogger(__name__).exception("grading failed")
+            except Exception:  # the state has to become "finished" whatever happens, or the page waits for ever. finish_interview has logged it
                 text = "**Grading failed**, so this attempt has no score. Your chat and code are saved in History."
             if c.get("deadline") and time.time() >= c["deadline"] - 1:  # the clock pressed the button, maybe with another page on screen
                 gr.Info('Time is up. Your interview has ended. <a href="#session">See the result</a>', duration=None)
@@ -1371,7 +1434,7 @@ def get_problem_solving_ui(
                 # grading got no further than an error: the interview is still open (the database says so too), so the page must not say it is over
                 yield {**{b: gr.update(interactive=True) for b in (*needs_attempt, lang_select)}, session_state: "active", deadline: str(c.get("deadline") or ""),
                        end_btn: gr.update(interactive=True), next_btn: gr.update(interactive=c.get("planned", 1) > c.get("index", 1)),
-                       feedback: text + "\n\n**Your interview is still open.** Sort out the problem above, then press End the interview to grade it again."}
+                       feedback: text if text == OLD_CHAT or being_graded(c["attempt_id"]) else text + "\n\n**Your interview is still open.** Sort out the problem above, then press End the interview to grade it again."}
                 return
             score, pid = db.get_attempt(c["attempt_id"])["score"], c["problem_id"]
             # all of it once more: on a busy computer the pieces arrive together, and Gradio then drops some of the earlier ones
@@ -1426,7 +1489,8 @@ def get_problem_solving_ui(
             const last = v[v.length - 1] === %(r)s, tag = [...document.querySelectorAll('#topic_select .token')].find((t) => (t.textContent.trim() === 'Random') !== last);
             tag?.querySelector('.token-remove')?.click();
         }""" % {"r": json.dumps(db.RANDOM)})
-        demo.load(fn=unfinished_html, outputs=[unfinished], show_progress="hidden")
+        for shown in (demo.load, problem_tab.select):  # also on coming back to this page: it may be graded by now, or left for another problem
+            shown(fn=unfinished_html, outputs=[unfinished], show_progress="hidden")
         # Solve, Practice, Resume, a link to a problem, a reload: routing.js asks for the problem here
         practice_box = gr.Textbox(show_label=False, container=False, elem_id="practice_bridge", elem_classes=["offscreen"])
         practice_go = gr.Button(elem_id="practice_bridge_go", elem_classes=["offscreen"])

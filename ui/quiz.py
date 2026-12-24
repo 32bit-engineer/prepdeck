@@ -8,6 +8,7 @@ import hashlib
 import html
 import json
 import random
+import uuid
 import re
 from pathlib import Path
 
@@ -74,7 +75,7 @@ def start(mode: str, rng=random):
         cat, (text, right, wrong, why) = INDEX[k]
         options = rng.sample([right] + wrong, len(wrong) + 1)
         questions.append({"id": k, "area": plan.QUIZZES[cat], "q": text, "options": options, "answer": options.index(right), "why": why})
-    return {"mode": mode, "questions": questions, "i": 0, "correct": 0, "answered": 0, "chosen": None,
+    return {"id": uuid.uuid4().hex, "mode": mode, "questions": questions, "i": 0, "correct": 0, "answered": 0, "chosen": None,
             "combo": 0, "best_combo": 0, "lives": LIVES if mode == "survival" else None, "done": False}
 
 
@@ -130,6 +131,27 @@ def keep(state) -> None:
 def kept():
     raw = db.get_setting("quiz_round", "")
     return json.loads(raw) if raw else None
+
+
+def play(current, message: str):
+    """One click, on the round as it is stored and not as this page last saw it: a click sent twice, or a second tab, neither
+    answers a question again nor finishes a round again."""
+    try:
+        act = json.loads(message)["act"]
+    except (ValueError, KeyError, TypeError):
+        return current
+    with db.transaction():
+        stored = kept()
+        base = current or stored
+        if act in ("answer", "next") and current:
+            if (stored or {}).get("id") != current.get("id"):  # finished, or another round was started, elsewhere
+                return current if current["done"] else stored
+            if (stored["i"], stored["chosen"]) != (current["i"], current["chosen"]):
+                return stored
+        new = step(base, message)
+        if new is not None:
+            keep(new)
+        return new
 
 
 def home_html() -> str:
@@ -222,9 +244,7 @@ def get_quiz_ui() -> None:
         go = gr.Button(elem_id="quiz_bridge_go", elem_classes=["offscreen"])
 
         def act(current, message):
-            new = step(current or kept(), message)  # a page opened before a restart has no state of its own
-            if new is not None:
-                keep(new)
+            new = play(current, message)  # a page opened before a restart has no state of its own
             return new, quiz_html(new)
 
         go.click(act, inputs=[state, bridge], outputs=[state, view])

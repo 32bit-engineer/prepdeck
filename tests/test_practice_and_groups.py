@@ -102,9 +102,9 @@ def test_multi_problem_interview_is_graded_as_one_with_every_problem_in_front_of
 
     nxt = coding.prepare_next(ctx, history_, "v1", "v1", "", r)
     assert nxt["index"] == 2 and nxt["deadline"] == ctx["deadline"] and nxt["interview_id"] == ctx["interview_id"]
-    assert db.get_attempt(ctx["attempt_id"])["status"] == "finished"
+    assert db.get_attempt(ctx["attempt_id"])["status"] == "active"  # still there to come back to, in case the next one cannot be written
     nxt, history2, code2, previous2 = coding.begin_attempt(nxt, "## Add Two\nbody", r)
-    assert nxt["deadline"] == ctx["deadline"]
+    assert nxt["deadline"] == ctx["deadline"] and db.get_attempt(ctx["attempt_id"])["status"] == "finished"
     with pytest.raises(Exception):
         coding.prepare_next(nxt, history2, code2, previous2, "", r)  # that was the last one
 
