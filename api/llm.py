@@ -160,10 +160,14 @@ COACH_REMINDER = (
     "or what they notice in the first example. Otherwise reply with ONE short question.]"
 )
 MODE_MARK = "\n\n[SESSION MODE: "
+NO_SETUP = (  # the model does not know what the editor adds by itself (java.util, the C and C++ headers), so it used to guess out loud
+    "Talk about the problem and their thinking, never about setup: do not mention missing imports, headers or boilerplate, and never speculate about what 'the platform', "
+    "the editor or the judge does or does not provide. The one exception is an error of that kind in their own compile or test result: then say plainly what the error is."
+)
 ANSWER_FIRST = (
     "First work out what they mean (a question about the problem, an idea they are trying out, or a request to look at their code) and answer that. "
     "Never open by saying their editor or method is empty or unchanged: that is normal while they read, ask and plan. "
-    "Bring up the state of the code only when their message depends on it, such as asking you to check or run it, or saying it is finished or broken."
+    "Bring up the state of the code only when their message depends on it, such as asking you to check or run it, or saying it is finished or broken. " + NO_SETUP
 )
 READ_CODE = (
     "Their current code and notes are attached to every message of theirs after 'MY NOTES AND CODE:' (several files are separated by '// File: <file name>' lines, in any language). "
@@ -205,7 +209,8 @@ Output markdown with these sections:
 5. Cases to try: edge cases and inputs they should test, as questions, without the answers.
 6. Hints you needed: where the chat had to nudge them, or "None".
 7. Next steps: three specific things to do next, in order.
-Under 500 words. No emojis."""
+Under 500 words. No emojis.
+""" + NO_SETUP
 RATING = """
 Finish with one last line, exactly `SCORE: N/5`, where N is a whole number: 1 barely started, 2 early, 3 partly there, 4 a sound design with small gaps, 5 complete and well argued. Judge only what they wrote."""
 
