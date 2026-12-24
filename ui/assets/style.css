@@ -1292,7 +1292,7 @@ html[data-theme=light] .gradio-container pre.hl { --hl-kw: #9b1a8f; --hl-type: #
 #teach_toggle input[type=checkbox]:checked { background: var(--primary) !important; background-image: none !important; border-color: var(--primary) !important; }
 #teach_toggle input[type=checkbox]:checked::before { transform: translateX(1rem); background: #fff; }
 #teach_toggle input[type=checkbox]:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-#msg textarea:disabled, #send_btn:disabled { opacity: 0.5; cursor: not-allowed; }
+#msg textarea:disabled, #send_btn:disabled, #clear_chat:disabled { opacity: 0.5; cursor: not-allowed; }
 
 /* the session bar: each button belongs to one kind of session, and none shows without one */
 body:not([data-practice]) :is(#review_btn, #exit_btn), body:not([data-interview]) :is(#end_btn, #next_btn) { display: none !important; }

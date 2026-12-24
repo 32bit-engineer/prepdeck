@@ -114,3 +114,37 @@ def test_submit_records_a_verdict(tmp_path, monkeypatch):
     monkeypatch.setattr(coding.runner, "run_tests", lambda code, tests: "No test cases.")
     coding.submit_solution("code", "", ctx)  # nothing ran, so nothing is recorded
     assert [s["verdict"] for s in db.query("SELECT verdict FROM submissions")] == ["Wrong answer 4/8"]
+
+
+def test_reset_chat_forgets_the_conversation_but_not_the_code(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    for mode in ("interview", "practice"):
+        r = FakeRouter()
+        ctx = {"type": "coding", "difficulty": "Easy", "topic": "Tries", "problem_id": None, "model": "ollama:x", "mode": mode}
+        ctx, history, code, previous = coding.begin_attempt(ctx, "## Prefix search\nbody", r)
+        for history, _, previous in coding.send_and_record("v1", previous, history, [["my idea", None]], ctx, router=r):
+            pass
+        saved = lambda: db.query("SELECT content FROM messages WHERE attempt_id = ?", ctx["attempt_id"])
+        assert len(saved()) == 2
+
+        rules = history[0]
+        history, shown, previous, _ = coding.reset_chat(history, ctx)
+        assert history == [rules] and saved() == []
+        assert shown == [[None, coding.greeting(ctx)]]
+        assert previous == code  # "v1" is unsent again
+        for history, _, previous in coding.send_and_record("v1", previous, history, [["again", None]], ctx, router=r):
+            pass
+        assert "my idea" not in str(history) and "v1" in history[1]["content"]
+
+
+def test_code_is_still_graded_after_a_reset(tmp_path, monkeypatch):
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    r = FakeRouter()
+    ctx, history, _, previous = coding.begin_attempt({"type": "coding", "difficulty": "Easy", "topic": "Tries", "problem_id": None, "model": "ollama:x"}, "## P", r)
+    for history, _, previous in coding.send_and_record("v1", previous, history, [["my idea", None]], ctx, router=r):
+        pass
+    history, _, previous, _ = coding.reset_chat(history, ctx)
+    list(coding.finish_interview("## P", "v1", previous, history, ctx, router=r))
+    assert db.get_attempt(ctx["attempt_id"])["score"] == 4
+    assert coding.reset_chat(history, ctx)[3] == str(ctx["attempt_id"])  # over: nothing is deleted any more
+    assert db.query("SELECT 1 FROM messages WHERE attempt_id = ?", ctx["attempt_id"])

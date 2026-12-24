@@ -423,6 +423,17 @@ def restore_chat(ctx):
     return [[None, greeting(ctx)]] + chat_of(ctx["resume"])
 
 
+def reset_chat(chat_history, ctx):
+    """Forget the conversation, on screen, in what the model is sent and in the database: (chat history, chat display, previous code, refused).
+    The session rules and the editor stay. The code counts as unsent again, so the next message, or the grader, still gets it."""
+    if not chat_history or not ctx.get("attempt_id"):
+        return gr.skip(), gr.skip(), gr.skip(), gr.skip()
+    if not db.is_open(ctx["attempt_id"], ctx.get("page"), ctx.get("base", "")):
+        return gr.skip(), gr.skip(), gr.skip(), refusal(ctx)
+    db.save_messages(ctx["attempt_id"], [])
+    return chat_history[:1], [[None, greeting(ctx)]], (ctx.get("starters") or {}).get(ctx.get("lang"), ""), gr.skip()
+
+
 def autosave(code, diagram, ctx):
     """Keep the editor's contents on the server as you type, so a closed or crashed session loses nothing."""
     if not ctx or not ctx.get("attempt_id"):
@@ -1072,6 +1083,7 @@ def get_problem_solving_ui(
                         elem_id="msg",
                     )
                     with gr.Row(elem_id="chat_bar"):
+                        clear_btn = gr.Button("Reset chat", size="sm", variant="secondary", elem_id="clear_chat", scale=0, min_width=96)
                         send_btn = gr.Button("Send", size="sm", variant="primary", elem_id="send_btn", min_width=80)
                     # voice.js: what the interviewer is saying (read aloud), and the hidden pair a running call uses
                     speech = gr.Textbox("", show_label=False, container=False, elem_id="speech", elem_classes=["offscreen"])
@@ -1084,7 +1096,7 @@ def get_problem_solving_ui(
             began = db.query("SELECT MIN(started_at) AS t FROM attempts WHERE id = ? OR interview_id = ?", c.get("attempt_id"), c.get("interview_id") or -1)[0]["t"]
             return f"Interview duration: {max(1, round((time.time() - began) / 60))} min" if began else ""
 
-        needs_attempt = [send_btn, msg, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn, *ide_buttons]
+        needs_attempt = [send_btn, msg, clear_btn, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn, *ide_buttons]
         for part in (*needs_attempt, lang_select, end_btn, next_btn):
             part.elem_classes.append("attempt-only")  # closed by editor.js once the interview is over
 
@@ -1372,19 +1384,20 @@ def get_problem_solving_ui(
         def add_typed_message(text, chat):
             """Send stays shut until the answer is there: a second message in between used to vanish. What is typed meanwhile stays in the box."""
             if not text or not text.strip():
-                return "", chat, gr.skip()
-            return "", chat + [[fence_code(text.strip()), None]], gr.update(interactive=False)
+                return "", chat, gr.skip(), gr.skip()
+            return "", chat + [[fence_code(text.strip()), None]], gr.update(interactive=False), gr.update(interactive=False)  # a reset now would be undone by the answer
 
         replies = []
         for trigger in (msg.submit, send_btn.click):
-            answer = trigger(fn=add_typed_message, inputs=[msg, chat], outputs=[msg, chat, send_btn]).then(
+            answer = trigger(fn=add_typed_message, inputs=[msg, chat], outputs=[msg, chat, send_btn, clear_btn]).then(
                 fn=reply,
                 inputs=[code, previous_code, chat_history, chat, ctx, diagram_xml],
                 outputs=[chat_history, chat, previous_code, speech],
             )
             replies.append(answer)
-            answer.failure(fn=None, js="() => ({ __type__: 'update', interactive: true })", outputs=[send_btn])  # .then does not run when the server broke down
-            answer.then(fn=lambda c, s, code, xml: (chat_inputs(c)[0] if s == "active" else gr.skip(), autosave(code, xml, c)), inputs=[ctx, session_state, code, diagram_xml], outputs=[send_btn, refused], show_progress="hidden", queue=False)
+            answer.failure(fn=None, js="() => Array(2).fill({ __type__: 'update', interactive: true })", outputs=[send_btn, clear_btn])  # .then does not run when the server broke down
+            answer.then(fn=lambda c, s, code, xml: (*((chat_inputs(c)[0], gr.update(interactive=True)) if s == "active" else (gr.skip(), gr.skip())), autosave(code, xml, c)), inputs=[ctx, session_state, code, diagram_xml], outputs=[send_btn, clear_btn, refused], show_progress="hidden", queue=False)
+        clear_btn.click(fn=reset_chat, inputs=[chat_history, ctx], outputs=[chat_history, chat, previous_code, refused], show_progress="hidden")
         voice_go.click(
             fn=partial(voice.on_call, router=router), inputs=[voice_in, code, previous_code, chat_history, chat, ctx, diagram_xml],
             outputs=[voice_out, chat_history, chat, previous_code], show_progress="hidden",
