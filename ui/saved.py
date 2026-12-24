@@ -98,7 +98,7 @@ routes = [Route("/saved/{id:int}", article)]
 
 
 def get_saved_ui() -> None:
-    with gr.Tab("Saved") as tab:
+    with gr.Tab("Saved") as tab, gr.Column(elem_id="saved_page"):
         gr.HTML('<div class="page"><div class="page-head"><h1>Saved</h1><p>Posts, problems and topics you want to come back to.</p></div></div>')
         kind = gr.Radio(list(KINDS), value=next(iter(KINDS)), show_label=False, container=False, elem_classes=["segmented"])
         bridge = gr.Textbox(show_label=False, container=False, elem_id="saved_bridge", elem_classes=["offscreen"])

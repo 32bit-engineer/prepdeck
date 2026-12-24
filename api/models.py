@@ -225,6 +225,12 @@ def assigned(type_: str) -> str:
     return spec if spec and usable(spec) else default_for(type_)
 
 
+def writer_for(interview_model: str) -> str:
+    """The model that writes a new problem when the user asks for an AI-written one. Defaults to the interviewer's own."""
+    spec = to_spec(db.get_setting("model.writer", ""))
+    return interview_model if not spec or spec == SAME or not usable(spec) else spec
+
+
 def grader_for(interview_model: str) -> str:
     """The model that writes the debrief and score. Defaults to a cloud model when a key is set: small local models grade too generously."""
     spec = to_spec(db.get_setting("model.grading", ""))

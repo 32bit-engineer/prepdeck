@@ -78,3 +78,12 @@ def test_a_custom_server_gets_its_headers_and_the_guard(hosted):
     llm = models.Router(None).get("custom:m")
     assert llm.client.default_headers["api-key"] == "h"
     assert type(llm.client._client._transport).__name__ == "_Guarded"
+
+
+def test_the_problem_writer_defaults_to_the_interviewer_and_can_be_another_model(hosted):
+    keys.save(1, "gemini", "gem-user-key-1234")
+    assert models.writer_for("gemini:gemini-3.5-flash-lite") == "gemini:gemini-3.5-flash-lite"
+    db.set_setting("model.writer", "gemini:gemini-3.8-flash")
+    assert models.writer_for("gemini:gemini-3.5-flash-lite") == "gemini:gemini-3.8-flash"
+    db.set_setting("model.writer", "openai:gpt-6-luna")  # no key for it: the interviewer's model is used
+    assert models.writer_for("gemini:gemini-3.5-flash-lite") == "gemini:gemini-3.5-flash-lite"

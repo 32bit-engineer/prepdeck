@@ -3,6 +3,7 @@
 import html
 import json
 import re
+from functools import partial
 
 import gradio as gr
 
@@ -24,7 +25,7 @@ def test_model(router: Router, spec: str) -> tuple[bool, str]:
     if not spec:
         return False, "Pick a model first."
     if models.to_spec(spec) == models.SAME:
-        return True, "Grading will use each interview's own model."
+        return True, "This will use each interview's own model."
     try:
         router.get(spec, retest=True)
         return True, f"{models.label(models.to_spec(spec))} works."
@@ -106,6 +107,8 @@ def stored(type_: str) -> str:
     """The model in use for this role, as the boxes show it."""
     if type_ == "grading":
         return models.to_spec(db.get_setting("model.grading", "")) or models.grader_for(models.SAME)
+    if type_ == "writer":
+        return models.to_spec(db.get_setting("model.writer", "")) or models.SAME
     return models.assigned(type_)
 
 
@@ -135,9 +138,11 @@ def get_models_ui(router: Router) -> None:
                             no_btn = gr.Button("Cancel", size="sm", scale=0, min_width=90)
 
                 with gr.Group(elem_classes=["settings-card"]):
-                    gr.Markdown("#### Models you can use\nThe models your keys offer. Turn off the ones you do not want to pick by mistake, for example an expensive one. "
-                                "A model you turn off cannot be chosen for any interview until you turn it on again.")
-                    usable = gr.CheckboxGroup(choices=[], value=[], show_label=False, container=False, elem_id="models_on")
+                    gr.Markdown("#### Models you can use\nEvery model your keys offer is on. Add the ones you do not want to pick by mistake, for example an expensive one, to its provider's box. "
+                                "A model in a box cannot be chosen for any interview. Take it out to turn it back on.")
+                    hide = {p: gr.Dropdown(label=f"{models.NAMES[p][0]}: turned off", multiselect=True, filterable=True, choices=[], value=[], visible=False, elem_classes=["model-off"],
+                                           info="All on", container=True) for p in (*models.CLOUD, models.CUSTOM)}
+                    no_models = gr.Markdown("Add a key above, and the models it offers are listed here.", elem_classes=["muted-note"])
                 with gr.Group(elem_classes=["settings-card"]):
                     gr.Markdown("#### Your own server\nAny server that speaks the OpenAI chat API, for example one you run in the cloud. It needs a public https address: this site "
                                 "cannot reach a server inside a private network, and it never follows redirects. The key and headers are stored encrypted like your other keys.")
@@ -163,7 +168,7 @@ def get_models_ui(router: Router) -> None:
                         return gr.update(value=stored(type_))
                     spec = models.to_spec(spec)
                     try:
-                        models.check(spec, grading=type_ == "grading")
+                        models.check(spec, grading=type_ in ("grading", "writer"))
                     except APIError as e:
                         gr.Warning(html.escape(here(e)), duration=8)
                         return gr.update(value=stored(type_))
@@ -197,6 +202,9 @@ def get_models_ui(router: Router) -> None:
                         gr.Markdown("#### Grader\nWrites the debrief and the score. A strong cloud model grades more honestly than a small local one.")
                         row("All interviews", "grading")
                     with gr.Group(elem_classes=["settings-card"]):
+                        gr.Markdown("#### Problem writer\nWrites a new problem when you tick \"Surprise me with a problem never seen before\". It does not run the interview. A stronger model writes clearer limits and fewer wrong answers.")
+                        row("New problems", "writer")
+                    with gr.Group(elem_classes=["settings-card"]):
                         gr.Markdown("#### Voice\nTalk to the interviewer instead of typing. You pick the speech setup the first time.")
                         keep = gr.Checkbox(label="Start voice without asking", info="Talk uses your last voice choice straight away, so stopping the call by mistake costs nothing to undo.", elem_id="voice_keep")
                         keep.input(lambda v: db.set_setting("voice.keep", "1" if v else "0"), inputs=[keep])
@@ -222,13 +230,22 @@ def get_models_ui(router: Router) -> None:
             if grading not in {s for _, s in options}:
                 options.append((models.label(grading), grading))
             out.append(gr.update(choices=options, value=grading))
+            writer = stored("writer")
+            out.append(gr.update(choices=options if writer in {s for _, s in options} else options + [(models.label(writer), writer)], value=writer))
             extras = []
             if own_keys:
-                every = models.all_specs()
-                extras = [gr.update(choices=[(models.label(s), s) for s in every], value=[s for s in every if s not in models.off()]), server_note(users.current.get()), tiles()]
+                mine, hidden = models.my_providers(), models.off()
+                lists = []
+                for p in hide:
+                    names = models.available(p) if p in mine else []
+                    specs = [f"{p}:{m}" for m in names]
+                    off_here = [s for s in specs if s in hidden]
+                    lists.append(gr.update(visible=bool(specs), choices=[(m, f"{p}:{m}") for m in names], value=off_here,
+                                           info=f"{len(specs) - len(off_here)} of {len(specs)} on" + ("" if off_here else ". Type to search the list.")))
+                extras = [*lists, gr.update(visible=not any(u["visible"] for u in lists)), server_note(users.current.get()), tiles()]
             return out + [float(db.get_setting("revision_chance", "20")), db.get_setting("agent.enabled", "1") == "1", db.get_setting("voice.keep", "0") == "1"] + extras
 
-        view = dropdowns + [chance, agentic, keep] + ([usable, server_status, provider] if own_keys else [])
+        view = dropdowns + [chance, agentic, keep] + ([*hide.values(), no_models, server_status, provider] if own_keys else [])
         tab.select(lambda: (*load(), "", box(True)), outputs=[*view, failed, body])
         if own_keys:
             def add(name, key):
@@ -253,8 +270,10 @@ def get_models_ui(router: Router) -> None:
             def ready(name, key):
                 return gr.update(interactive=bool(name and key and key.strip()))
 
-            def turn(chosen):
-                db.set_setting("models.off", json.dumps(sorted(set(models.all_specs()) - set(chosen or []))))
+            def turn(p, chosen):
+                """What is turned off for this provider is exactly what is in its box; the other providers' choices stay as they are."""
+                here = {f"{p}:{m}" for m in models.available(p)}
+                db.set_setting("models.off", json.dumps(sorted((models.off() - here) | set(chosen or []))))
 
             def add_server(url, key, headers, names):
                 message, ok = save_server(router, url, key, headers, names)
@@ -267,12 +286,14 @@ def get_models_ui(router: Router) -> None:
                 gone = bool(added) and keys.remove(uid, keys.CUSTOM, added)
                 (gr.Info if gone else gr.Warning)("Server removed." if gone else "There was no server to remove.", duration=4)
 
-            usable.input(turn, inputs=[usable]).then(load, outputs=view)
+            for p, box_ in hide.items():
+                box_.input(partial(turn, p), inputs=[box_], show_progress="hidden").then(load, outputs=view)
             server_url.input(lambda u: gr.update(interactive=bool(u and u.strip())), inputs=[server_url], outputs=[server_save], show_progress="hidden")
             server_save.click(add_server, inputs=[server_url, server_key, server_headers, server_models], outputs=[server_url, server_key, server_headers, server_models]).then(load, outputs=view)
             server_remove.click(drop_server).then(load, outputs=view)
-            provider.change(ready, inputs=[provider, key_box], outputs=[save_btn], show_progress="hidden")
-            key_box.input(ready, inputs=[provider, key_box], outputs=[save_btn], show_progress="hidden")
+            # in the browser, not a round trip to the server: pasting, autofill and a slow server all enable it at once
+            gr.on([provider.change, key_box.input, key_box.change, key_box.blur], fn=None, inputs=[provider, key_box], outputs=[save_btn], queue=False, show_progress="hidden",
+                  js="(name, key) => ({ __type__: 'update', interactive: !!(name && key && key.trim()) })")
             save_btn.click(add, inputs=[provider, key_box], outputs=[key_box, provider]).then(load, outputs=view).then(has_key, inputs=[provider], outputs=[remove_btn]).then(ready, inputs=[provider, key_box], outputs=[save_btn])
             remove_btn.click(ask, inputs=[provider], outputs=[question, confirm, asked]).then(None, js="() => setTimeout(() => document.getElementById('key_question').scrollIntoView({ block: 'center' }), 100)")
             no_btn.click(lambda: box(), outputs=[confirm])

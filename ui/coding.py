@@ -249,6 +249,8 @@ def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router
 def connect(ctx, router: Router) -> None:
     """Check every model this interview needs, grader included: better to fail now than after 40 minutes. Raises APIError."""
     specs = {ctx["model"], ctx["chat_model"]}
+    if ctx.get("problem_id") is None:  # the problem still has to be written
+        specs.add(models.writer_for(ctx["model"]))
     if ctx.get("mode") != "practice":  # practice is never graded, so it doesn't need the grader to be reachable
         specs.add(models.grader_for(ctx["model"]))
     with ThreadPoolExecutor(len(specs)) as pool:  # a model's first use sends it a test request, so don't queue them up
@@ -291,7 +293,7 @@ def problem_text(ctx, requirements, resume_file, router: Router):
     if seen:
         requirements = (requirements or "") + " Make it different from these already practised problems (new problem or a clearly new variation): " + "; ".join(seen)
     text = ""
-    for text in router.get(ctx["model"]).get_problem(requirements, ctx["difficulty"], ctx["topic"], ctx["type"], resume_file):
+    for text in router.get(models.writer_for(ctx["model"])).get_problem(requirements, ctx["difficulty"], ctx["topic"], ctx["type"], resume_file):
         yield text
     if text.strip() in PLACEHOLDERS:
         raise APIError("The model returned an empty problem, so nothing was saved. Try again.")
@@ -897,15 +899,15 @@ def get_problem_solving_ui(
                     form_head("Topics", "Pick one or several, or type your own")
                     topic_select = gr.Dropdown(show_label=False, container=False, choices=topic_choices(db.RANDOM), value=[db.RANDOM], multiselect=True, allow_custom_value=True, elem_id="topic_select")
                     ai_written = gr.Checkbox(label="Surprise me with a problem never seen before", value=False, elem_id="ai_written")
-                    gr.HTML("""<details class="more-info"><summary>More info</summary><ul>
+                    gr.HTML(elem_id="ai_more", value="""<details class="more-info"><summary>More info</summary><ul>
 <li>An AI writes a brand-new problem for your topic and difficulty, so you cannot have seen it before.</li>
 <li>Handy for extra practice once you have worked through the problem bank, and it follows your notes closely.</li>
 <li>It uses your chat model, so it counts toward your key's usage.</li>
 <li>Being new, it has not been checked by anyone: the limits can be vague, the expected answer can be wrong, or the statement can be unclear. If something looks off, ask the interviewer.</li>
 <li>Left off, you get a problem from the problem bank, with proven test cases.</li>
 <li>Coding, low-level design and system design only.</li></ul></details>""")
-                    with gr.Accordion("Your resume", open=False, elem_id="iv_resume"):
-                        resume_file = gr.File(label="PDF, MD or TXT", file_types=[".pdf", ".md", ".txt"], type="filepath", height=110)
+                    with gr.Accordion("Your resume (PDF, MD or TXT)", open=False, elem_id="iv_resume"):
+                        resume_file = gr.File(label="Resume file", show_label=False, file_types=[".pdf", ".md", ".txt"], type="filepath")
                     with gr.Accordion("More options: notes, timed simulation", open=False, elem_id="iv_more"):
                         requirements = gr.Textbox(label="Notes for the interviewer", placeholder="Extra requirements, a target company, or paste a job description.", lines=4, elem_id="requirements")
                         timed = gr.Checkbox(label="Timed simulation", value=False, elem_id="timed", container=False, info="One clock for every problem. Time up means it is graded.")
