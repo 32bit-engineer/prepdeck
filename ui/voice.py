@@ -61,7 +61,7 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
                 display.append([text, None] if role == "user" else [None, text])
         if op == "live":
             history[:] = with_teaching(history, practice)
-            reply = voice.live_session(history, work, "practice" if practice else "interview", str(ask["sdp"])[:20000])
+            reply = voice.live_session(history, work, "practice" if practice else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""))
         elif op == "look":  # what is on their screen, for the live model's background context
             reply = {"work": work[:12000]}
         elif op == "review":  # the live model wants something checked: the chat model does it, with the same tools as in a typed interview

@@ -192,3 +192,94 @@ def test_a_call_needs_an_open_session_that_is_not_over(monkeypatch):
     monkeypatch.setattr("ui.coding.is_closed", lambda ctx: False)
     assert "over" in json.loads(on_call(ask, "", "", [{"role": "system", "content": "s"}], [], late, "", router=None)[0])["error"]
     assert on_call("nonsense", "", "p", [], [], {}, "", router=None) == ("", [], [], "p")
+
+
+@pytest.mark.parametrize("state,standby", [("", False), ("sleep", True), ("nudge", False)])
+def test_openai_goes_on_standby_only_after_the_greeting(net, monkeypatch, state, standby):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
+    net.reply = Reply(201, {"transport": {"sdp": "answer"}})
+    voice.choose("live", "openai", "")
+    voice.live_session([{"role": "system", "content": "s"}], "", "interview", "offer", state)
+    session = net.calls[0][2]["json"]["session"]
+    assert (session.get("wake_policy") == {"type": "speech"} and session["idle_timeout_s"] == voice.QUIET) if standby else "wake_policy" not in session
+
+
+def test_gemini_does_not_bill_the_whole_call_again_on_every_turn():
+    t = {"provider": "gemini", "url": "https://x/v1beta", "key": "k", "model": "m", "rules": "r" * 40000, "greet": ""}
+    limit = relay.Gemini(t).setup()[0]["setup"]["contextWindowCompression"]
+    assert 10000 < limit["slidingWindow"]["targetTokens"] < limit["triggerTokens"] < 30000  # room for the rules, and an end
+
+
+def test_the_estimate_knows_the_chat_model(net, monkeypatch):
+    def cost(spec):
+        monkeypatch.setattr(voice.models, "assigned", lambda type_: spec)
+        out = voice.brain()
+        return out["brain_cost"], out["brain_free"]
+    assert cost("ollama:qwen") == (0, "local")
+    assert cost("ollama:big-cloud")[1] == ""  # Ollama's cloud models are not on this computer
+    assert cost("gemini:gemini-3.5-flash-lite") == (pytest.approx(0.078), "gemini")
+    assert cost("groq:something-new") == (None, "")
+
+
+@pytest.mark.parametrize("wake", ["sound", "nudge"])
+def test_a_quiet_call_leaves_the_provider_and_comes_back_knowing_what_was_said(wake):
+    import asyncio
+    import threading
+    import time
+
+    import websockets
+    from starlette.applications import Starlette
+    from starlette.testclient import TestClient
+
+    sessions, closed, up, stop = [], threading.Event(), threading.Event(), None
+
+    async def provider(ws):
+        got = []
+        sessions.append(got)
+        try:
+            async for raw in ws:
+                m = json.loads(raw)
+                got.append(m)
+                if m["type"] == "session.update":
+                    await ws.send('{"type": "session.updated"}')
+                    if len(sessions) == 1:
+                        await ws.send('{"type": "conversation.item.input_audio_transcription.completed", "transcript": "I would use a map"}')
+        finally:
+            closed.set()
+
+    def serve():
+        async def main():
+            nonlocal stop
+            stop = asyncio.Event(), asyncio.get_running_loop()
+            async with websockets.serve(provider, "127.0.0.1", 0) as s:
+                serve.port = s.sockets[0].getsockname()[1]
+                up.set()
+                await stop[0].wait()
+        asyncio.run(main())
+
+    thread = threading.Thread(target=serve, daemon=True)
+    thread.start()
+    assert up.wait(5)
+    try:
+        id_ = relay.ticket("server", f"http://127.0.0.1:{serve.port}", "k", "m", "RULES", [], "GREETING")
+        with TestClient(Starlette(routes=relay.routes)).websocket_connect(f"/voice/live?ticket={id_}") as page:
+            assert page.receive_json()["t"] == "ready" and page.receive_json()["text"] == "I would use a map"
+            page.send_json({"sleep": True})
+            assert closed.wait(5) and len(sessions) == 1
+            page.send_json({"note": "editor: class A", "speak": False})
+            time.sleep(0.2)
+            assert len(sessions) == 1  # a note alone does not start the meter
+            page.send_bytes(b"\0\0" * 10) if wake == "sound" else page.send_json({"note": "check in", "speak": True})
+            assert page.receive_json()["t"] == "ready"
+            page.send_bytes(b"\1\1" * 10)
+            for _ in range(50):
+                if sum(m["type"] == "input_audio_buffer.append" for m in sessions[1]) >= (2 if wake == "sound" else 1):
+                    break
+                time.sleep(0.05)
+        first, second = json.dumps(sessions[0]), sessions[1]
+        assert "GREETING" in first and "GREETING" not in json.dumps(second)
+        assert "Candidate: I would use a map" in second[0]["session"]["instructions"] and second[0]["session"]["instructions"].startswith("RULES")
+        assert "editor: class A" in json.dumps(second[1]) and any(m["type"] == "response.create" for m in second) == (wake == "nudge")
+    finally:
+        stop[1].call_soon_threadsafe(stop[0].set)
+        thread.join(5)
