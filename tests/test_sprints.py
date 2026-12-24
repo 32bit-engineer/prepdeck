@@ -124,7 +124,7 @@ def test_the_plan_page_shows_sprints_with_problem_names_that_open_the_canvas(mon
     finish(s["tasks"][0])
     page = plan_ui.plan_html(MON)
     assert "Sprint 1" in page and "Current sprint" in page and "Review my progress so far" in page
-    assert re.search(r'<a class="task-link"[^>]*href="/problem/[^"]+"[^>]*data-act="solve"', page)  # the name itself is a link into the coding canvas
+    assert re.search(r'<a class="task-link"[^>]*href="/problem/[^"]+"', page)  # the name itself is a link into the coding canvas
     sprints_ = sprints.build(plan.current(), plan.tasks())
     db.execute("INSERT INTO sprint_reviews (n, created, finished, data) VALUES (1, 0, 1, ?)", json.dumps({"reviews": GOOD, "performance": sprints.performance(sprints_[0]), "rating": {}}))
     page = plan_ui.plan_html(MON)

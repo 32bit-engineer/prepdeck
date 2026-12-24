@@ -9,6 +9,7 @@ put a new key in front, restart (every saved key is re-encrypted on start), then
 
 SELF_HOST=true switches all of this off: the model keys then come from .env, as on your own machine."""
 
+import json
 import os
 import sys
 import time
@@ -52,6 +53,27 @@ def save(uid: int, provider: str, key: str) -> float:
     added = time.time()
     db.execute("INSERT OR REPLACE INTO llm_keys VALUES (?, ?, ?, ?, ?)", uid, provider, _seal(uid, provider, key), key[-4:], added, shared=True)
     return added
+
+
+CUSTOM = "custom"  # a user's own server: its address, key, extra headers and model names, kept together as one sealed JSON text
+
+
+def save_custom(uid: int, server: dict) -> float:
+    """server: {url, key, headers, models}. Sealed like a key, so the headers (which can hold secrets) are as private as one."""
+    text = json.dumps(server, separators=(",", ":"))
+    if len(text) > 4000:
+        raise APIError("That server's settings are too long.")
+    added = time.time()
+    db.execute("INSERT OR REPLACE INTO llm_keys VALUES (?, ?, ?, ?, ?)", uid, CUSTOM, _seal(uid, CUSTOM, text), (server.get("key") or "····")[-4:], added, shared=True)
+    return added
+
+
+def custom(uid) -> dict:
+    """The saved server, or {} when there is none."""
+    try:
+        return json.loads(get(uid, CUSTOM) or "{}") if uid else {}
+    except ValueError:
+        return {}
 
 
 def remove(uid: int, provider: str, added: float) -> bool:

@@ -9,7 +9,7 @@ from typing import List, Dict, Generator, Optional, Tuple, Any
 
 import httpx
 from openai import OpenAI
-from api import keys, langs, quota
+from api import keys, langs
 from utils.errors import APIError
 
 try:
@@ -67,7 +67,6 @@ def bounded(make):
     """Run a model call (make() returns a generator of text) inside the shared limits: wait a little for a free slot, give the slot
     back however the call ends (done, failed, or the browser went away mid-answer), stop it after LLM_MAX_SECONDS, and turn every
     failure into an APIError with a message the user can act on."""
-    quota.charge()  # raises an APIError, so a caller over its daily limit never reaches the model
     if not LLM_SLOTS.acquire(timeout=LLM_QUEUE_WAIT):
         raise APIError("The model is busy with other requests right now. Wait a moment and try again.")
     started = time.monotonic()
@@ -352,7 +351,11 @@ class LLMManager:
                 kwargs["base_url"] = config.llm.url
             self.client = anthropic.Anthropic(timeout=_timeout(LLM_READ_TIMEOUT, True), max_retries=LLM_RETRIES, **kwargs)
         else:
-            self.client = OpenAI(base_url=config.llm.url, api_key=config.llm.key or "none", timeout=_timeout(LLM_READ_TIMEOUT), max_retries=LLM_RETRIES)
+            extra = {}
+            if getattr(config.llm, "headers", None) is not None:  # a user's own server: only public addresses, no redirects, their headers
+                from api import netguard
+                extra = {"default_headers": config.llm.headers, "http_client": netguard.client(_timeout(LLM_READ_TIMEOUT))}
+            self.client = OpenAI(base_url=config.llm.url, api_key=config.llm.key or "none", timeout=_timeout(LLM_READ_TIMEOUT), max_retries=LLM_RETRIES, **extra)
         self.prompt_manager = PromptManager(prompts)
         self.status = self.test_llm()
         self.streaming = self.status and os.getenv("LLM_STREAM", "1") != "0"

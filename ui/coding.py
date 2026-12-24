@@ -115,7 +115,7 @@ def topic_choices(interview_type: str) -> list:
 
 
 def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, timed: bool, minutes, router: Router,
-                      resume_id=None, count="1", group: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+                      resume_id=None, count="1", group: Optional[Dict[str, Any]] = None, stored: bool = False) -> Dict[str, Any]:
     """Settle what this session is: random picks, a revision or retry of a stored problem, and the model to use.
 
     Anything that opens a stored problem (Retry, Solve, Resume) is practice, except resuming an interview that is still
@@ -130,6 +130,8 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
             interview_type = random.choice(("coding", "lld", "system_design") if bank.count() else ("lld", "system_design"))
         chance = float(db.get_setting("revision_chance", "20")) / 100
         interview_type, difficulty, topic, problem_id = db.resolve(interview_type, difficulty, topic, chance)
+    if stored and problem_id is None and models.has_ai():  # the default: a problem that is already in the bank, not one a model just made up
+        problem_id = stored_problem(interview_type, difficulty, topic)
     if not models.has_ai():  # no key: nothing can grade, so it is practice, on a written question
         practice = True
         if problem_id is None:
@@ -146,7 +148,7 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
         minutes = int(minutes) if timed and not practice else 0
     chat_spec = models.assigned("lld_sim") if minutes and interview_type == "lld" else spec
     ctx = {"type": interview_type, "difficulty": difficulty, "topic": topic, "problem_id": problem_id, "model": spec, "chat_model": chat_spec,
-           "minutes": minutes, "mode": "practice" if practice else "interview", "resume": resume_id if practice or running else None}
+           "minutes": minutes, "mode": "practice" if practice else "interview", "resume": resume_id if practice or running else None, "stored": stored}
     if running:
         # shortcut: what was picked for the later problems is not stored, so they follow this one's type and difficulty; store it if that ever matters
         ctx.update({k: v for k, v in running.items() if k != "minutes"}, choice={"type": interview_type, "difficulty": difficulty, "topic": db.RANDOM})
@@ -189,6 +191,23 @@ def unfinished_html() -> str:
             f'<a class="cta" href="/?resume={rows[0]["id"]}#interview">Continue the interview</a></div>')
 
 
+def stored_problem(interview_type: str, difficulty: str, topic: str):
+    """A stored problem for this pick, one not practised yet when there is one; None for the types only a model can write (resume, concepts, SQL, custom)."""
+    if interview_type not in ("coding", "lld", "system_design"):
+        return None
+    ask = f'Nothing in the problem bank fits {topic or "this pick"}. Pick another topic or difficulty, or tick "Surprise me with a new problem" to have an AI write one.'
+    if interview_type != "coding":
+        try:
+            return design.open_problem(interview_type, topic, difficulty)
+        except ValueError:
+            raise gr.Error(ask, duration=None)
+    seen = {r["bank_slug"] for r in db.query("SELECT bank_slug FROM problems WHERE bank_slug != ''")}
+    found = bank.for_pattern(topic, difficulty, seen, 20) or bank.for_pattern(topic, difficulty, set(), 20)
+    if not found:
+        raise gr.Error(ask, duration=None)
+    return bank.open_problem(random.choice(found)["slug"], topic)
+
+
 def written_problem(interview_type: str, difficulty: str, topic: str) -> int:
     """A problem that needs no model to write it: from the problem bank for coding, from resources/questions.py for design."""
     if interview_type == "coding" and (slug := bank.any_slug(difficulty)):
@@ -224,7 +243,7 @@ def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router
     db.close_attempt(aid)
     group = {k: ctx[k] for k in ("interview_id", "planned", "deadline", "choice")} | {"index": ctx["index"] + 1}
     c = ctx["choice"]
-    return prepare_interview(c["type"], c["difficulty"], c["topic"], None, True, ctx["minutes"], router, group=group)
+    return prepare_interview(c["type"], c["difficulty"], c["topic"], None, True, ctx["minutes"], router, group=group, stored=ctx.get("stored", False))
 
 
 def connect(ctx, router: Router) -> None:
@@ -877,6 +896,14 @@ def get_problem_solving_ui(
                                                  elem_id="difficulty_select", elem_classes=["segmented"])
                     form_head("Topics", "Pick one or several, or type your own")
                     topic_select = gr.Dropdown(show_label=False, container=False, choices=topic_choices(db.RANDOM), value=[db.RANDOM], multiselect=True, allow_custom_value=True, elem_id="topic_select")
+                    ai_written = gr.Checkbox(label="Surprise me with a problem never seen before", value=False, elem_id="ai_written")
+                    gr.HTML("""<details class="more-info"><summary>More info</summary><ul>
+<li>An AI writes a brand-new problem for your topic and difficulty, so you cannot have seen it before.</li>
+<li>Handy for extra practice once you have worked through the problem bank, and it follows your notes closely.</li>
+<li>It uses your chat model, so it counts toward your key's usage.</li>
+<li>Being new, it has not been checked by anyone: the limits can be vague, the expected answer can be wrong, or the statement can be unclear. If something looks off, ask the interviewer.</li>
+<li>Left off, you get a problem from the problem bank, with proven test cases.</li>
+<li>Coding, low-level design and system design only.</li></ul></details>""")
                     with gr.Accordion("Your resume", open=False, elem_id="iv_resume"):
                         resume_file = gr.File(label="PDF, MD or TXT", file_types=[".pdf", ".md", ".txt"], type="filepath", height=110)
                     with gr.Accordion("More options: notes, timed simulation", open=False, elem_id="iv_more"):
@@ -1087,6 +1114,8 @@ def get_problem_solving_ui(
             practice = c.get("mode") == "practice"
             more = c.get("planned", 1) > c.get("index", 1)
             tags = ["Practice"] if practice else [f"Problem {c['index']} of {c['planned']}"] if c.get("planned", 1) > 1 else []
+            if c.get("problem_id") is None and c["type"] in ("coding", "lld", "system_design"):
+                tags.append("AI-written: check it")
             busy = {b: gr.update(interactive=False) for b in needs_attempt}
             return {
                 **busy, msg: gr.update(value="", interactive=False),
@@ -1158,10 +1187,10 @@ def get_problem_solving_ui(
                 raise
             yield ready(*started, key)
 
-        def start_context(type_, difficulty, topic, is_timed, mins, count, resume_path):
+        def start_context(type_, difficulty, topic, is_timed, mins, count, resume_path, ai_written):
             if type_ == "resume" and not load_resume_text(resume_path):
                 raise gr.Error("Attach your resume first: a PDF, MD or TXT file under \"Your resume\".", duration=None)
-            return prepare_interview(type_, difficulty, topic, None, is_timed, mins, router, count=count)
+            return prepare_interview(type_, difficulty, topic, None, is_timed, mins, router, count=count, stored=not ai_written)
 
         def open_stored(message, requirements, key):
             """A stored problem or a saved attempt, from the click to the finished workspace in one event.
@@ -1205,7 +1234,7 @@ def get_problem_solving_ui(
 
         launch(start_btn.click(
             fn=start_context,
-            inputs=[interview_type_select, difficulty_select, topic_select, timed, minutes, count_select, resume_file],
+            inputs=[interview_type_select, difficulty_select, topic_select, timed, minutes, count_select, resume_file, ai_written],
             outputs=[ctx],
         ))
         launch(next_btn.click(
@@ -1324,6 +1353,12 @@ def get_problem_solving_ui(
                 text = "**Grading failed**, so this attempt has no score. Your chat and code are saved in History."
             if c.get("deadline") and time.time() >= c["deadline"] - 1:  # the clock pressed the button, maybe with another page on screen
                 gr.Info('Time is up. Your interview has ended. <a href="#session">See the result</a>', duration=None)
+            if db.get_attempt(c["attempt_id"])["status"] != "finished" and not (c.get("deadline") and time.time() >= c["deadline"]):
+                # grading got no further than an error: the interview is still open (the database says so too), so the page must not say it is over
+                yield {**{b: gr.update(interactive=True) for b in (*needs_attempt, lang_select)}, session_state: "active", deadline: str(c.get("deadline") or ""),
+                       end_btn: gr.update(interactive=True), next_btn: gr.update(interactive=c.get("planned", 1) > c.get("index", 1)),
+                       feedback: text + "\n\n**Your interview is still open.** Sort out the problem above, then press End the interview to grade it again."}
+                return
             score, pid = db.get_attempt(c["attempt_id"])["score"], c["problem_id"]
             # all of it once more: on a busy computer the pieces arrive together, and Gradio then drops some of the earlier ones
             yield {**closed, session_state: "finished", feedback: text, interview_time: (f"### {score:g} out of 5\n\n" if score else "") + get_duration_string(c), msg: gr.update(interactive=False, placeholder="This interview is over."),

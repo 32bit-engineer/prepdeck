@@ -30,10 +30,6 @@ case ",$COMPOSE_PROFILES," in
     site="$(val SITE_ADDRESS)"
     { [ -n "$site" ] && [ "$site" != localhost ]; } || fail "SITE_ADDRESS is not set in ~/$dir/.env. Put the domain name that points at this server there (for HTTPS)."
     [ -f Caddyfile ] || fail "~/$dir/Caddyfile is missing; the workflow copies it. Run the deploy again from the workflow."
-    # A public site with open sign-up must not be able to run up the model bill: insist on a daily limit for the whole site.
-    total="$(val DAILY_MODEL_CALLS_TOTAL)"
-    case "$total" in ''|*[!0-9]*|0) fail "DAILY_MODEL_CALLS_TOTAL must be a number above 0 in ~/$dir/.env (the most model calls the whole site may make per day).";; esac
-    [ -n "$(val DAILY_MODEL_CALLS_PER_USER)" ] || echo "Note: DAILY_MODEL_CALLS_PER_USER is not set, so one account can use the whole daily total." >&2
     [ "$(val COOKIE_SECURE)" = 1 ] || fail "Set COOKIE_SECURE=1 in ~/$dir/.env: the site is served over HTTPS, so the session cookies must be marked Secure."
     [ "$(val TRUSTED_PROXY)" = 1 ] || fail "Set TRUSTED_PROXY=1 in ~/$dir/.env: Caddy is in front of the app, and without it every visitor counts as the same address for the sign-in and sign-up limits."
     ;;

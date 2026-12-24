@@ -1,7 +1,10 @@
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from tests.candidate import complete_interview
 from tests.grader import grade
+import os
 import random
+
+import pytest
 import logging
 from typing import List, Dict, Any, Tuple
 
@@ -38,6 +41,7 @@ def complete_and_grade_interview(interview_type: str, mode: str = "normal") -> D
     return {"interview_type": interview_type, "mode": mode, "score": score}
 
 
+@pytest.mark.skipif(not os.getenv("OPENAI_API_KEY"), reason="a live simulation: candidate and grader run on OpenAI, so it needs OPENAI_API_KEY")
 def test_simulate_interview() -> None:
     """
     Test the complete interview process for various interview types, including edge cases.

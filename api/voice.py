@@ -20,7 +20,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import Route
 
-from api import db, keys, models, quota, users
+from api import db, keys, models, users
 from api.llm import CODE_MARK, NOTES_MARK, SIM_MARK
 from utils.config import ServiceConfig
 from utils.errors import APIError
@@ -193,7 +193,7 @@ def brain() -> dict:
 
 def options() -> dict:
     """Everything the chooser shows this user. Keys are only ever reported as there or not."""
-    out = {"can_save": not keys.self_host() and not users.is_guest(), **brain()}
+    out = {"can_save": not keys.self_host() and not users.is_guest(), "keep": db.get_setting("voice.keep", "0") == "1", **brain()}
     for half in HALVES:
         provider, model = pick(half, fresh=True)
         offers = [{"id": p, "name": name(p), "models": SPEECH[p][half][0], "minute": SPEECH[p][half][1], "idle": IDLE.get(p, 0), "free": p in FREE, "key": bool(key_for(p)), "env": models.CLOUD[p][3]} for p in SPEECH if half in SPEECH[p]]
@@ -257,7 +257,6 @@ def _gemini(made: dict, kind: str) -> list:
 
 def transcribe(audio: bytes, mime: str) -> str:
     provider, url, model, key, kind = _service("listen")
-    quota.charge()
     file = {"file": (f"speech.{AUDIO[mime]}", audio, mime)}
     if provider == "gemini":
         sound = {"type": "audio", "data": base64.b64encode(audio).decode(), "mime_type": mime.replace("audio/mp4", "audio/m4a")}
@@ -276,7 +275,6 @@ def transcribe(audio: bytes, mime: str) -> str:
 
 def speak(text: str) -> tuple:
     provider, url, model, key, kind = _service("speak")
-    quota.charge()
     if provider == "gemini":
         said = {"type": "text", "text": text, "annotations": [{"type": "speech_metadata", "style": STYLE}]}
         made = _send(provider, f"{url}/interactions", key, model, json={"model": model, "input": [{"type": "user_input", "content": [said]}], "response_format": {"type": "audio"},
@@ -310,7 +308,6 @@ def live_session(history: List[Dict[str, str]], work: str, mode: str, sdp: str, 
     system = history[0]["content"]
     if SIM_MARK in system:  # its replies are checked before they are shown, which live speech cannot be
         raise APIError("A timed LLD simulation has no live voice. Use step-by-step voice or text.")
-    quota.charge()
     rules = "\n".join(line for line in system.splitlines() if "#NOTES#" not in line)[:40000] + MANNERS
     said = [(m["role"], t) for m in history[1:][-20:] if (t := visible(m["content"])[:1500])]
     now = f"The candidate's editor right now:\n{work[:6000]}\n\n" if work.strip() else ""

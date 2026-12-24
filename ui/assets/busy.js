@@ -53,7 +53,7 @@
 
   // ---- the pressed control says it is working once its event takes 300 ms, until the event and those that follow from it have ended.
   // A button takes a word or, without one that fits, the bars; a tab or the language menu puts the bars over what it fills.
-  const WORDS = { run: "Running", submit: "Submitting", compile: "Compiling", save: "Saving", share: "Sharing", test: "Testing", delete: "Deleting", remove: "Removing", refresh: "Refreshing", generate: "Working", reset: "Resetting", show: "Loading", follow: "Saving", unfollow: "Saving", create: "Creating", get: "Reading", import: "Importing",
+  const WORDS = { run: "Running", submit: "Submitting", compile: "Compiling", save: "Saving", share: "Sharing", test: "spin", delete: "Deleting", remove: "Removing", refresh: "Refreshing", generate: "Working", reset: "Resetting", show: "Loading", follow: "Saving", unfollow: "Saving", create: "Creating", get: "Reading", import: "Importing",
     draft: "Drafting", review: "Reviewing", update: "Updating", rewrite: "Rewriting", find: "Reading", end: "Ending", change: "Uploading", upload: "Uploading" };
   const PLACES = { lang_select: "#ide_shell", community_tab: "#community_tab" };
   const signs = new Map();  // control -> { n: its running events, on, timer }

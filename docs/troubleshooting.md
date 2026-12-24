@@ -18,7 +18,6 @@ Where to look first: `logs/app.log` when you run without Docker, `docker compose
 | --- | --- |
 | Errors about the model, or "connection refused" on port 11434 | Ollama is not running or the model is not downloaded: `ollama serve`, then `ollama pull <LLM_NAME>`. With an API provider, check the key and that exactly one LLM block is active. |
 | Generating a problem stops with "did not answer in time" | The model did not reply within `LLM_TIMEOUT`. Try again, pick a faster model on the **Models** page, or raise the timeout (see [limits](configuration.md#limits-and-timeouts)). |
-| "You have used your N model requests for today" | The per-account daily limit (`DAILY_MODEL_CALLS_PER_USER`) is used up. It renews at midnight UTC. |
 | The Models page **Test** button says "Not reachable" | The message names the reason: a missing key in `.env`, a model server that is not running, or a name that is not a valid `provider:model`. |
 
 ## Running code
