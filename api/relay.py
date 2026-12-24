@@ -3,6 +3,7 @@
 The page speaks one small language, whatever the provider: audio both ways as raw 16-bit mono at 24 kHz, and JSON for the rest.
   from the page   {"note": text, "speak": bool}  tell the model something, and whether it should answer aloud
                   {"result": text, "id": id}     the answer to a review the model asked for
+                  {"sleep": true}                nobody is talking: leave the provider, who bills silence too, until sound or a note to speak arrives
   to the page     {"t": "ready" | "stop" | "review" | "hear" | "end", ...}
 
 The page joins with a ticket made by api/voice.py: one use, one minute, tied to the user who asked for it. That is also what protects this
@@ -14,7 +15,7 @@ import json
 import logging
 import secrets
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote, urlsplit, urlunsplit
 
 import websockets
@@ -64,7 +65,7 @@ class Realtime:
         else:
             session = {"type": "realtime", "output_modalities": ["audio"], "audio": {
                 "input": {"format": pcm, "turn_detection": turns, "transcription": {"model": "whisper-1"}}, "output": {"format": pcm}}}
-        return [{"type": "session.update", "session": {**session, "instructions": self.t["rules"], "tools": [tool]}}, *self.note(self.t["greet"], True)]
+        return [{"type": "session.update", "session": {**session, "instructions": self.t["rules"], "tools": [tool]}}, *(self.note(self.t["greet"], True) if self.t["greet"] else [])]
 
     def sound(self, pcm: bytes) -> dict:
         return {"type": "input_audio_buffer.append", "audio": base64.b64encode(pcm).decode()}
@@ -105,13 +106,17 @@ class Gemini:
         self.headers = {}
 
     def setup(self) -> List[dict]:
+        rules = len(self.t["rules"]) // 4  # about how many tokens they take
         return [{"setup": {
             "model": f"models/{self.t['model']}",
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice.VOICES["gemini"]}}}},
             "systemInstruction": {"parts": [{"text": self.t["rules"]}]},
             "tools": [{"functionDeclarations": [{"name": "review_work", "description": voice.REVIEW_TOOL}]}],
             "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 900}},
-            "inputAudioTranscription": {}, "outputAudioTranscription": {}, "contextWindowCompression": {"slidingWindow": {}}}}]
+            "inputAudioTranscription": {}, "outputAudioTranscription": {},
+            # Every turn is billed for all the audio still remembered (25 tokens a second), so without a limit a long call costs several times more.
+            # The rules always stay; of the talk, the last 5 minutes or more.
+            "contextWindowCompression": {"triggerTokens": rules + 16000, "slidingWindow": {"targetTokens": rules + 8000}}}}]
 
     def sound(self, pcm: bytes) -> dict:
         return {"realtimeInput": {"audio": {"data": base64.b64encode(pcm).decode(), "mimeType": f"audio/pcm;rate={RATE}"}}}
@@ -126,7 +131,7 @@ class Gemini:
 
     def read(self, m: dict) -> list:
         if "setupComplete" in m:
-            return [*self.note(self.t["greet"], True), {"t": "ready"}]
+            return [*(self.note(self.t["greet"], True) if self.t["greet"] else []), {"t": "ready"}]
         out, said = [], m.get("serverContent") or {}
         if said.get("interrupted"):
             out.append({"t": "stop"})
@@ -140,32 +145,76 @@ class Gemini:
         return out
 
 
-async def _up(page: WebSocket, model, talk) -> None:
+async def _pass(got: dict, model, talk) -> bool:
+    """Hand one message from the page to the model. True: the page asks to pause."""
+    if got.get("bytes"):
+        await model.send(json.dumps(talk.sound(got["bytes"][:RATE * 4])))
+        return False
+    try:
+        m = json.loads(got.get("text") or "")
+        if m.get("sleep"):
+            return True
+        sends = talk.result(str(m["id"]), str(m["result"])[:4000]) if "result" in m else talk.note(str(m["note"])[:6000], bool(m.get("speak")))
+    except (ValueError, KeyError, TypeError, AttributeError):
+        return False
+    for s in sends:
+        await model.send(json.dumps(s))
+    return False
+
+
+async def _up(page: WebSocket, model, talk, ready: asyncio.Event, held: List[dict]) -> bool:
+    """True when the page asked to pause, False when it has gone."""
+    await ready.wait()
+    for got in held:
+        await _pass(got, model, talk)
     while True:
         got = await page.receive()
         if got["type"] == "websocket.disconnect":
-            return
-        if got.get("bytes"):
-            await model.send(json.dumps(talk.sound(got["bytes"][:RATE * 4])))
-            continue
-        try:
-            m = json.loads(got.get("text") or "")
-            sends = talk.result(str(m["id"]), str(m["result"])[:4000]) if "result" in m else talk.note(str(m["note"])[:6000], bool(m.get("speak")))
-        except (ValueError, KeyError, TypeError):
-            continue
-        for s in sends:
-            await model.send(json.dumps(s))
+            return False
+        if await _pass(got, model, talk):
+            return True
 
 
-async def _down(page: WebSocket, model, talk) -> None:
+async def _down(page: WebSocket, model, talk, ready: asyncio.Event, heard: List[list]) -> None:
     async for raw in model:
         for out in talk.read(json.loads(raw)):
             if isinstance(out, bytes):
                 await page.send_bytes(out)
             elif "t" in out:
+                if out["t"] == "ready":
+                    ready.set()
+                elif out["t"] == "hear" and heard and heard[-1][0] == out["role"]:
+                    heard[-1][1] += out["text"]
+                elif out["t"] == "hear":
+                    heard.append([out["role"], out["text"]])
                 await page.send_json(out)
             else:
                 await model.send(json.dumps(out))
+
+
+async def _asleep(page: WebSocket) -> Optional[List[dict]]:
+    """Wait, without a provider, for something that needs one -> the messages to give it first, or None when the page has gone."""
+    notes: List[dict] = []
+    while True:
+        got = await page.receive()
+        if got["type"] == "websocket.disconnect":
+            return None
+        if got.get("bytes"):
+            return [*notes, got]
+        try:
+            m = json.loads(got.get("text") or "")
+            if "note" in m:
+                notes = [*notes[-5:], got]
+                if m.get("speak"):
+                    return notes
+        except (ValueError, TypeError, AttributeError):
+            continue
+
+
+def _again(rules: str, heard: List[list]) -> str:
+    """The rules for a model that takes over after a pause, with what was said on this call."""
+    said = "\n".join(f"{'Candidate' if role == 'user' else 'You'}: {text.strip()[:1500]}" for role, text in heard[-40:])
+    return f"{rules}\n\nEARLIER ON THIS CALL\n{said}\n\nThe candidate worked quietly for a while. Do not greet them again: answer what they say now and carry on from there."
 
 
 async def live(page: WebSocket) -> None:
@@ -179,22 +228,29 @@ async def live(page: WebSocket) -> None:
     try:
         if before:
             await before.close(4409)
-        talk = (Gemini if t["provider"] == "gemini" else Realtime)(t)
-        async with websockets.connect(talk.url, additional_headers=talk.headers, max_size=2 ** 23, open_timeout=15) as model:
-            for s in talk.setup():
-                await model.send(json.dumps(s))
-            jobs = [asyncio.create_task(f(page, model, talk)) for f in (_up, _down)]
-            try:
-                await asyncio.wait(jobs, timeout=LONGEST, return_when=asyncio.FIRST_COMPLETED)
-            finally:
-                for j in jobs:
-                    j.cancel()
-                results = await asyncio.gather(*jobs, return_exceptions=True)
-            if model.close_code in (1007, 1008):  # how Gemini turns down a key, a model or a setup it does not like
-                why = voice.refusal(t["provider"], 400)
-            for e in results:
-                if isinstance(e, Exception) and not isinstance(e, (websockets.ConnectionClosed, WebSocketDisconnect, RuntimeError)):
-                    logging.warning("live voice (%s) stopped: %s", t["provider"], type(e).__name__)
+        rules, heard, held, until = t["rules"], [], [], time.time() + LONGEST
+        while held is not None:
+            talk, ready, slept = (Gemini if t["provider"] == "gemini" else Realtime)(t), asyncio.Event(), False
+            async with websockets.connect(talk.url, additional_headers=talk.headers, max_size=2 ** 23, open_timeout=15) as model:
+                for s in talk.setup():
+                    await model.send(json.dumps(s))
+                jobs = [asyncio.create_task(_up(page, model, talk, ready, held)), asyncio.create_task(_down(page, model, talk, ready, heard))]
+                try:
+                    await asyncio.wait(jobs, timeout=max(0, until - time.time()), return_when=asyncio.FIRST_COMPLETED)
+                finally:
+                    for j in jobs:
+                        j.cancel()
+                    results = await asyncio.gather(*jobs, return_exceptions=True)
+                if model.close_code in (1007, 1008):  # how Gemini turns down a key, a model or a setup it does not like
+                    why = voice.refusal(t["provider"], 400)
+                for e in results:
+                    if isinstance(e, Exception) and not isinstance(e, (websockets.ConnectionClosed, WebSocketDisconnect, RuntimeError)):
+                        logging.warning("live voice (%s) stopped: %s", t["provider"], type(e).__name__)
+                slept = results[0] is True
+            if not slept:
+                break
+            held = await asyncio.wait_for(_asleep(page), max(0, until - time.time()))
+            t = {**t, "rules": _again(rules, heard), "greet": ""}
     except websockets.InvalidStatus as e:
         why = voice.refusal(t["provider"], e.response.status_code, t["key"], t["model"])
     except (OSError, asyncio.TimeoutError, websockets.WebSocketException, RuntimeError) as e:  # never the text: the address can hold the key

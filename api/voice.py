@@ -34,10 +34,18 @@ BROWSER, SERVER, OWN = "browser", "server", "own"  # OWN: a speech server the pa
 # Prices and model names from the providers' own pages, December 2026; they are used for the estimates on screen and nothing else.
 SPEECH = {
     "openai": {"live": (["gpt-live-1.2"], 0.05), "listen": (["gpt-transcribe"], 0.0045), "speak": (["gpt-4o-mini-tts"], 0.015)},
-    "gemini": {"live": (["gemini-live-1"], 0.023), "listen": (["gemini-transcribe-1"], 0.0032), "speak": (["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"], 0.018)},
+    "gemini": {"live": (["gemini-live-1"], 0.035), "listen": (["gemini-transcribe-1"], 0.0032), "speak": (["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"], 0.018)},
     "xai": {"live": (["grok-voice-latest"], 0.08), "listen": (["grok-voice-transcribe-2.0"], 0.0017), "speak": (["grok-tts"], 0.0135)},
     "groq": {"listen": (["whisper-large-v3-turbo", "whisper-large-v3"], 0.0007), "speak": (["canopylabs/orpheus-v1-english"], 0.02)},
 }
+# Gemini's live price includes the earlier audio it bills again on every turn (see relay.Gemini).
+IDLE = {"openai": 0.02}  # dollars a minute while nobody talks; the others are disconnected then and cost nothing
+FREE = ("gemini",)  # has a free tier for everything used here, on a key without billing
+# chat model -> dollars per million tokens (in, out), from the providers' pages, December 2026. For the estimates on screen only.
+CHAT = {"gpt-6.1-terra": (1, 5), "gpt-6-luna": (0.1, 0.5), "gpt-6.2-sol": (2, 10), "claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.1, 0.5), "claude-opus-5-5": (4, 20),
+        "gemini-3.5-flash-lite": (0.3, 2.5), "gemini-3.8-flash": (1.5, 7.5), "grok-4.7": (2, 6), "grok-4.3": (1.25, 2.5)}
+TURNS, TOKENS_IN, TOKENS_OUT = 40, 4000, 300  # a 45 minute step-by-step interview: its turns, and what one turn sends and gets back
+QUIET = 20  # seconds without a word before a live session is paused; voice.js has the same number
 VOICES = {"openai": "alloy", "gemini": "Kore", "xai": "eve", "groq": "troy"}
 SHORT = {"groq": 190}  # its text-to-speech takes 200 characters at a time
 LISTS = ("openai", "groq")  # their /models names the speech models too, so a key that may not use one is noticed before the call
@@ -83,6 +91,8 @@ REVIEW_TOOL = ("Reads all of the candidate's current code or design, runs their 
 GREET = {
     "interview": "Greet the candidate now in one sentence as their interviewer for this session, then ask them to take a moment with the problem and tell you in their own words what it asks for. Then stop and listen.",
     "practice": "Greet the learner now in one sentence as their teacher for this problem, and ask what they have understood or tried so far. Then stop and listen.",
+    "sleep": "The candidate is working quietly. Say nothing now and do not greet them again. When they speak, answer what they say and carry on from where the conversation stopped.",
+    "nudge": "The candidate has been silent and has not typed for a while. Check in now with one short, courteous sentence, then wait.",
     "again": "You were cut off and are back on the call. Say so in a few words and pick up where the conversation stopped.",
 }
 
@@ -171,16 +181,26 @@ def pick(half: str, fresh: bool = False) -> tuple:
     return BROWSER, ""
 
 
+def brain() -> dict:
+    """The chat model behind the voice: its name, about what it costs for one step-by-step interview (None: unknown), and why it may be free."""
+    spec = models.assigned("coding")
+    provider, _, model = spec.partition(":")
+    if provider in models.LOCAL and not model.endswith("cloud"):
+        return {"brain": models.label(spec), "brain_cost": 0, "brain_free": "local"}
+    price = CHAT.get(os.getenv("LLM_NAME", "") if spec == models.ENV_DEFAULT else model.split("/")[-1])
+    return {"brain": models.label(spec), "brain_cost": price and TURNS * (TOKENS_IN * price[0] + TOKENS_OUT * price[1]) / 1e6, "brain_free": provider if provider in FREE else ""}
+
+
 def options() -> dict:
     """Everything the chooser shows this user. Keys are only ever reported as there or not."""
-    out = {"can_save": not keys.self_host() and not users.is_guest(), "brain": models.label(models.assigned("coding"))}
+    out = {"can_save": not keys.self_host() and not users.is_guest(), **brain()}
     for half in HALVES:
         provider, model = pick(half, fresh=True)
-        offers = [{"id": p, "name": name(p), "models": SPEECH[p][half][0], "minute": SPEECH[p][half][1], "key": bool(key_for(p)), "env": models.CLOUD[p][3]} for p in SPEECH if half in SPEECH[p]]
+        offers = [{"id": p, "name": name(p), "models": SPEECH[p][half][0], "minute": SPEECH[p][half][1], "idle": IDLE.get(p, 0), "free": p in FREE, "key": bool(key_for(p)), "env": models.CLOUD[p][3]} for p in SPEECH if half in SPEECH[p]]
         if server(half):
-            offers.insert(0, {"id": SERVER, "name": name(SERVER), "models": [server(half)[1]], "minute": 0, "key": True})
+            offers.insert(0, {"id": SERVER, "name": name(SERVER), "models": [server(half)[1]], "minute": 0, "free": True, "key": True})
         if half != "live":
-            offers += [{"id": OWN, "name": name(OWN), "models": [], "minute": 0, "key": True}, {"id": BROWSER, "name": name(BROWSER), "models": [], "minute": 0, "key": True}]
+            offers += [{"id": OWN, "name": name(OWN), "models": [], "minute": 0, "free": True, "key": True}, {"id": BROWSER, "name": name(BROWSER), "models": [], "minute": 0, "free": True, "key": True}]
         out[half] = {"provider": provider, "model": model, "no": problem(half, provider, model, fresh=True), "limit": SHORT.get(provider, 1000), "offers": offers}
     return out
 
@@ -278,8 +298,9 @@ def speak(text: str) -> tuple:
     return r.content, kind if kind.startswith("audio/") else "audio/mpeg"
 
 
-def live_session(history: List[Dict[str, str]], work: str, mode: str, sdp: str) -> dict:
-    """Open a live session for this interview: {"sdp"} answers the browser's WebRTC offer, {"ticket"} lets it join the relay once."""
+def live_session(history: List[Dict[str, str]], work: str, mode: str, sdp: str, state: str = "") -> dict:
+    """Open a live session for this interview: {"sdp"} answers the browser's WebRTC offer, {"ticket"} lets it join the relay once.
+    state: "sleep" opens it on standby, which is cheaper and ends when the candidate speaks; "nudge" opens it with a check-in after a long silence."""
     from api import relay
 
     provider, model = pick("live")
@@ -293,7 +314,7 @@ def live_session(history: List[Dict[str, str]], work: str, mode: str, sdp: str) 
     rules = "\n".join(line for line in system.splitlines() if "#NOTES#" not in line)[:40000] + MANNERS
     said = [(m["role"], t) for m in history[1:][-20:] if (t := visible(m["content"])[:1500])]
     now = f"The candidate's editor right now:\n{work[:6000]}\n\n" if work.strip() else ""
-    greet = now + GREET["again" if said else mode]
+    greet = now + GREET[state if state in ("sleep", "nudge") else "again" if said else mode]
     if provider != "openai" or not model.startswith("gpt-live"):
         url, model, key, _ = server("live") if provider == SERVER else (base(provider), model, key_for(provider), "")
         return {"ticket": relay.ticket(provider, url, key, model, rules, said, greet)}
@@ -302,6 +323,8 @@ def live_session(history: List[Dict[str, str]], work: str, mode: str, sdp: str) 
     session = {"model": model, "instructions": rules + DELEGATE, "input": talk,
                "audio": {"output": {"voice": os.getenv("LIVE_VOICE") or "marin"}}, "speech_eagerness": "low",  # candidates pause to think
                "delegation": {"type": "client"}}
+    if state == "sleep":  # not from the start: on standby it would wait for the candidate instead of greeting them
+        session |= {"wake_policy": {"type": "speech"}, "idle_timeout_s": QUIET}
     made = _send(provider, f"{base(provider)}/live/sessions", key_for(provider), model, json={"session": session, "transport": {"type": "webrtc", "sdp": sdp}}).json()
     return {"sdp": made["transport"]["sdp"]}
 

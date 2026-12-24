@@ -7,7 +7,7 @@ Solve problems in an in-browser editor with hidden tests, design systems with a 
 ![A voice interview: the interviewer asks about the approach while the candidate writes the solution](docs/images/interview.gif)
 
 - **Interviews, not only problems.** DSA, LLD, HLD, resume deep-dives, backend concepts and SQL, with a scored debrief at the end.
-- **Talk, do not type.** Speak with the interviewer or the AI teacher while you code. Choose a live speech model (OpenAI, Gemini, Grok or your own server), or a cheaper step-by-step voice that works with any chat model, and see the cost before you start.
+- **Talk, do not type.** Speak with the interviewer or the AI teacher while you code. Choose Free (your browser's voice and a free Gemini key or local model), Budget (a speech service with any chat model) or Premium (a live speech model from OpenAI, Gemini, Grok or your own server), and see the cost before you start.
 - **Your model, your data.** [Ollama](https://ollama.com) on your own machine, or your own key for OpenAI, Anthropic, Google Gemini, OpenRouter, Groq or DeepSeek.
 - **Practice with a teacher, or be interviewed.** Practice problems come with an optional AI teacher that explains the approach and why; interviews are graded and the interviewer never hands you the answer.
 - **Useful without AI.** Coding, LLD and HLD problems open, run and save with no key at all.
