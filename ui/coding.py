@@ -1855,9 +1855,10 @@ def get_problem_solving_ui(
                 return
             whole = db.query("SELECT score FROM interviews WHERE id = ?", c.get("interview_id") or -1)  # of all its problems; the attempt has the one of the last
             score, pid = (whole or [db.get_attempt(c["attempt_id"])])[0]["score"], c["problem_id"]
+            built = debrief.rounds(c["interview_id"]).get("build") if c["type"] == "ade" and ade.round_of(c) == "review" else None  # a review has nothing to practise, the codebase has
             # all of it once more: on a busy computer the pieces arrive together, and Gradio then drops some of the earlier ones
             yield {**closed, session_state: "finished", feedback: text, interview_time: f'<p class="score">{f"{five(score)}<b>{score:g} out of 5</b>" if score else ""}<span>{get_duration_string(c)}</span></p>', msg: gr.update(interactive=False, placeholder="This interview is over."),
-                   feedback_next: f'<div class="page page-acts"><a class="primary" href="#interview">New interview</a><a class="secondary" href="/problem/{pid}">Practice this problem</a><a class="quiet" href="#history/{pid}">See it in History</a></div>'}
+                   feedback_next: f'<div class="page page-acts"><a class="primary" href="#interview">New interview</a><a class="secondary" href="/problem/{built["problem_id"] if built else pid}">Practice this problem</a><a class="quiet" href="#history/{pid}">See it in History</a></div>'}
 
         end_btn.click(fn=grade, inputs=[description, code, previous_code, chat_history, chat, ctx, diagram_xml], show_progress="hidden",
                       outputs=[session_state, chat, deadline, feedback_acc, feedback, feedback_next, interview_time, next_btn, end_btn, lang_select, *needs_attempt])
