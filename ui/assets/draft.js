@@ -12,8 +12,8 @@ const drafts = {
   },
   // the kept code goes back only into its own attempt and language, and only over something this tab had before it: anything else is newer
   wins: (kept, now) => !!kept?.code.trim() && kept.attempt === now.attempt && kept.lang === now.lang && kept.code !== now.code && !!kept.seen?.includes(drafts.hash(now.code)),
-  // the unsent message to put back after a reload: only in its own attempt, and never over something already typed
-  message: (kept, now) => (kept && kept.attempt === now.attempt && !now.text.trim() ? kept.text : ""),
+  // the unsent message to put back after a reload: only in its own attempt and on its own side of the introduction, and never over something already typed
+  message: (kept, now) => (kept && kept.attempt === now.attempt && !kept.intro === !now.intro && !now.text.trim() ? kept.text : ""),
 };
 if (typeof module !== "undefined") module.exports = drafts;
 else (() => {
@@ -42,15 +42,17 @@ else (() => {
   }, 250);
   let unsent = JSON.parse(sessionStorage.getItem(MESSAGE) || "null"), fresh = true;
   setInterval(() => {
-    const box = document.querySelector("#msg textarea"), now = { attempt: val("attempt_ref"), text: box?.value || "" };
+    const intro = !!val("intro_state"), box = document.querySelector(intro ? "#intro_answer" : "#msg textarea");  // the introduction has a field of its own (intro.js)
+    const now = { attempt: val("attempt_ref"), intro, text: box?.value || "" };
     if (!box || box.disabled || !now.attempt || val("session_state") !== "active") return;
     const back = fresh && drafts.message(unsent, now);
-    fresh = false;
-    if (back) {
-      box.value = now.text = back;
+    if (back) {  // and look again: the page empties the field once more while it is still loading
+      box.value = back;
       box.dispatchEvent(new Event("input", { bubbles: true }));
+      return;
     }
-    if (unsent?.attempt === now.attempt && unsent.text === now.text) return;
+    fresh = false;
+    if (unsent?.attempt === now.attempt && !unsent.intro === !intro && unsent.text === now.text) return;
     unsent = now;
     now.text ? sessionStorage.setItem(MESSAGE, JSON.stringify(now)) : sessionStorage.removeItem(MESSAGE);
   }, 250);
