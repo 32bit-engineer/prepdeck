@@ -68,6 +68,12 @@ CREATE TABLE IF NOT EXISTS saved (
     id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, key TEXT NOT NULL, title TEXT NOT NULL, url TEXT NOT NULL DEFAULT '',
     created REAL NOT NULL, page BLOB, UNIQUE(kind, key));
 CREATE TABLE IF NOT EXISTS learn_pages (key TEXT PRIMARY KEY, page BLOB NOT NULL);
+-- api/vectors.py: what a piece of text means to one embedding model. hash: of the text, so a changed text is embedded again
+-- api/memory.py: what a graded debrief said they got wrong, in the account's own file. Never shared
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, kind TEXT NOT NULL, topic TEXT NOT NULL, attempt_id INTEGER NOT NULL, text TEXT NOT NULL,
+    UNIQUE (attempt_id, text));
+CREATE TABLE IF NOT EXISTS vectors (kind TEXT NOT NULL, ref TEXT NOT NULL, model TEXT NOT NULL, hash TEXT NOT NULL, vec BLOB NOT NULL, PRIMARY KEY (kind, ref, model));
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- accounts: only the shared database (data/interviews.db) uses these three
 CREATE TABLE IF NOT EXISTS users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT NOT NULL UNIQUE, pw_hash TEXT NOT NULL, verified INTEGER NOT NULL DEFAULT 0, created REAL NOT NULL);
@@ -123,7 +129,7 @@ CREATE INDEX IF NOT EXISTS idx_feed_kind_rank ON feed_items(kind, rank);
 
 # What everybody uses together, only ever in the shared place. Any other table is an account's own.
 SHARED_TABLES = ("users", "refresh_tokens", "otps", "old_usernames", "follows", "profile_views", "community_solutions", "community_images",
-                 "bank_solutions", "feed_items", "feed_seen", "feed_pages", "learn_pages", "llm_usage", "llm_keys", "grading_jobs")
+                 "bank_solutions", "feed_items", "feed_seen", "feed_pages", "learn_pages", "vectors", "llm_usage", "llm_keys", "grading_jobs")
 
 OLD_ID, NEW_ID = "id INTEGER PRIMARY KEY,", "id INTEGER PRIMARY KEY AUTOINCREMENT,"
 

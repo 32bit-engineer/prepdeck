@@ -242,6 +242,8 @@ def get_models_ui(router: Router) -> None:
                         gr.Markdown("#### Tools")
                         agentic = gr.Checkbox(label="Interviewer can use tools", info="It runs your tests, reads your verdicts, checks the clock and keeps notes before it replies. Cloud models only; local models keep the plain chat.", elem_id="agentic")
                         agentic.input(lambda v: db.set_setting("agent.enabled", "1" if v else "0"), inputs=[agentic])
+                        remembers = gr.Checkbox(label="Interviewer remembers what you missed", info="Mistakes from your graded interviews are told to the interviewer next time, on the same topic, so it knows what to probe. They never change your grade. Delete them from Profile, Reset.", elem_id="remembers")
+                        remembers.input(lambda v: db.set_setting("memory.on", "1" if v else "0"), inputs=[remembers])
                     with gr.Group(elem_classes=["settings-card"]):
                         gr.Markdown("#### Voice")
                         keep = gr.Checkbox(label="Start voice without asking", info="Talk uses your last voice choice straight away, so stopping the call by mistake costs nothing to undo.", elem_id="voice_keep")
@@ -286,10 +288,10 @@ def get_models_ui(router: Router) -> None:
                                            info=f"{len(specs) - len(off_here)} of {len(specs)} on" + ("" if off_here else ". Type to search the list.")))
                 uid = users.current.get()
                 extras = [*lists, gr.update(visible=not any(u["visible"] for u in lists)), server_note(uid), gr.update(interactive=bool(uid and keys.custom(uid).get("url"))), tiles()]
-            return out + [float(db.get_setting("revision_chance", "20")), db.get_setting("agent.enabled", "1") == "1", db.get_setting("voice.keep", "0") == "1",
+            return out + [float(db.get_setting("revision_chance", "20")), db.get_setting("agent.enabled", "1") == "1", db.get_setting("memory.on", "1") == "1", db.get_setting("voice.keep", "0") == "1",
                           gr.update(choices=with_current(shared()), value=shared())] + extras
 
-        view = dropdowns + [chance, agentic, keep, every] + ([*hide.values(), no_models, server_status, server_remove, provider] if own_keys else [])
+        view = dropdowns + [chance, agentic, remembers, keep, every] + ([*hide.values(), no_models, server_status, server_remove, provider] if own_keys else [])
         tab.select(lambda: (*load(), "", box(True)), outputs=[*view, failed, body])
         if own_keys:  # nothing works without a key, so that side comes first until there is one
             tab.select(lambda: gr.update() if models.my_providers() else "Connections", outputs=[side], show_progress="hidden")

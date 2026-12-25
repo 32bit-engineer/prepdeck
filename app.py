@@ -14,7 +14,7 @@ from api.models import Router
 from utils.config import Config
 from utils.errors import hook_failures
 from resources.prompts import prompts
-from api import auth, bank, db, game, integrity, jobs, keys, lists, migrate, relay, sheet, voice
+from api import auth, bank, search, db, game, integrity, jobs, keys, lists, migrate, relay, sheet, voice
 from ui.admin import get_admin_ui
 from ui.achievements import get_achievements_ui
 from ui.coding import get_problem_solving_ui, grade_stored
@@ -112,6 +112,7 @@ def main():
     llm = load_model()
     auth.ensure_admin()  # ADMIN_EMAIL and ADMIN_PASSWORD in .env
     bank.ensure_async()  # first run: download and build the problem bank in the background
+    search.index_in_background()  # embeds the problems for search by meaning, if an embedding model is set up; words answer until then
     demo = create_interface(llm)
     jobs.start(partial(grade_stored, router=Router(llm)))  # grades that a restart cut off
 
