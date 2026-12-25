@@ -53,6 +53,7 @@ FREE = ("gemini",)  # has a free tier for everything used here, on a key without
 CHAT = {"gpt-6.1-terra": (1, 5), "gpt-6-luna": (0.1, 0.5), "gpt-6.2-sol": (2, 10), "claude-sonnet-5-6": (2, 10), "claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.1, 0.5), "claude-opus-5-6": (4, 20), "claude-opus-5-5": (4, 20),
         "gemini-3.5-flash-lite": (0.3, 2.5), "gemini-3.8-flash": (1.5, 7.5), "grok-4.7": (2, 6), "grok-4.3": (1.25, 2.5)}
 TURNS, TOKENS_IN, TOKENS_OUT = 40, 4000, 300  # a 45 minute step-by-step interview: its turns, and what one turn sends and gets back
+THINKING = 2000  # the same for Gemini, which takes a pause after "and then, um" for the end
 PATIENCE = 1200  # milliseconds of silence that end a turn on a live service that cannot tell a finished sentence from a pause to think
 QUIET = 20  # seconds without a word before a live session is paused; voice.js has the same number
 VOICES = {"openai": "marin", "gemini": "Kore", "xai": "eve", "groq": "troy"}
@@ -192,6 +193,13 @@ def offered(provider: str, half: str, key: str) -> list:
     return ours + more
 
 
+def _first(provider: str, half: str) -> str:
+    """The first suggested model that this key may use, or simply the first."""
+    key = key_for(provider)
+    names = offered(provider, half, key)
+    return next((m for m in names if key and may_use(provider, key, m)), names[0])
+
+
 def problem(half: str, provider: str, model: str, fresh: bool = False) -> str:
     """Why this choice cannot be used, or ""."""
     if provider in (BROWSER, OWN):
@@ -215,10 +223,10 @@ def pick(half: str, fresh: bool = False) -> tuple:
         return SERVER, server(half)[1]
     chat = models.assigned("coding").partition(":")[0]
     order = sorted((p for p in SPEECH if half in SPEECH[p]), key=lambda p: p != chat)
-    ready = next((p for p in order if not problem(half, p, SPEECH[p][half][0][0], fresh)), None)
+    ready = next((p for p in order if not problem(half, p, _first(p, half), fresh)), None)
     if ready or half == "live":
         ready = ready or next((p for p in order if key_for(p)), order[0])
-        return ready, current(SPEECH[ready][half][0][0])
+        return ready, _first(ready, half)
     if mute(chat):  # Talk stays closed until the user gives it someone who can speak: offer the one with a free plan first
         return FREE[0], SPEECH[FREE[0]][half][0][0]
     return BROWSER, ""
@@ -259,7 +267,7 @@ def choose(half: str, provider: str, model: str) -> None:
     if half not in HALVES or not known or not re.fullmatch(r"[\w./:@-]{0,120}", model):
         raise APIError("That is not a voice this app can use.")
     if provider in SPEECH:
-        model = model or SPEECH[provider][half][0][0]
+        model = model or _first(provider, half)
     db.set_setting(f"voice.{half}", f"{provider}:{model}")
 
 
@@ -315,7 +323,13 @@ def _gemini(made: dict, kind: str) -> list:
     return [c for step in made.get("steps") or [] if step.get("type") == "model_output" for c in step.get("content") or [] if c.get("type") == kind]
 
 
+SOUND = {"audio/webm": (0, b"\x1a\x45\xdf\xa3"), "audio/mp4": (4, b"ftyp"), "audio/ogg": (0, b"OggS"), "audio/wav": (0, b"RIFF")}  # how a recording of this kind begins
+
+
 def transcribe(audio: bytes, mime: str) -> str:
+    at, start = SOUND[mime]
+    if not audio.startswith(start, at):  # empty or broken: a service would answer as if the key or the model were wrong
+        return ""
     provider, url, model, key, kind = _service("listen")
     file = {"file": (f"speech.{AUDIO[mime]}", audio, mime)}
     if provider == "gemini":

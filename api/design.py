@@ -11,15 +11,17 @@ BAR = 4  # a review score out of 5 that counts a design as done
 SCORE = re.compile(r"\n*\s*SCORE:\s*([1-5])\s*/\s*5\s*$", re.I)
 
 
-def open_problem(kind: str, topic: str, difficulty: str = "Medium") -> int:
-    """The id of this design question in the user's own history, created on first use."""
+def open_problem(kind: str, topic: str, difficulty: str = "") -> int:
+    """The id of this design question in the user's own history, created on first use. It takes the difficulty that was asked for last."""
     text = questions.statement(kind, topic)
     if not text:
         raise ValueError("That design question does not exist.")
     starter = langs.fallback_starter("java", "lld") if kind == "lld" else ""
     with db.transaction():
-        old = db.query("SELECT id FROM problems WHERE type = ? AND statement = ?", kind, text)
-        return old[0]["id"] if old else db.add_problem(kind, topic, difficulty, text, starter, models.ENV_DEFAULT)
+        old = db.query("SELECT id, difficulty FROM problems WHERE type = ? AND statement = ?", kind, text)
+        if old and difficulty and difficulty != old[0]["difficulty"]:
+            db.execute("UPDATE problems SET difficulty = ? WHERE id = ?", difficulty, old[0]["id"])
+        return old[0]["id"] if old else db.add_problem(kind, topic, difficulty or "Medium", text, starter, models.ENV_DEFAULT)
 
 
 def done() -> set:

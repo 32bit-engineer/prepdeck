@@ -200,12 +200,12 @@ Leave out a row when that part has nothing to grade. How to mark:
 @ASSISTANT@
 - The review has no mark of its own. What they explain there counts for the parts above: a good reason raises a mark, and not being able to explain code they handed in lowers it.
 Do not give a mark for the feature or an overall score: the platform computes both.
-Then these sections, each with a ### heading:
-### Summary: two or three sentences: what they are ready for, and what holds them back.
-### Warmup: the best answer and the weakest one, and what a strong answer for this role and level would have touched.
-### The ticket: which open questions they noticed and decided, and which they missed and what that would cost in production.
-### Working with the assistant: what they did well and what to change, each with the moment it is about.
-### Do this next: three specific things to practise, most useful first, each with one exercise they can do this week.
+Then five sections with exactly these headings, each alone on its line: "### Summary", "### Warmup", "### The ticket", "### Working with the assistant", "### Do this next". Under them, without repeating these instructions:
+- Summary: two or three sentences: what they are ready for, and what holds them back.
+- Warmup: the best answer and the weakest one, and what a strong answer for this role and level would have touched.
+- The ticket: which open questions they noticed and decided, and which they missed and what that would cost in production.
+- Working with the assistant: what they did well and what to change, each with the moment it is about.
+- Do this next: three specific things to practise, most useful first, each with one exercise they can do this week.
 Never provide the solution or code for the feature: they may try this ticket again. No emojis.""",
     # ---------------- CUSTOM ----------------
     "custom_problem_generation_prompt": gen(180, "Follow the topic and additional requirements exactly."),
