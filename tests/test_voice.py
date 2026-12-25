@@ -301,6 +301,22 @@ def test_a_fast_model_does_not_redraw_the_chat_for_every_token(monkeypatch):
     assert not any(o["done"] for o in out[:-1])
 
 
+def test_a_reply_that_breaks_off_still_reaches_the_page_and_the_voice(monkeypatch):
+    """Its mark comes right behind the last word, inside the tenth of a second in which nothing is sent."""
+    from ui import voice as ui_voice
+    monkeypatch.setattr(ui_voice.time, "monotonic", lambda: 1.0)
+    def events():
+        for text in ("Use a", "Use a set", "Use a set\n\n*(This answer broke off here.)*"):
+            yield [], [["hi", None], [None, text]], ""
+        raise APIError("The model's answer broke off. Try again.")
+    out = []
+    with pytest.raises(APIError):
+        for step in ui_voice.spoken(events()):
+            out.append(step)
+    assert "broke off here" in out[-1][1][-1][1]
+    assert "broke off here" in json.loads(out[-1][-1])["text"] and json.loads(out[-1][-1])["done"]  # or a voice call waits for the rest for ever
+
+
 def test_the_spoken_reply_never_contains_the_notes_and_ends_once():
     from ui.voice import spoken
     display = [[None, "Welcome"], ["my idea", None]]
