@@ -366,19 +366,42 @@ def refusal(ctx) -> str:
     return f"{ctx['attempt_id']} newer" if db.is_open(ctx["attempt_id"]) else str(ctx["attempt_id"])
 
 
+def time_is_up(ctx) -> bool:
+    return bool(ctx.get("deadline")) and time.time() > ctx["deadline"] - 1  # the page's clock presses the button up to half a second early
+
+
+def out_of_date(ctx, why: str) -> str:
+    """What a page says that may not end the interview, because another browser went on with it. When the time is up that browser may be closed,
+    or out of date itself (one has the newer chat, the other the newer code), so what is stored is graded if nobody has ended it in a moment."""
+    if not time_is_up(ctx):
+        return why
+    jobs.book(ctx["attempt_id"], time.time() + ELSEWHERE)
+    return "**Time is up.** You went on with this interview in another browser, so the newest chat and code saved there are graded. The result will be in History in a minute or two."
+
+
+ELSEWHERE = 6  # seconds the browser with the newest work has to end a round itself, once the time is up
+
+
 def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router) -> Dict[str, Any]:
     """Leave the current problem of a multi-problem interview (everything on it is saved) and settle the next one."""
     if not ctx.get("interview_id") or ctx.get("index", 1) >= ctx.get("planned", 1):
         raise gr.Error("This was the last problem. Use End the interview to get your verdict.", duration=None)
     aid = ctx["attempt_id"]
     code = with_diagram(code, diagram)
-    with db.transaction():
-        if not save_chat(ctx, chat_history):
-            raise gr.Error(OLD_CHAT, duration=None)
-        if code != previous_code and code.strip():
-            db.add_submission(aid, code)
-        if not save_code(ctx, code) and db.is_open(aid):
-            raise gr.Error(OLD_CODE, duration=None)
+    try:
+        with db.transaction():
+            if not save_chat(ctx, chat_history):
+                raise gr.Error(OLD_CHAT, duration=None)
+            if code != previous_code and code.strip():
+                db.add_submission(aid, code)
+            if not save_code(ctx, code) and db.is_open(aid):
+                raise gr.Error(OLD_CODE, duration=None)
+    except gr.Error:
+        if not time_is_up(ctx):
+            raise
+        time.sleep(ELSEWHERE)
+        if not db.is_open(aid):
+            raise  # the other browser went on; if not, this one does, with what is stored (see out_of_date)
     if ctx["type"] == "ade":
         return prepare_review(ctx) if ade.round_of(ctx) == "build" else prepare_build(ctx)
     # begin_attempt closes this problem once the next one is there: until then a reload or a model that fails comes back to it
@@ -920,7 +943,8 @@ def hand_in(code, previous_code, chat_history, ctx) -> None:
 def grade_stored(attempt_id: int, router: Router) -> None:
     """Grade an interview that has ended from what is stored of it: its page is gone, or was never told how it went (api/jobs.py). Raises when that does not work."""
     a = db.get_attempt(attempt_id)
-    if a and a["ended_at"] is None and db.time_up(attempt_id):  # a review that was walked away from: see book_review
+    late = bool(a) and a["ended_at"] is None and db.time_up(attempt_id)  # nobody pressed End: see book_review and out_of_date
+    if late:
         a = db.get_attempt(attempt_id)
     if not a or a["mode"] != "interview" or a["ended_at"] is None or a["feedback"] is not None:  # deleted, taken up again, or graded just before the app stopped
         return
@@ -931,6 +955,9 @@ def grade_stored(attempt_id: int, router: Router) -> None:
         about = ade.kept(a["id"])
         ctx.update(ade=about, minutes=ade.minutes(about, ade.round_of(ctx)))
     history = [{"role": "system", "content": ""}, *db.query("SELECT role, content FROM messages WHERE attempt_id = ? ORDER BY id", a["id"])]
+    if late and p["type"] != "ade" and (not code_langs(p["type"]) or a["lang"] in db.drafts_of(a)):  # there is no draft while the code is only the starter
+        last = db.query("SELECT code FROM submissions WHERE attempt_id = ? ORDER BY id DESC LIMIT 1", a["id"])
+        hand_in(a["code"], last[0]["code"] if last else "", history, ctx)
     for _ in grade_interview(p["statement"], a["code"], history, ctx, router):
         pass
 
@@ -940,12 +967,12 @@ def finish_interview(description, code, previous_code, chat_history, ctx, diagra
         yield f"**This interview was closed**, so it was not graded.\n\n{CLOSED}"
         return
     if not being_graded(ctx["attempt_id"]) and db.is_open(ctx["attempt_id"]) and not chat_current(ctx):  # it would be graded without what was said since
-        yield OLD_CHAT
+        yield out_of_date(ctx, OLD_CHAT)
         return
     code = with_diagram(code, diagram)
     if not save_code(ctx, code, end=True):
         if db.is_open(ctx["attempt_id"]):  # there is newer code than this page has: grading either one from here would lose work
-            yield OLD_CODE
+            yield out_of_date(ctx, OLD_CODE)
             return
         yield "**This interview has already ended.** " + (GRADING if being_graded(ctx["attempt_id"]) else "Its feedback is in History.")
         return
@@ -1893,9 +1920,9 @@ def get_problem_solving_ui(
                     yield {feedback: text}
             except Exception:  # the state has to become "finished" whatever happens, or the page waits for ever. finish_interview has logged it
                 text = "**Grading failed**, so this attempt has no score. Your chat and code are saved in History."
-            if c.get("deadline") and time.time() >= c["deadline"] - 1:  # the clock pressed the button, maybe with another page on screen
+            if time_is_up(c):  # the clock pressed the button, maybe with another page on screen
                 gr.Info('Time is up. Your interview has ended. <a href="#session">See the result</a>', duration=None)
-            if db.get_attempt(c["attempt_id"])["status"] != "finished" and not being_graded(c["attempt_id"]) and not (c.get("deadline") and time.time() >= c["deadline"]):
+            if db.get_attempt(c["attempt_id"])["status"] != "finished" and not being_graded(c["attempt_id"]) and not time_is_up(c):
                 # grading got no further than an error: the interview is still open (the database says so too), so the page must not say it is over
                 yield {**{b: gr.update(interactive=True) for b in (*needs_attempt, lang_select)}, chat: before, session_state: "active", deadline: str(c.get("deadline") or ""),
                        end_btn: gr.update(interactive=True), next_btn: gr.update(interactive=c.get("planned", 1) > c.get("index", 1)),
