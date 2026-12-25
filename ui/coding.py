@@ -1024,7 +1024,9 @@ def verdict_of(output: str) -> str:
         return "Memory limit exceeded" + score
     if re.search(r"^TIMEOUT\b|took longer than|Infinite loop", output, re.M):
         return "Time limit exceeded"
-    if re.search(r"^ERROR  Test|Exception in thread|StackOverflowError|segmentation fault|Traceback \(most recent", output, re.M):
+    if early := re.search(r"^ERROR  The code failed before any test ran\n([\s\S]*)", output, re.M):  # Python and JavaScript, which nothing compiles first
+        return "Compile error" if re.search(r"^ *(SyntaxError|IndentationError|TabError)\b", early[1], re.M) else "Runtime error"
+    if re.search(r"^ERROR  (?:Test|Solution has no method)|Exception in thread|StackOverflowError|segmentation fault|Traceback \(most recent", output, re.M):
         return "Runtime error" + score
     return "Wrong answer" + score if m else ""
 

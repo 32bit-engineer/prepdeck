@@ -5,7 +5,7 @@ from types import SimpleNamespace
 import pytest
 from PIL import Image
 
-from api import db, users
+from api import db, runlang, users
 from ui import coding, community, problem_tabs
 
 
@@ -26,6 +26,18 @@ def fresh_db(tmp_path, monkeypatch):
 ])
 def test_verdicts(output, verdict):
     assert coding.verdict_of(output) == verdict
+
+
+@pytest.mark.parametrize("lang, code, verdict", [
+    ("python", "class Solution:\n    def f(self, x):\n        return [0,1\n", "Compile error"),
+    ("python", "class Solution:\n  def f(self, x):\n      a = 1\n    return x\n", "Compile error"),
+    ("python", "y = missing\nclass Solution:\n    def f(self, x):\n        return x\n", "Runtime error"),
+    ("javascript", "class Solution { f(x) { return [0,1 }", "Compile error"),
+    ("javascript", "missing(); class Solution { f(x) { return x } }", "Runtime error"),
+])
+def test_code_that_fails_before_any_test_gets_a_verdict(lang, code, verdict):
+    assert coding.verdict_of(runlang.run_tests(code, "f(1) => 1", lang)) == verdict
+    assert coding.verdict_of("ERROR  Solution has no method twoSum.") == "Runtime error"
 
 
 def test_submissions_list_every_attempt_and_escape_the_code():
