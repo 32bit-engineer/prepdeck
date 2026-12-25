@@ -37,6 +37,31 @@ def test_a_stored_problem_opens_in_one_update(page):
     assert account.guest_may(event.fn)  # a visitor may open problems, as before
 
 
+def test_a_running_interview_reopens_in_one_update(page):
+    """With two close together, Gradio drops what the first shows and hides: on a slow computer the reloaded page stayed empty."""
+    pid = db.add_problem("coding", "Arrays", "Easy", "## Two Sum\n\ntext", "class Solution {}", "m")
+    aid = db.add_attempt(pid, "m", "interview", db.add_interview(0, 1, None))
+    db.save_messages(aid, [{"role": "user", "content": "a set"}])
+    updates = list(handler(page, "open_stored").fn(json.dumps({"resume": str(aid)}), "", ""))
+    assert len(updates) == 1
+    parts = {c.elem_id: v for c, v in updates[0].items() if getattr(c, "elem_id", None)}
+    assert parts["ide"]["elem_classes"] == [] and parts["session_state"] == "active" and parts["session_mode"] == "interview" and parts["attempt_ref"] == str(aid)
+
+
+def test_a_new_interview_shows_its_workspace_with_the_last_update_too(page, monkeypatch):
+    wrote = "## Written now\n\ntext"
+    model = types.SimpleNamespace(get_problem=lambda *a: iter(["## Wri", wrote]), get_starter_code=lambda *a: ("class Solution {}", ""), init_bot=lambda *a: [{"role": "system", "content": "s"}], provider="fake")
+    router = types.SimpleNamespace(get=lambda spec: model, maybe=lambda spec: model)
+    monkeypatch.setattr(coding, "connect", lambda *a: None)
+    with gr.Blocks() as demo:
+        coding.get_problem_solving_ui(demo, router).render()
+    ctx = coding.prepare_interview("coding", "Easy", ["Arrays"], None, False, 0, router, stored=False)
+    updates = list(handler(demo, "run_session").fn(ctx, "", None, ""))
+    last = {c.elem_id: v for c, v in updates[-1].items() if getattr(c, "elem_id", None)}
+    assert last["ide"]["elem_classes"] == [] and last["session_state"] == "active" and last["problem_description"] == wrote
+    assert last["msg"]["interactive"] and "class Solution" in last["code"]
+
+
 def test_a_link_to_nothing_says_so(page):
     for message in ('{"problem": "999"}', '{"problem": ""}', "nonsense", '{"resume": "77"}'):
         with pytest.raises(gr.Error):
