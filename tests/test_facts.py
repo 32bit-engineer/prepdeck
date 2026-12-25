@@ -116,6 +116,18 @@ def test_a_written_test_needs_a_second_source(monkeypatch):
     assert "f(1)" not in asked[0] and "9" not in asked[0]  # only the open ones, without the first answer
 
 
+@pytest.mark.parametrize("first, second, kept", [
+    ("18L", "18", 1), ("18.0", "18", 1), ("49L", "57", 0), ("10", "1", 0), ("1.05", "1", 0), ("-1", "1", 0),
+    ("new int[][]{{1,6},{8,12}}", "[[1, 6], [8, 12]]", 1), ("new int[][]{{1,6},{8,12}}", "[[1, 6, 8, 12]]", 0), ("new int[][]{}", "[]", 1), ("new int[0]", "[]", 1),
+    ("List.of(List.of(1), List.of(2L))", "[[1], [2]]", 1), ("vector<vector<int>>{{1,2}}", "[[1,2]]", 1), ("List.of(1, 2)", "[2, 1]", 0),
+    ('new String[]{"a b", "18L"}', '["a b", "18L"]', 1), ('"18L"', '"18"', 0), ('"a b"', '"ab"', 0), ('"{1}"', '"[1]"', 0)])
+def test_the_same_value_written_differently_is_the_same_answer(monkeypatch, first, second, kept):
+    monkeypatch.setattr(coding.runlang, "run_tests", lambda *a: "")
+    llm = fake_llm()
+    llm.get_text = lambda messages, **k: iter([f"ANSWER 1: {second}"])
+    assert len(coding.confirmed([("f(1)", first)], "p", "code", "java", llm)) == kept
+
+
 def test_a_late_result_never_lands_on_code_it_did_not_run(ctx, monkeypatch):
     import threading
     go, done = threading.Event(), threading.Event()

@@ -367,9 +367,8 @@ def chat_current(ctx) -> bool:
 
 
 def refusal(ctx) -> str:
-    """Why nothing is saved any more, for routing.js: the attempt's id, with "newer" when another browser went on with this practice."""
-    a = db.get_attempt(ctx["attempt_id"])
-    return f"{ctx['attempt_id']} newer" if a and a["mode"] == "practice" else str(ctx["attempt_id"])
+    """Why nothing is saved any more, for routing.js: the attempt's id, with "newer" when another browser went on with it."""
+    return f"{ctx['attempt_id']} newer" if db.is_open(ctx["attempt_id"]) else str(ctx["attempt_id"])
 
 
 def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router) -> Dict[str, Any]:
@@ -385,7 +384,8 @@ def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router
             raise gr.Error(OLD_CHAT, duration=None)
         if code != previous_code and code.strip():
             db.add_submission(aid, code)
-        save_code(ctx, code)
+        if not save_code(ctx, code) and db.is_open(aid):
+            raise gr.Error(OLD_CODE, duration=None)
     if ctx["type"] == "ade":
         return prepare_review(ctx) if ade.round_of(ctx) == "build" else prepare_build(ctx)
     # begin_attempt closes this problem once the next one is there: until then a reload or a model that fails comes back to it
@@ -689,6 +689,7 @@ def exit_practice(code, diagram, chat_history, ctx, state="active"):
 
 
 OLD_CHAT = "This chat went on in another browser, so this page is out of date. Reload the page to go on here."
+OLD_CODE = "You went on with this problem in another browser, so nothing more is saved here. Reload the page to go on with the newer code."
 TEACH_OFF = "AI teaching is off. Switch it on at the top of this panel to ask how to solve this problem."
 ASK = "Explain your approach or ask a clarifying question. Enter to send, 'hint' if stuck."
 ASK_PRACTICE = "Ask how to solve it, why a choice works, or what goes wrong otherwise. Enter to send."
@@ -807,8 +808,8 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
         return
     raw_code, code = code, with_diagram(code, diagram)
     if not save_code(ctx, code):
-        chat_display.append([None, "This interview has ended, so nothing more is saved. Its feedback is in History." if ctx.get("mode") != "practice"
-                             else "You went on with this problem in another browser, so nothing more is saved here." if refusal(ctx).endswith("newer")
+        chat_display.append([None, OLD_CODE if refusal(ctx).endswith("newer")
+                             else "This interview has ended, so nothing more is saved. Its feedback is in History." if ctx.get("mode") != "practice"
                              else "This attempt was deleted, so nothing more is saved. Open the problem again to go on."])
         yield chat_history, chat_display, previous_code
         return
@@ -886,7 +887,10 @@ def grill_grading(ctx) -> str:
 
 def resume_for(path) -> str:
     """The resume text; says so on screen when it was too long and the end was left out."""
-    text = load_resume_text(path)
+    try:
+        text = load_resume_text(path)
+    except APIError as e:
+        raise gr.Error(str(e), duration=None)
     if CUT_MARK in text:
         gr.Warning("Your resume is longer than the limit, so the interviewer only read the first part. Shorten it" + (", or set RESUME_MAX_CHARS higher in .env." if keys.self_host() else "."), duration=8)
     return text
@@ -996,6 +1000,9 @@ def finish_interview(description, code, previous_code, chat_history, ctx, diagra
         return
     code = with_diagram(code, diagram)
     if not save_code(ctx, code, end=True):
+        if db.is_open(ctx["attempt_id"]):  # there is newer code than this page has: grading either one from here would lose work
+            yield OLD_CODE
+            return
         yield "**This interview has already ended.** " + (GRADING if being_graded(ctx["attempt_id"]) else "Its feedback is in History.")
         return
     ctx = {**ctx, "ended": time.time()}
@@ -1214,6 +1221,17 @@ def generate_tests(description, code, existing, ctx, lang, router: Router):
     return text, f"Added {len(new)} test cases.{left_out} They are AI-written, so if one looks wrong, check its expected value (you can edit it)."
 
 
+def same_value(text: str) -> str:
+    """One spelling per value: a model writes new int[]{18L} in one reply and [18] in the next. Text in quotes stays as it is."""
+    parts = re.split(r"""("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""", text.strip().strip("`").rstrip(";"))
+    for i in range(0, len(parts), 2):
+        s = re.sub(r"\s+", "", parts[i])
+        s = re.sub(r"new\w+\[0\](?:\[\])*", "[]", s)
+        s = re.sub(r"new\w+(?:\[\])+(?=\{)|(?:std::)?vector<[\w:<>,]*>(?=\{)|(?:List\.of|Arrays\.asList)(?=\()", "", s)
+        parts[i] = re.sub(r"(?<=\d)(?:\.0+)?[lLdDfF]?\b(?!\.)", "", s.translate(str.maketrans("{}()", "[][]")))
+    return "".join(parts)
+
+
 def confirmed(cases, description, code, lang, llm) -> list:
     """The AI-written cases whose expected value a second source agrees with."""
     output = runlang.run_tests(code, "\n".join(f"{call}{runner.SEP}{expected}" for call, expected in cases), lang)
@@ -1221,9 +1239,8 @@ def confirmed(cases, description, code, lang, llm) -> list:
     open_ = [i for i in range(1, len(cases) + 1) if i not in passed]
     if open_:
         reply = "".join(llm.get_text(runner.recheck_prompt(description, [cases[i - 1][0] for i in open_]), stream=False, max_tokens=3000))
-        same = lambda s: re.sub(r"\s+", "", s.strip().strip("`").rstrip(";"))
-        again = {int(n): same(value) for n, value in re.findall(r"^[\s*]*ANSWER (\d+)\**:[ *]*(.+?)\**$", reply, re.M)}
-        passed |= {i for n, i in enumerate(open_, 1) if again.get(n) == same(cases[i - 1][1])}
+        again = {int(n): same_value(value) for n, value in re.findall(r"^[\s*]*ANSWER (\d+)\**:[ *]*(.+?)\**$", reply, re.M)}
+        passed |= {i for n, i in enumerate(open_, 1) if again.get(n) == same_value(cases[i - 1][1])}
     return [case for i, case in enumerate(cases, 1) if i in passed]
 
 
@@ -1971,7 +1988,7 @@ def get_problem_solving_ui(
                 # grading got no further than an error: the interview is still open (the database says so too), so the page must not say it is over
                 yield {**{b: gr.update(interactive=True) for b in (*needs_attempt, lang_select)}, chat: before, session_state: "active", deadline: str(c.get("deadline") or ""),
                        end_btn: gr.update(interactive=True), next_btn: gr.update(interactive=c.get("planned", 1) > c.get("index", 1)),
-                       feedback: text if text == OLD_CHAT else text + "\n\n**Your interview is still open.** Sort out the problem above, then press End the interview to grade it again."}
+                       feedback: text if text in (OLD_CHAT, OLD_CODE) else text + "\n\n**Your interview is still open.** Sort out the problem above, then press End the interview to grade it again."}
                 return
             whole = db.query("SELECT score FROM interviews WHERE id = ?", c.get("interview_id") or -1)  # of all its problems; the attempt has the one of the last
             score, pid = (whole or [db.get_attempt(c["attempt_id"])])[0]["score"], c["problem_id"]

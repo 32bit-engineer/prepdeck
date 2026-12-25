@@ -446,7 +446,10 @@ def load_resume_text(path: Optional[str] = None) -> str:
     for p in candidates:
         if not p or not os.path.isfile(p):
             continue
-        return _resume_text(p, os.stat(p).st_mtime_ns, resume_limit())  # sent once per session (every turn in Build with AI)
+        text = _resume_text(p, os.stat(p).st_mtime_ns, resume_limit())  # sent once per session (every turn in Build with AI)
+        if not text:
+            raise APIError("There is no text in your resume file. If it is a scan or a picture, export it as a PDF from the program you wrote it in, or attach a TXT file.")
+        return text
     return ""
 
 
@@ -455,8 +458,15 @@ def _resume_text(path: str, modified: int, limit: int) -> str:
     """Parsing a PDF is slow, so it is done once per file version, not on every problem that is generated."""
     if path.lower().endswith(".pdf"):
         from pypdf import PdfReader
+        from pypdf.errors import FileNotDecryptedError
 
-        text = "\n".join((pg.extract_text() or "") for pg in PdfReader(path).pages)
+        try:
+            text = "\n".join((pg.extract_text() or "") for pg in PdfReader(path).pages)
+        except FileNotDecryptedError:
+            raise APIError("Your resume is locked with a password. Save a copy without one, or attach a TXT file.") from None
+        except Exception as e:  # a damaged file fails in many ways
+            logging.warning("a resume could not be read: %s", type(e).__name__)
+            raise APIError("Your resume could not be read: the PDF seems to be damaged. Export it again, or attach a TXT file.") from None
     else:
         with open(path, encoding="utf-8", errors="ignore") as fh:
             text = fh.read()

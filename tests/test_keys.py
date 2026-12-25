@@ -79,6 +79,26 @@ def test_on_a_shared_site_the_owners_resume_and_the_sessions_folder_are_not_used
     assert llm.load_resume_text() == "owner's resume"
 
 
+def test_a_resume_that_cannot_be_read_says_why(tmp_path):
+    from pypdf import PdfWriter
+    from api import llm
+
+    def pdf(name, password=""):
+        writer = PdfWriter()
+        writer.add_blank_page(100, 100)
+        if password:
+            writer.encrypt(password)
+        writer.write(tmp_path / name)
+
+    pdf("scan.pdf")
+    pdf("locked.pdf", "secret")
+    (tmp_path / "damaged.pdf").write_bytes(b"%PDF-1.4 cut off")
+    (tmp_path / "empty.txt").write_text(" ")
+    for name, why in (("scan.pdf", "no text"), ("locked.pdf", "password"), ("damaged.pdf", "damaged"), ("empty.txt", "no text")):
+        with pytest.raises(APIError, match=why):
+            llm.load_resume_text(str(tmp_path / name))
+
+
 def test_removing_a_key_leaves_the_one_that_replaced_it(hosted):
     shown = keys.save(1, "openai", "sk-user-secret-abcd")
     now = keys.save(1, "openai", "sk-user-secret-efgh")
