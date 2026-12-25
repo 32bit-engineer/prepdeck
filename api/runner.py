@@ -343,8 +343,8 @@ def _build_and_run(code: str, main_class: str = "", main_source: str = "", args:
         if status != 0:
             if re.search(r"cannot access Solution|symbol: +class Solution\b", out):  # nothing of ours in the message: the file it names is not the user's
                 return "Compilation failed\n\nThere is no class named Solution. Reset code brings the starter back."
-            what = {"RunTests": "one of your test cases", "RunBank": "the test runner (keep the class name Solution and the method name)"}.get(main_class, "your debug statements")
-            return f"Your code compiles, but {what} doesn't\n\n" + out
+            what = {"RunTests": "one of your test cases", "RunBank": "the test runner (keep the class name Solution and the method name)"}.get(main_class, "")
+            return f"Your code compiles, but {what + ' does' if what else 'your debug statements do'}n't\n\n" + out
         _, out = _exec(["java", "-XX:-UsePerfData", "-Xmx256m", "-cp", ".", main_class, *args], d, RUN_TIMEOUT)
         return out or "(finished with no output)"
 
