@@ -1084,7 +1084,7 @@ body #main_tabs .wrap.default, body #main_tabs .wrap.generating, body #main_tabs
 #name_dialog h2 { margin: 0 0 0.25rem; font-size: 1.25rem; }
 #name_dialog p { margin: 0 0 0.75rem; color: var(--muted); font-size: 0.8125rem; }
 #name_dialog p.bad { min-height: 1.25rem; margin: 0.5rem 0; color: var(--red); }
-#name_dialog input { width: 100%; padding: 0.625rem 0.75rem; border: 1px solid var(--field-line); border-radius: var(--r-in); background: var(--surface-2); color: var(--text); font: inherit; }
+#name_dialog input { box-sizing: border-box; width: 100%; padding: 0.625rem 0.75rem; border: 1px solid var(--field-line); border-radius: var(--r-in); background: var(--surface-2); color: var(--text); font: inherit; }
 #name_dialog button { border: 0; font: inherit; cursor: pointer; }
 #name_dialog .save { width: 100%; padding: 0.625rem; border-radius: var(--r-card); background: var(--primary); color: var(--on-primary); font-weight: 500; }
 #name_dialog .leave { display: block; margin: 0.75rem auto 0; background: none; color: var(--muted); font-size: 0.8125rem; }
