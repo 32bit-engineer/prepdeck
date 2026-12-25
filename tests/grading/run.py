@@ -47,7 +47,22 @@ def check(case: dict, text: str) -> list:
     return wrong
 
 
+def grade_ade(llm: LLMManager, case: dict) -> str:
+    """Build with AI is graded in two steps: the model marks the rows it reads, and the platform computes the feature mark and the overall score."""
+    from api import ade, debrief
+    base = ade.bases()[case["base"]]
+    lines = {i: {"id": i, "at": 60 * i, "who": who, "kind": "said", "text": text, "round": rnd} for i, rnd, who, text in case["lines"]}
+    works = {name: name in case["works"] for name, _ in base["checks"]}
+    found = {"base": base, "works": works, "feature": ade.feature_score(works, True), "agent": False, "asked": True, "touched": True, "warmup": True, "habits": "", "skills": [], "lines": lines}
+    written = ""
+    for written in debrief.write(llm, case["sections"], False):
+        pass
+    return debrief.report(written, found)[0]
+
+
 def grade(llm: LLMManager, case: dict) -> str:
+    if case["type"] == "ade":
+        return grade_ade(llm, case)
     messages = llm.end_interview_prepare_messages(case["problem"], history(case), case["type"], case["code"])
     return "".join(llm.get_text(messages, max_tokens=llm.max_tokens_feedback))
 

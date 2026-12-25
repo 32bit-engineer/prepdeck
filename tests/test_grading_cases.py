@@ -11,8 +11,13 @@ def test_every_case_is_usable():
     assert len(names) == len(set(names))
     for c in run.load():
         low, high = c["expect"]["overall"]
-        assert 1 <= low <= high <= 5 and c["expect"]["verdicts"]
-        assert f"{c['type']}_grading_feedback_prompt" in prompts
+        assert 1 <= low <= high <= 5
+        if c["type"] == "ade":  # its score is computed, there is no verdict; the checks it names must exist in the base
+            from api import ade
+            assert "ade_grading_feedback_prompt" in prompts and set(c["works"]) <= {n for n, _ in ade.bases()[c["base"]]["checks"]}
+            assert {i for i, *_ in c["lines"]} >= {int(n) for n in __import__("re").findall(r"\[E(\d+)\]", c["sections"])}
+            continue
+        assert c["expect"]["verdicts"] and f"{c['type']}_grading_feedback_prompt" in prompts
         h = run.history(c)
         mine = [m for m in h if m["role"] == "user"]
         assert h[0]["role"] == "system" and CODE_MARK in mine[-1]["content"] and all(CODE_MARK not in m["content"] for m in mine[:-1])
