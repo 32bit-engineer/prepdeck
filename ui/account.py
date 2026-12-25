@@ -298,7 +298,7 @@ async def username(request):
 
 
 TOKENS = (ASSETS / "tokens.css").read_text()  # the colours, type and corners of the app, for the two pages outside it
-NOT_FOUND = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found · Prepdeck</title>
+NOT_FOUND = """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Page not found · Probeora</title>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&display=swap">
 <style>/*tokens*/
 html{background:var(--frame);color:var(--text);font:var(--t-body)}body{display:grid;place-content:center;min-height:100vh;margin:0;padding:1rem;text-align:center;font-family:var(--font)}

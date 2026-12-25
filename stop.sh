@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stop Prepdeck, whether it was started with ./start.sh or ./start.sh --docker.
+# Stop Probeora, whether it was started with ./start.sh or ./start.sh --docker.
 cd "$(dirname "$0")"
 if [ -f .pid ] && kill -0 "$(cat .pid)" 2>/dev/null; then
   kill "$(cat .pid)" && echo "Stopped (pid $(cat .pid))"

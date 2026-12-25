@@ -1,4 +1,4 @@
-# Prepdeck
+# Probeora
 
 **A free, open-source AI mock interviewer for DSA, low-level design and system design. Run it yourself, with your own model, even a free local one.**
 
@@ -30,7 +30,7 @@ Details, and how to run it without Docker, are under [Quick start](#quick-start)
 
 - Mock interviews for DSA, LLD, HLD, resume deep-dives, backend concepts, SQL or any custom topic, with optional timed multi-problem loops. A finished interview gets a scored debrief: verdict, scores, every mistake, what to study next.
 - **Build with AI:** a warmup conversation about your work (your role, level and answers count, a resume is optional), then a build round: a small Python, Java or JavaScript codebase, a vague ticket and an assistant that only helps with the basics: you write the code. Then the interviewer comes back with a few questions about what you built. The debrief runs hidden checks on your code and looks at how you handled the ticket and the assistant.
-- Before a graded interview you choose whether Prepdeck counts leaving the window, large pastes and leaving full screen. Only counts are kept, never what you pasted, and they never change your score. "Note nothing" is always there.
+- Before a graded interview you choose whether Probeora counts leaving the window, large pastes and leaving full screen. Only counts are kept, never what you pasted, and they never change your score. "Note nothing" is always there.
 - Practice and interviews are separate screens, each with only its own controls. A graded interview narrows to the problem, the **Interviewer** chat, the editor and the tests, with an **End the interview** button.
 - **AI teaching** (practice only, on or off with one switch, remembered per account). When it is on, the AI teacher explains how to approach the problem, why each decision is the right one, shows a small example, and says what a wrong choice would cause and what to do instead. It never writes the full solution. When it is off, the chat is disabled. Ask for **Get feedback** to get a written review of your session.
 - **Voice**, in interviews and with the AI teacher. The interviewer follows your editor and test results, asks about what you wrote, and stops when you interrupt. See [Voice interviews](docs/configuration.md#voice-interviews).
@@ -163,4 +163,4 @@ Issues and pull requests are welcome. Before you open a pull request, run the te
 
 ## License
 
-Prepdeck is released under the [MIT License](LICENSE).
+Probeora is released under the [MIT License](LICENSE).

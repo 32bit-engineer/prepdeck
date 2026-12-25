@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Start Prepdeck.   ./start.sh [--dev | --docker]
+# Start Probeora.   ./start.sh [--dev | --docker]
 #   (no flag)  run with Python on this machine
 #   --dev      the same, restarting when the code changes
 #   --docker   run in Docker: the app, plus a sandbox that runs the code you write in the editor
@@ -28,7 +28,7 @@ if [ "$1" = "--docker" ]; then
   for i in $(seq 1 90); do
     if [ "$(docker inspect -f '{{.State.Health.Status}}' prepdeck 2>/dev/null)" = healthy ] && [ "$(docker inspect -f '{{.State.Health.Status}}' prepdeck-sandbox 2>/dev/null)" = healthy ]; then
       HOST_PORT=$(setting HOST_PORT)
-      echo "Prepdeck running -> http://localhost:${HOST_PORT:-7860}"
+      echo "Probeora running -> http://localhost:${HOST_PORT:-7860}"
       echo "Logs: docker compose logs -f     Stop: ./stop.sh"
       exit 0
     fi
@@ -63,7 +63,7 @@ ENTRY=app.py; [ "$1" = "--dev" ] && ENTRY=dev.py
 nohup .venv/bin/python "$ENTRY" > logs/app.log 2>&1 &
 echo $! > .pid
 for i in $(seq 1 60); do
-  if curl -s -o /dev/null -m 1 "http://127.0.0.1:$PORT/"; then echo "Prepdeck running -> http://localhost:$PORT  (logs: logs/app.log)"; exit 0; fi
+  if curl -s -o /dev/null -m 1 "http://127.0.0.1:$PORT/"; then echo "Probeora running -> http://localhost:$PORT  (logs: logs/app.log)"; exit 0; fi
   sleep 1
 done
 echo "Did not come up in 60s, see logs/app.log"; tail -20 logs/app.log; exit 1

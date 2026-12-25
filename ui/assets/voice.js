@@ -76,7 +76,7 @@
       budget: [["Feels like", "A call with a delay"], ["Speaks with", names("speak")], ["You pay for", c ? `About $${(c + e).toFixed(2)} to $${(d + f).toFixed(2)} for 45 minutes, plus your chat model` : "Speech by the minute, and your chat model"]],
       premium: [["Feels like", "A real call"], ["Runs on", names("live")], ["You pay for", a ? `About $${a.toFixed(2)} to $${b.toFixed(2)} for 45 minutes, plus your chat model when it checks your code` : "The speech model, by the minute"]],
     };
-    root.innerHTML = `<div class="vp">${Object.keys(KINDS).map((id) => `<div class="vp-card" data-engine="${ENGINE[id] || id}">${face(id)}<span class="vp-rows">${rows[id].map(([k, v]) => `<span><u>${k}</u> ${text(v)}</span>`).join("")}</span></div>`).join("")}</div><p class="vp-note">${MAY_DIFFER} Prepdeck never stores your audio, only the words, in the chat.</p>`;
+    root.innerHTML = `<div class="vp">${Object.keys(KINDS).map((id) => `<div class="vp-card" data-engine="${ENGINE[id] || id}">${face(id)}<span class="vp-rows">${rows[id].map(([k, v]) => `<span><u>${k}</u> ${text(v)}</span>`).join("")}</span></div>`).join("")}</div><p class="vp-note">${MAY_DIFFER} Probeora never stores your audio, only the words, in the chat.</p>`;
   };
 
   // ---------- one request at a time to Python ----------

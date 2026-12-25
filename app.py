@@ -78,7 +78,7 @@ def first_frame() -> None:
 
 def create_interface(llm):
     """The whole page. `llm` is the model set up in .env, if any."""
-    with gr.Blocks(title="Prepdeck") as demo:
+    with gr.Blocks(title="Probeora") as demo:
         # Render problem-solving and instructions UI components
         router = Router(llm)
         sidebar()

@@ -20,7 +20,7 @@ MAX_PAGE = 4_000_000
 MAX_CSS = 1_500_000
 MAX_IMAGES = 3_000_000
 MAX_IMAGE = 800_000
-AGENT = "Mozilla/5.0 (compatible; prepdeck)"
+AGENT = "Mozilla/5.0 (compatible; probeora)"
 
 
 class ArchiveError(Exception):
