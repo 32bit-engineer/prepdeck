@@ -16,7 +16,7 @@ from functools import partial
 
 from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import Chat, add_candidate_message, add_interviewer_message, fence_code, five, tip, visible_if, box
-from api import ade, bank, design, facts, integrity, jobs, langs, memory, runlang, db, lists, models, runner, saved
+from api import ade, bank, design, facts, integrity, jobs, langs, memory, reference, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
 from api import agent, coder, debrief, warmup
 from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, CUT_MARK, with_teaching, with_voice
@@ -487,6 +487,8 @@ def session_rules(ctx, description, llm, lang: str, limited) -> list:
     rules = with_language(with_mode(llm.init_bot(description, kind), mode, grill_note(ctx["type"], ctx.get("grill", 0))), lang)
     if not limited and rules and (known := memory.note(ctx["type"], ctx.get("topic", ""), mode == "practice")):
         rules[0] = {**rules[0], "content": rules[0]["content"] + known}
+    if (slug := bank.slug_of(ctx)) and (found := bank.get(slug)) and (guide := reference.note(mode, json.loads(found["tags"] or "[]"), limited)):
+        rules[0] = {**rules[0], "content": rules[0]["content"] + guide}
     return rules
 
 
