@@ -17,7 +17,7 @@ def model(monkeypatch):
     monkeypatch.setenv("EMBED_URL", "http://nowhere")
     monkeypatch.setenv("EMBED_NAME", "fake-1")
     calls = []
-    monkeypatch.setattr(vectors, "_call", lambda texts: calls.append(len(texts)) or fake(texts))
+    monkeypatch.setattr(vectors, "_call", lambda texts, wait=0: calls.append(len(texts)) or fake(texts))
     vectors._matrix.clear()
     return calls
 
@@ -56,3 +56,20 @@ def test_a_model_that_is_down_is_skipped_for_a_while(monkeypatch):
     monkeypatch.setattr(vectors, "_down_until", 0.0)
     assert vectors.embed(["a"]) is None
     assert vectors._down_until > 0  # the next call returns at once instead of waiting again
+
+
+def test_a_shared_site_never_uses_the_servers_own_keys(monkeypatch):
+    monkeypatch.setenv("SELF_HOST", "false")
+    monkeypatch.delenv("EMBED_URL", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-server")
+    monkeypatch.setenv("LLM_URL", "http://localhost:11434/v1")
+    assert vectors.setup() is None
+    monkeypatch.setenv("EMBED_URL", "https://embed.example/v1")
+    monkeypatch.setenv("EMBED_NAME", "m")
+    assert vectors.setup()[2] == "m"  # the operator chose it on purpose
+
+
+def test_like_gives_the_neighbours_of_a_stored_ref(model):
+    vectors.store("problem", {"a": "heap heap", "b": "heap graph", "c": "tree tree"})
+    assert vectors.like("problem", "a", 2)[0][0] == "b"
+    assert vectors.like("problem", "missing") is None

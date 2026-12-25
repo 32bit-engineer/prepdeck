@@ -5,7 +5,7 @@ There is no model inside this app: a local one needs onnxruntime, which has no w
 None and every caller falls back to word search. Nothing here may slow a page down or break it: a failed or slow embedding is None, never an error.
 
 EMBED_URL, EMBED_NAME and EMBED_KEY choose the model. Not set: Ollama's nomic-embed-text when LLM_URL is on this machine, else OpenAI's
-text-embedding-3-small when OPENAI_API_KEY is set, else none. Vectors are kept per model name, so changing the model starts a new set instead of mixing two."""
+text-embedding-3-small when OPENAI_API_KEY is set, else none. On a shared site (SELF_HOST=false) only EMBED_URL counts. Vectors are kept per model name, so changing the model starts a new set instead of mixing two."""
 import hashlib
 import logging
 import os
@@ -14,7 +14,7 @@ from typing import Dict, List, Optional, Tuple
 import numpy as np
 from openai import OpenAI
 
-from api import db
+from api import db, keys
 
 BATCH = 64
 WAIT = float(os.getenv("EMBED_TIMEOUT", "8"))  # seconds for one call: a search box must not wait longer than this
@@ -28,6 +28,8 @@ def setup() -> Optional[Tuple[str, str, str]]:
     url, name, key = os.getenv("EMBED_URL", ""), os.getenv("EMBED_NAME", ""), os.getenv("EMBED_KEY", "")
     if url and name:
         return url, key or "none", name
+    if not keys.self_host():  # a shared site never spends the server's own keys; only an EMBED_URL the operator chose above counts
+        return None
     llm_url = os.getenv("LLM_URL", "")
     if any(h in llm_url for h in ("localhost", "127.0.0.1", "host.docker.internal")):
         return llm_url, "none", name or "nomic-embed-text"
@@ -36,7 +38,7 @@ def setup() -> Optional[Tuple[str, str, str]]:
     return None
 
 
-def _call(texts: List[str]) -> Optional[np.ndarray]:
+def _call(texts: List[str], wait: float = WAIT) -> Optional[np.ndarray]:
     global _down_until
     import time
     s = setup()
@@ -45,7 +47,7 @@ def _call(texts: List[str]) -> Optional[np.ndarray]:
     url, key, model = s
     client = _models.setdefault(url + key, OpenAI(base_url=url, api_key=key, timeout=WAIT, max_retries=0))
     try:
-        rows = client.embeddings.create(model=model, input=texts).data
+        rows = client.with_options(timeout=wait).embeddings.create(model=model, input=texts).data
     except Exception as e:
         _down_until = time.monotonic() + 30  # do not make every search wait for a model that is not there
         logging.warning("embedding unavailable (%s): %s", type(e).__name__, str(e)[:120])
@@ -54,11 +56,11 @@ def _call(texts: List[str]) -> Optional[np.ndarray]:
     return out / np.maximum(np.linalg.norm(out, axis=1, keepdims=True), 1e-9)
 
 
-def embed(texts: List[str]) -> Optional[np.ndarray]:
-    """One unit-length row per text, or None when there is no embedding model or it did not answer."""
+def embed(texts: List[str], wait: float = WAIT) -> Optional[np.ndarray]:
+    """One unit-length row per text, or None when there is no embedding model or it did not answer within `wait` seconds."""
     out = []
     for i in range(0, len(texts), BATCH):
-        part = _call([t[:6000] or " " for t in texts[i:i + BATCH]])
+        part = _call([t[:6000] or " " for t in texts[i:i + BATCH]], wait)
         if part is None:
             return None
         out.append(part)
@@ -96,7 +98,7 @@ def _load(kind: str, model: str) -> Tuple[List[str], np.ndarray]:
     return _matrix[key][1], _matrix[key][2]
 
 
-def search(kind: str, query: str, k: int = 10, only: Optional[set] = None) -> Optional[List[Tuple[str, float]]]:
+def search(kind: str, query: str, k: int = 10, only: Optional[set] = None, wait: float = WAIT) -> Optional[List[Tuple[str, float]]]:
     """The k stored refs closest in meaning to the query, best first, as (ref, score from -1 to 1). `only` limits it to those refs.
     None when meaning cannot be searched (no model, nothing stored for it, or it did not answer): the caller then uses word search."""
     s = setup()
@@ -105,9 +107,21 @@ def search(kind: str, query: str, k: int = 10, only: Optional[set] = None) -> Op
     refs, matrix = _load(kind, s[2])
     if not refs:
         return None
-    q = embed([query])
+    q = embed([query], wait)
     if q is None or q.shape[1] != matrix.shape[1]:
         return None
     scores = matrix @ q[0]
     order = [i for i in np.argsort(-scores) if only is None or refs[i] in only][:k]
     return [(refs[i], float(scores[i])) for i in order]
+
+
+def like(kind: str, ref: str, k: int = 6) -> Optional[List[Tuple[str, float]]]:
+    """The k stored refs closest to a stored one (not itself): "problems like this one". None when it has no vector yet."""
+    s = setup()
+    if not s:
+        return None
+    refs, matrix = _load(kind, s[2])
+    if ref not in refs:
+        return None
+    scores = matrix @ matrix[refs.index(ref)]
+    return [(refs[i], float(scores[i])) for i in np.argsort(-scores) if refs[i] != ref][:k]
