@@ -241,7 +241,7 @@
   window.addEventListener("popstate", keepPage);
   // which problem is open: the server says it in a hidden box, and it is kept until the interview is over
   let sawActive = false, told = "";
-  // The server refuses to save ("12", or "12 newer"): the interview was ended in another browser, the practice went on there, or the attempt was deleted. A second look, because ending it here refuses late saves too.
+  // The server refuses to save ("12", or "12 newer"): the interview was ended in another browser, the work went on there, or the attempt was deleted. A second look, because ending it here refuses late saves too.
   let refusals = 0;
   setInterval(async () => {
     const [id, newer] = val("refused").split(" ");
