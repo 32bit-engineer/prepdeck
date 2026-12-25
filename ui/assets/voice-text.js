@@ -92,6 +92,11 @@ const voiceText = (() => {
     return cut && keep.length < 3 && !/^(wait|stop|no|sorry|hold on|yes)\b/i.test(keep.join(" ")) ? "" : keep.join(" ");
   }
 
+  // What the voice said since a moment, from lines of { text, until } (until 0: still being said). tail: of a line that ended soon after that
+  // moment only the last words, about four a second. An answer in the interviewer's own words is then not taken for its voice.
+  const saidSince = (lines, from, tail) => lines.filter((x) => !x.until || x.until > from)
+    .map((x) => (tail && x.until ? x.text.trim().split(/\s+/).slice(-Math.ceil((x.until - from) / 250) - 1).join(" ") : x.text)).join(" ");
+
   // ---------- the browser's voices ----------
   // From Readium's list of tested voices (github.com/readium/speech). Joke and toy voices, children's voices and the old robotic ones never come first.
   const NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|eddy|flo|fred|good news|grandma|grandpa|hysterical|jester|junior|kathy|organ|pipe organ|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox)\b|\b(ana|maisie) online\b/i;
@@ -110,6 +115,6 @@ const voiceText = (() => {
   const english = (all, lang = "en-US") => all.filter((v) => /^en\b/i.test(v.lang) && !NOVELTY.test(v.name)).map((v) => [rank(v), v.lang.replace("_", "-").toLowerCase() === lang.toLowerCase() ? 0 : /^en[-_]us/i.test(v.lang) ? 1 : 2, v])
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2].name.localeCompare(b[2].name)).map((x) => x[2]);
 
-  return { aloud, sentences, phrases, ready, patience, unecho, english, natural, rank };
+  return { aloud, sentences, phrases, ready, patience, unecho, saidSince, english, natural, rank };
 })();
 if (typeof window !== "undefined") window.voiceText = voiceText;
