@@ -4,7 +4,7 @@
 const voiceLook = (() => {
   const LOOKS = { orb: "Orb", face: "Face", dial: "Dial", dots: "Dots", waves: "Waves" };
   const TAU = Math.PI * 2, calm = matchMedia("(prefers-reduced-motion: reduce)");
-  const chosen = () => { const id = localStorage.getItem("voice_look"); return Object.hasOwn(LOOKS, id) ? id : "orb"; };
+  const chosen = (otherwise = "orb") => { const id = localStorage.getItem("voice_look"); return Object.hasOwn(LOOKS, id) ? id : otherwise; };
 
   // ---------- colours: read from the page about once a second, so a change of theme is followed ----------
   let tone = null, toned = -1e9;

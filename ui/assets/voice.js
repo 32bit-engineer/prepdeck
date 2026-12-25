@@ -18,6 +18,7 @@
   const MAY_DIFFER = "Prices are estimates. What you actually pay may differ: your provider sets the price and bills you.";
   const money = (d) => (d < 0.01 ? "under $0.01" : `about $${d.toFixed(2)}`);
   const practice = () => val("session_mode") === "practice";
+  const meeting = () => !!val("intro_state") && !!$("intro_call");  // the introduction before an interview: the call has its place on that screen (intro.js)
   const who = () => (practice() ? "Your teacher" : "Interviewer");
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const LANG = navigator.language || "en-US";
@@ -99,7 +100,7 @@
   };
 
   // ---------- the call ----------
-  let call = null, rejoin = false, audio = null;
+  let call = null, rejoin = false, met = "", audio = null;  // met: the interview whose introduction was just had
   const context = () => { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); return audio; };
   const analyser = (stream) => { const a = context().createAnalyser(); a.fftSize = 512; a.smoothingTimeConstant = 0.6; if (stream) context().createMediaStreamSource(stream).connect(a); return a; };
   const samples = new Float32Array(512);
@@ -512,6 +513,8 @@
     const turned = document.querySelectorAll("#chat [data-testid=user]").length > 0;
     const opening = [...document.querySelectorAll("#chat [data-testid=bot]")].slice(1).at(-1)?.textContent.trim();  // the first bubble is how the chat works; a second one is a greeting that is already on screen
     if (c.left) mouth.say(c.left.text);
+    else if (meeting()) mouth.say($("intro_words").textContent);  // the welcome, or the question they are at
+    else if (!turned && !opening && met === val("attempt_ref")) mouth.say("The problem is on your screen now. Take a moment to read it, then tell me in your own words what it asks for.");
     else mouth.say(turned ? "I'm back. Let's pick up where we stopped." : practice()
       ? "Hi, I'm your teacher for this problem. Tell me what you've understood so far, or what you'd like to try first."
       : opening || "Hello, and welcome. I'll be your interviewer today. Take a moment to read the problem, then tell me in your own words what it asks for.");
@@ -684,22 +687,23 @@
   // ---------- the stage ----------
   const MIC = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3zM5.500 11a6.500 6.500 0 0 0 13 0M12 17.500V21"/></svg>';
   function drawStage(message) {
-    const host = $("voice_host");
+    const intro = meeting(), host = $(intro ? "intro_call" : "voice_host");
     if (!host) return;
+    $(intro ? "voice_host" : "intro_call")?.replaceChildren();  // one stage at a time
     if (call) {
-      host.innerHTML = '<div id="voice_stage" data-state="connecting"><canvas aria-hidden="true"></canvas><div class="vs-line"><b role="status"></b><span class="vs-cost"></span></div>' +
+      host.innerHTML = `<div id="voice_stage" data-state="connecting">${intro ? "" : '<canvas aria-hidden="true"></canvas>'}` + '<div class="vs-line"><b role="status"></b><span class="vs-cost"></span></div>' +
         `<div class="vs-acts"><button type="button" data-voice="mute" aria-pressed="false">Mute</button><button type="button" data-voice="hangup">Stop voice</button></div><button type="button" class="vs-script" data-voice="script" aria-pressed="false">Show transcript</button><p class="vs-said" hidden></p><p class="vs-note" role="alert" hidden></p></div>`;
       requestAnimationFrame(paint);
     } else {
       const open = val("session_state") === "active" && !options?.guest;
-      host.innerHTML = (message ? '<p class="vs-note" role="alert"></p>' : "") + (open ? `<button type="button" class="vs-talk" data-voice="choose">${MIC}<span>${practice() ? "Talk to your teacher" : "Talk to the interviewer"}</span></button>` : "");
+      host.innerHTML = (message ? '<p class="vs-note" role="alert"></p>' : "") + (open ? `<button type="button" class="vs-talk" data-voice="choose">${MIC}<span>${intro ? "Talk" : practice() ? "Talk to your teacher" : "Talk to the interviewer"}</span></button>` : "");
       if (message) host.querySelector(".vs-note").textContent = message;
     }
   }
   const WORDS = { connecting: () => "Connecting", speaking: () => `${who()} is speaking`, hearing: () => "Listening to you", listening: () => (call?.typed ? "Your turn. Type your answer" : "Your turn. Go ahead"), thinking: () => (practice() ? "Thinking" : "Considering your answer"), muted: () => "You are muted", resting: () => "Paused while you work. Just start talking" };
   let ai = 0, me = 0, frame = 0;
   function paint(t) {
-    const c = call, stage = $("voice_stage"), canvas = stage?.querySelector("canvas");
+    const c = call, stage = $("voice_stage"), canvas = stage?.querySelector("canvas") || meeting() && $("intro_look");
     if (!c || !canvas) return;
     requestAnimationFrame(paint);
     const own = c.speaking?.() || 0, loud = own || level(c.out), mic = c.muted || c.typed || !c.mic ? 0 : level(c.in);
@@ -729,7 +733,7 @@
     if (state !== "speaking" && state !== "hearing" && ++frame % 2) return;  // slow states do not need every frame
     let freq = null;
     if (state === "speaking" && c.out && !own) { freq = new Uint8Array(c.out.frequencyBinCount); c.out.getByteFrequencyData(freq); }
-    voiceLook.draw(canvas, { state, t, voice: ai * 7, mic: me * 9, freq });
+    voiceLook.draw(canvas, { look: voiceLook.chosen(meeting() ? "dots" : undefined), state, t, voice: ai * 7, mic: me * 9, freq });
   }
   const replying = () => { try { const m = JSON.parse(val("speech") || "{}"); return document.querySelector("#chat .generating, #chat .pending") || (m.id && !m.done); } catch { return false; } };
 
@@ -871,12 +875,13 @@
   });
   // Leaving the problem while words are still on their way: hand them over first, then let the click through. The call goes on in the next problem, but not in a build round (.to-build): its interviewer has left.
   document.addEventListener("click", async (e) => {
-    const b = e.target.closest?.("#end_btn, #next_btn, #exit_btn, #review_btn");
+    const b = e.target.closest?.("#end_btn, #next_btn, #exit_btn, #review_btn, #intro_go");
+    if (b?.id === "intro_go") met = document.querySelector("#chat [data-testid=user]") ? val("attempt_ref") : "";
     if (!b || !call || b.dataset.through) return;
     e.preventDefault(); e.stopImmediatePropagation();
     const c = call;
     if (b.id === "review_btn") { keep(c, true); if (c.turns.length) await Promise.race([ask("say"), wait(5000)]); }
-    else { rejoin = b.id === "next_btn" && !b.classList.contains("to-build") && c.engine; stop(); await Promise.race([line, wait(5000)]); }
+    else { rejoin = (b.id === "intro_go" || b.id === "next_btn" && !b.classList.contains("to-build")) && c.engine; stop(); await Promise.race([line, wait(5000)]); }
     b.dataset.through = 1; b.click(); delete b.dataset.through;
   }, true);
   let was = "", drawn = null;
@@ -888,7 +893,7 @@
     voiceLook.preview();
     if (pick && pick !== drawn) { drawn = pick; drawPicker(); if (!options) { await load(); drawPicker(); } }
     if (call?.ready && practice() && $("teach_toggle")?.querySelector("input:not(:checked)")) stop("AI teaching was switched off.");
-    const host = $("voice_host"), state = val("session_state") + "|" + val("attempt_ref") + "|" + val("session_mode");
+    const host = $(meeting() ? "intro_call" : "voice_host"), state = val("session_state") + "|" + val("attempt_ref") + "|" + val("session_mode") + "|" + meeting();
     if (!host || (state === was && host.dataset.on)) return;
     host.dataset.on = 1; was = state;
     if (val("session_state") !== "active") { if (call) stop(); else drawStage(); return; }

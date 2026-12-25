@@ -977,11 +977,11 @@ def grade_stored(attempt_id: int, router: Router) -> None:
 
 
 def intro_after(ctx, chat_display):
-    """The introduction once a reply is there, for the page. When none came it is over too: a model that is down must not keep anybody in it."""
+    """The introduction once a reply is there, for the page. Without a model there is none (the chat says so, and does not keep the question): then it is over too."""
     if not ctx.get("intro"):
         return gr.skip()
     said = intro.spoken(intro.talk(ctx["attempt_id"]))
-    unanswered = sum(user is not None for user, _ in chat_display) > sum(m["role"] == "user" for m in said) or bool(said) and said[-1]["role"] == "user"
+    unanswered = sum(user is not None for user, _ in chat_display) > sum(m["role"] == "user" for m in said)
     return "ready" if unanswered else intro.state(said)
 
 
@@ -1324,7 +1324,21 @@ def panel_head(title: str, elem_id: str = None):
 
 
 # The bar above the panels. layout.js fills in the name, timer.js the clock; the buttons beside it are Gradio's.
-SESSION_HEAD = """<button type="button" id="session_back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b id="session_name"></b><span id="interview_timer" role="timer" aria-label="Time left" hidden></span>"""
+SESSION_HEAD = """<button type="button" id="session_back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b id="session_name"></b><button type="button" id="intro_skip" data-intro-go>Skip introduction</button><span id="interview_timer" role="timer" aria-label="Time left" hidden></span>"""
+
+
+def intro_html(ctx) -> str:
+    """The screen of an introduction. intro.js fills in the talk from the chat, which is out of sight meanwhile, and answers through it."""
+    if not ctx.get("intro"):
+        return ""
+    timed = ctx.get("minutes")
+    return f"""<div id="intro"><div class="intro-top"><p id="intro_you"></p><p id="intro_words" aria-live="polite">{intro.FIRST}</p></div>
+<canvas id="intro_look" aria-hidden="true"></canvas>
+<div class="intro-low"><div id="intro_bar"><div id="intro_call"></div><textarea id="intro_answer" rows="1" aria-label="Your answer" placeholder="{ASK_INTRO}"></textarea><button type="button" id="intro_send">Send</button></div>
+<button type="button" id="intro_ready" data-intro-go>I'm ready, {"let's begin" if ctx.get("type") == "ade" else "show me the problem"}</button>
+<p class="intro-open">Not graded{", and the clock has not started" if timed else ""}. Two or three easy questions, then the interview begins.</p>{'<p class="intro-ready">Your clock starts when you press it.</p>' if timed else ""}</div></div>"""
+
+
 # Up to 900 px one panel is shown at a time
 PANEL_TABS = '<div id="panel_tabs" role="tablist" aria-label="Panels">' + "".join(
     f'<button type="button" role="tab" data-show="{k}" aria-selected="{str(k == "problem").lower()}">{t}</button>' for k, t in (("problem", "Problem"), ("code", "Code"), ("console", "Tests"), ("chat", "Chat"))) + "</div>"
@@ -1508,6 +1522,7 @@ def get_problem_solving_ui(
                 exit_btn = gr.Button("Save and exit", size="sm", visible="hidden", elem_id="exit_btn", min_width=80, scale=0)
                 end_btn = gr.Button("End the interview", size="sm", interactive=False, variant="stop", elem_id="end_btn", min_width=80, scale=0)
 
+            intro_box = gr.HTML(elem_id="intro_box")
             with gr.Column(elem_classes=["off"], elem_id="feedback_box") as feedback_acc:
                 with gr.Accordion("Feedback", open=True):
                     interview_time = gr.HTML()
@@ -1692,7 +1707,7 @@ def get_problem_solving_ui(
                 unfinished: "", agent_box: gr.update(value="", visible="hidden"), change_bar: box(), change_ref: 0,
                 chat: saved_chat, feedback_acc: box(), feedback: "", feedback_next: "", interview_time: "", run_output: "", diagram_xml: "", attempt_ref: "", problem_extra: "",
                 deadline: str(c.get("deadline") or ""),  # the clock of a multi-problem interview keeps running
-                session_state: "starting", session_mode: c.get("mode", ""), intro_state: "open" if c.get("intro") else "",
+                session_state: "starting", session_mode: c.get("mode", ""), intro_state: "open" if c.get("intro") else "", intro_box: intro_html(c),
                 solution_acc: box(True), run_acc: box(shape in ("coding", "lld")), canvas_acc: box(c["type"] == "system_design"),
                 problem_meta: meta_html(kind, c["difficulty"], models.label(c["model"]), *tags),
                 description: known,
@@ -1810,7 +1825,7 @@ def get_problem_solving_ui(
         # the workspace was cleared for it already, so the Interview page is told again which interview is still running
         failed = {"fn": unfinished_html, "js": "() => window.openFailed()", "outputs": [unfinished], "show_progress": "hidden"}
         session_parts = [*needs_attempt, agent_box, change_bar, change_ref, interview_type_select, difficulty_select, topic_select, unfinished, chat, feedback_acc,
-                         feedback, feedback_next, interview_time, run_output, diagram_xml, attempt_ref, opened, deadline, session_state, session_mode, intro_state, solution_acc, run_acc, canvas_acc, problem_meta,
+                         feedback, feedback_next, interview_time, run_output, diagram_xml, attempt_ref, opened, deadline, session_state, session_mode, intro_state, intro_box, solution_acc, run_acc, canvas_acc, problem_meta,
                          description, code_label, code_lang, code_mode, code, console_tabs, exit_btn, review_btn, end_btn, next_btn, lang_select, tests_box, debug_box,
                          solutions_tab, community_tab, problem_actions, problem_tabset, ctx, chat_history, previous_code, chat_head, teach, list_btn, problem_extra,
                          solutions_view, solutions_btn, submissions_view, restore_btn, code_head, run_view, *post_outputs]
@@ -1840,7 +1855,7 @@ def get_problem_solving_ui(
             send, ask = chat_inputs(c)
             return {ctx: c, chat_history: history, chat: first_lines(c), deadline: str(c["deadline"] or ""), intro_state: "", send_btn: send, msg: {**ask, "value": ""}, clear_btn: gr.update(interactive=True)}
 
-        intro_go.click(fn=begin_interview, inputs=[ctx, description], outputs=[ctx, chat_history, chat, deadline, intro_state, send_btn, msg, clear_btn], show_progress="hidden")
+        intro_go.click(fn=begin_interview, inputs=[ctx, description], outputs=[ctx, chat_history, chat, deadline, intro_state, send_btn, msg, clear_btn], show_progress="hidden").failure(fn=None, js="() => window.uncover()")
         code.change(fn=autosave, inputs=[code, diagram_xml, ctx], outputs=[refused], queue=False, show_progress="hidden", trigger_mode="always_last")
         diagram_xml.change(fn=autosave, inputs=[code, diagram_xml, ctx], outputs=[refused], queue=False, show_progress="hidden", trigger_mode="always_last")
         exit_btn.click(fn=exit_practice, inputs=[code, diagram_xml, chat_history, ctx, session_state], outputs=[session_state, refused]).then(
@@ -1984,7 +1999,8 @@ def get_problem_solving_ui(
                 outputs=[chat_history, chat, previous_code, speech, agent_box, change_bar, change_ref],
             )
             replies.append(answer)
-            answer.failure(fn=None, js="() => Array(2).fill({ __type__: 'update', interactive: true })", outputs=[send_btn, clear_btn])  # .then does not run when the server broke down
+            # .then does not run after a failure. An introduction whose interviewer does not answer is over: nobody is kept in it
+            answer.failure(fn=None, js="""(now) => [...Array(2).fill({ __type__: "update", interactive: true }), now && "ready"]""", inputs=[intro_state], outputs=[send_btn, clear_btn, intro_state])
             answer.then(fn=after_reply, inputs=[ctx, session_state, code, diagram_xml, chat], outputs=[send_btn, clear_btn, refused, intro_state], show_progress="hidden", queue=False)
         for button, accept in ((accept_btn, True), (decline_btn, False)):
             button.click(fn=partial(decide_change, accept), inputs=[code, ctx, change_ref], outputs=[code, agent_box, change_bar, change_ref], show_progress="hidden")

@@ -87,6 +87,11 @@
     if (location.hash !== "#session") return idle > 80;
     if (ahead || s === "starting" || (asked && val("opened") !== asked)) return false;
     if (s !== "active") return idle > 80;
+    if (val("intro_state")) {  // the introduction has the screen, and the problem behind it is not to be seen yet
+      if (!document.body.hasAttribute("data-intro")) return false;
+      opening = null;
+      return true;
+    }
     window.syncCases();
     if (!window.editorReady()) return false;
     opening = null;
@@ -282,9 +287,12 @@
     document.body.toggleAttribute("data-focus", interview && s === "active");
     document.body.toggleAttribute("data-practice", inSession && mode === "practice");
     document.body.toggleAttribute("data-interview", interview);
+    const intro = interview && val("intro_state");  // the introduction before it has the screen to itself (intro.js)
+    if (intro) document.body.dataset.intro = intro; else delete document.body.dataset.intro;
     if (!inSession) return;
     light(lit());
-    if (s === "active") title(document.querySelector("#problem_description :is(h1, h2, h3)")?.textContent.trim());
+    if (intro) title("Introduction");
+    else if (s === "active") title(document.querySelector("#problem_description :is(h1, h2, h3)")?.textContent.trim());
   }, 250);
   ahead = !!first;
   window.cover((idle) => document.body.hasAttribute("data-view") && (first ? problemReady(idle) : idle > 80), { now: true });

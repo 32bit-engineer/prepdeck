@@ -405,17 +405,22 @@ def test_ready_after_three_answers():
     assert states == ["open", "open", "ready"] and "press \"I'm ready\"" in router.sent[-1][-1]["content"]
 
 
-@pytest.mark.parametrize("down", ["no answer", "no model"])
-def test_ready_when_the_model_fails(down):
-    """A model that is down must not keep anybody in here."""
-    router = Model(reply=APIError("The model did not answer."))
-    if down == "no model":
-        router.get = lambda spec: (_ for _ in ()).throw(APIError("No model is set."))
+def test_ready_when_there_is_no_model():
+    """The chat says so and the event succeeds. A model that is down must not keep anybody in here."""
+    router = Model()
+    router.get = lambda spec: (_ for _ in ()).throw(APIError("No model is set."))
     ctx, history = start(router=Model())
     chat = coding.first_lines(ctx)
-    out, broke = say(ctx, history, chat, "Hi.", router)
-    assert broke or "No model" in chat[-1][1]
+    assert say(ctx, history, chat, "Hi.", router)[1] is None and "No model" in chat[-1][1]
     assert coding.intro_after(ctx, chat) == "ready"
+
+
+def test_ready_when_the_answer_fails(page):
+    """Then the event fails, and Gradio runs no .then after it: the page has to do it, also when the server is gone."""
+    failed = [f for f in page.fns.values() if f.trigger_only_on_failure and [getattr(c, "elem_id", "") for c in f.outputs] == ["send_btn", "clear_chat", "intro_state"]]
+    assert len(failed) == 2 and all([c.elem_id for c in f.inputs] == ["intro_state"] and 'now && "ready"' in f.js for f in failed)  # Enter and Send
+    ctx, history = start()
+    assert isinstance(say(ctx, history, coding.first_lines(ctx), "Hi.", Model(reply=APIError("The model did not answer.")))[1], APIError)
     assert not coding.end_intro(ctx, STATEMENT)[0].get("intro")
 
 
@@ -500,3 +505,19 @@ def test_a_visitor_can_send_a_second_message(page):
     """After a reply this event switches Send on again; a guest may only run what ui/account.py lists."""
     named = lambda name: next(f for f in page.fns.values() if f.name == name).fn
     assert account.guest_may(named("after_reply")) and not account.guest_may(named("speak"))
+
+
+# ---- the screen
+
+def test_the_screen_says_what_it_is_and_when_the_clock_starts(page):
+    timed, untimed = begin(page)["intro_box"], begin(page, minutes=0)["intro_box"]
+    assert intro.FIRST in timed and "I'm ready, show me the problem" in timed and "Warmup" not in timed and "Two Sum" not in timed
+    assert "Not graded, and the clock has not started. Two or three easy questions, then the interview begins." in timed and "Your clock starts when you press it." in timed
+    assert "Not graded. Two or three easy questions, then the interview begins." in untimed and "clock" not in untimed
+    assert "Skip introduction" in coding.SESSION_HEAD
+    assert "I'm ready, let's begin" in coding.intro_html({"intro": True, "type": "ade", "minutes": 12})  # questions come next there, not a problem
+
+
+def test_there_is_no_screen_without_an_introduction(page):
+    pid = db.add_problem("coding", "Arrays", "Easy", STATEMENT, "class Solution {}", "m")
+    assert press(page, "open_stored", json.dumps({"problem": str(pid)}), "", "")["intro_box"] == ""

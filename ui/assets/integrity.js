@@ -60,7 +60,7 @@
 
   setInterval(async () => {
     if (!note.isConnected) document.body.appendChild(note);
-    const now = val("session_state") === "active" && val("session_mode") === "interview" ? val("attempt_ref") : "";
+    const now = val("session_state") === "active" && val("session_mode") === "interview" && !val("intro_state") ? val("attempt_ref") : "";  // it counts from the end of the introduction
     const head = document.getElementById("session_head");
     if (head && !button.isConnected) (head.querySelector("#interview_timer")?.parentNode || head).appendChild(button);
     button.hidden = !running() || !document.fullscreenEnabled || !!document.fullscreenElement;
