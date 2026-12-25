@@ -1080,7 +1080,7 @@ body #main_tabs .wrap.default, body #main_tabs .wrap.generating, body #main_tabs
 .gradio-container .post :not(pre) > code { padding: 0.1rem 0.3rem; border-radius: var(--r-chip); background: var(--surface-3); font-family: var(--mono); }
 
 /* the username everyone has to choose */
-#name_dialog { width: min(22rem, 92vw); padding: 1.5rem; border: 1px solid var(--line); border-radius: var(--r-card); background: var(--surface); color: var(--text); }
+#name_dialog { background: var(--surface); } html:not([data-phone]) #name_dialog { width: min(22rem, 92vw); }
 #name_dialog h2 { margin: 0 0 0.25rem; font-size: 1.25rem; }
 #name_dialog p { margin: 0 0 0.75rem; color: var(--muted); font-size: 0.8125rem; }
 #name_dialog p.bad { min-height: 1.25rem; margin: 0.5rem 0; color: var(--red); }
