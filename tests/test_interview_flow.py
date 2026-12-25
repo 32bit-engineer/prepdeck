@@ -1,5 +1,7 @@
 """The DB-recording wrappers around an interview, with a fake model."""
 
+from types import SimpleNamespace as NS
+
 from api import db
 from api.llm import LLMManager, PromptManager
 from resources.prompts import prompts
@@ -90,6 +92,33 @@ def test_grading_failure_leaves_attempt_unscored(tmp_path, monkeypatch):
     assert "Grading failed" in out[-1]
     assert db.query("SELECT score FROM attempts")[0]["score"] is None
     assert db.query("SELECT content FROM messages")[0]["content"] == "my answer"
+
+
+def test_a_debrief_that_stops_halfway_is_not_a_grade(tmp_path, monkeypatch):
+    """The scores table comes early, so half a debrief can be read as a whole one."""
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    half = "1. Verdict: Hire\n2. Scores\n| Skill | Score |\n| --- | --- |\n| Problem solving | 4 |\n\n3. Every mis"
+    ends, asked = [None, None, None, None, "stop"], []  # three tries for the first press of End, two for the second
+    chunk = lambda text, reason: NS(choices=[NS(delta=NS(content=text), finish_reason=reason)])
+
+    class Router(FakeRouter):
+        def get(self, spec):
+            llm = fake_llm()
+            del llm.get_text  # the real one, on a provider whose streams end the way `ends` says
+            llm.llm_type, llm.provider, llm.model, llm.effort, llm.send_temperature, llm.streaming = "OPENAI_API", "gemini", "m", "", False, True
+            llm.client = NS(chat=NS(completions=NS(create=lambda **kw: asked.append(1) or [chunk(half, None), chunk(None, ends[len(asked) - 1])])))
+            return llm
+
+    pid = db.add_problem("coding", "Tries", "Easy", "## P", "", "ollama:x")
+    ctx = {"type": "coding", "model": "ollama:x", "problem_id": pid, "attempt_id": db.add_attempt(pid, "ollama:x")}
+    history = [{"role": "user", "content": "my answer"}]
+    out = list(coding.finish_interview("## P", "", "", history, ctx, router=Router()))
+    assert "Grading failed" in out[-1] and "broke off" in out[-1] and len(asked) == 3
+    row = db.query("SELECT score, status, feedback FROM attempts")[0]
+    assert (row["score"], row["status"], row["feedback"] or "") == (None, "active", "")
+    out = list(coding.finish_interview("## P", "", "", history, ctx, router=Router()))
+    assert len(asked) == 5 and out[-1].count("1. Verdict") == 1  # the piece of the broken try is gone
+    assert db.query("SELECT score, status FROM attempts")[0] == {"score": 4.0, "status": "finished"}
 
 
 def test_dropdown_labels_resolve_to_model_ids(tmp_path, monkeypatch):

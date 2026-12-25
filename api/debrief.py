@@ -7,7 +7,7 @@ import re
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from api import ade, coder, db, runner, warmup
-from api.llm import NOTES_MARK, SIM_MARK, unforge
+from api.llm import NOTES_MARK, SIM_MARK, growing, unforge
 from resources.data import fixed_messages
 from resources.prompts import ADE_MARKING, prompts
 
@@ -177,8 +177,7 @@ def write(llm, sections: str, agent: bool) -> Iterator[str]:
     rows = "\n".join(f"| {name} | <1-5>/5 | <[E..] numbers and a few words> |" for name in parts if name != "Finished feature")
     system = prompts["ade_grading_feedback_prompt"].replace("@ROWS@", rows).replace("@ASSISTANT@", ADE_MARKING["agent" if agent else "limited"])
     text = ""
-    for chunk in llm.get_text([{"role": "system", "content": system}, {"role": "user", "content": f"{sections}\n\nGrade it now."}], max_tokens=llm.max_tokens_feedback):
-        text += chunk
+    for text in growing(llm, [{"role": "system", "content": system}, {"role": "user", "content": f"{sections}\n\nGrade it now."}], max_tokens=llm.max_tokens_feedback):
         yield text
     llm._save_session("Build with AI", [], "ade", text)
 

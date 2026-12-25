@@ -62,6 +62,7 @@ def _anthropic(llm, messages, tools: Tools, max_tokens: int, rounds: int = MAX_R
                 yield sep + text
                 sep, said = "", True
             final = s.get_final_message()
+            llm.ended(final.stop_reason)
         uses = [b for b in final.content if b.type == "tool_use"]
         if final.stop_reason != "tool_use" or not uses:
             return
@@ -79,10 +80,13 @@ def _openai(llm, messages, tools: Tools, max_tokens: int, rounds: int = MAX_ROUN
     for i in range(rounds):
         if i == rounds - 1:
             kw["tool_choice"] = "none"
-        msg = llm.client.chat.completions.create(**kw).choices[0].message
+        choice = llm.client.chat.completions.create(**kw).choices[0]
+        msg = choice.message
         if msg.content and msg.content.strip():
             yield ("\n\n" if said else "") + msg.content.strip()
             said = True
+        if choice.finish_reason:
+            llm.ended(choice.finish_reason)
         if not msg.tool_calls:
             return
         kw["messages"] = kw["messages"] + [{"role": "assistant", "content": msg.content or "", "tool_calls": [

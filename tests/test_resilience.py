@@ -100,6 +100,108 @@ def test_the_tool_using_interviewer_obeys_the_same_limits(server, monkeypatch):
     slots.release()
 
 
+# ---- replies that stop early ------------------------------------------------
+
+class Ends(BaseHTTPRequestHandler):
+    """Streams "This is an" and then ends the way the path says: /cut just stops, any other name is sent as the finish reason."""
+
+    def log_message(self, *a):
+        pass
+
+    def do_POST(self):
+        asked = json.loads(self.rfile.read(int(self.headers["content-length"])))
+        how = self.path.split("/")[1]
+        reason = None if how == "cut" else how
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream" if asked.get("stream") else "application/json")
+        self.end_headers()
+        if not asked.get("stream"):
+            self.wfile.write(json.dumps({"choices": [{"index": 0, "message": {"role": "assistant", "content": "This is an"}, "finish_reason": reason}]}).encode())
+            return
+        for choice in [{"delta": {"content": "This is an"}, "finish_reason": None}, *([{"delta": {}, "finish_reason": reason}] if reason else [])]:
+            self.wfile.write(f"data: {json.dumps({'choices': [{'index': 0, **choice}]})}\n\n".encode())
+
+
+@pytest.fixture
+def ends():
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Ends)
+    srv.daemon_threads = True
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{srv.server_port}"
+    srv.shutdown()
+
+
+def ask(m, stream=True):
+    """(the text that came, the error or "")"""
+    got = []
+    try:
+        for piece in m.get_text([{"role": "user", "content": "hi"}], stream=stream):
+            got.append(piece)
+    except APIError as e:
+        return "".join(got), str(e)
+    return "".join(got), ""
+
+
+@pytest.mark.parametrize("how, stream", [("cut", True), ("content_filter", True), ("content_filter", False), ("error", True), ("insufficient_system_resource", True)])
+def test_a_reply_that_stops_early_is_an_error_and_not_a_short_answer(ends, monkeypatch, how, stream):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    text, error = ask(manager(f"{ends}/{how}", monkeypatch), stream)
+    assert "broke off" in error and text == ("This is an" if stream else "")
+
+
+@pytest.mark.parametrize("how", ["stop", "length", "tool_calls", "eos"])
+def test_a_reply_that_ends_by_itself_or_at_its_limit_is_kept(ends, monkeypatch, caplog, how):
+    monkeypatch.setenv("LLM_PROVIDER", "gemini")
+    m = manager(f"{ends}/{how}", monkeypatch)
+    assert ask(m) == ask(m, stream=False) == ("This is an", "")
+    assert ("length limit" in caplog.text) == (how == "length")  # not an error: a retry would run into the same limit
+
+
+def test_a_server_that_never_says_how_a_reply_ended_still_works(ends, monkeypatch):
+    m = manager(f"{ends}/cut", monkeypatch)
+    assert m.provider == "openai_compat" and ask(m) == ask(m) == ("This is an", "")
+    m.client = manager(f"{ends}/stop", monkeypatch).client
+    assert ask(m) == ("This is an", "")
+    m.client = manager(f"{ends}/cut", monkeypatch).client  # it did say so once, so now its silence means something
+    assert "broke off" in ask(m)[1]
+
+
+def test_a_claude_reply_without_a_stop_reason_is_an_error_too(monkeypatch):
+    from tests.test_agent import HISTORY, TOOLS, Stream, anthropic_client, llm_for
+    from api import agent
+
+    m = llm_for("anthropic", SimpleNamespace(messages=SimpleNamespace(stream=lambda **kw: Stream(["This is an"], [], None))))
+    m.llm_type = "ANTHROPIC_API"
+    assert ask(m)[0] == "This is an" and "broke off" in ask(m)[1]
+    with pytest.raises(APIError, match="broke off"):
+        list(agent.chat(llm_for("anthropic", anthropic_client([(["This is an"], [], None)])[0]), HISTORY, TOOLS))
+
+
+def test_what_was_shown_of_a_broken_reply_is_marked_as_unfinished():
+    from ui import coding
+
+    def talk(*pieces):
+        def chat(history, code=None):
+            yield from pieces
+            raise APIError("The model's answer broke off. Try again.")
+        llm = SimpleNamespace(update_chat_history=lambda code, previous, h, display: [*h, {"role": "user", "content": "q"}], chat=chat)
+        seen, history, display = [], [{"role": "system", "content": "s"}], [["q", None]]
+        try:
+            for history, display, _ in coding.send_request("", "", history, display, llm):
+                seen.append(display[-1][1])
+        except APIError as e:
+            return history[-1]["content"], display[-1][1], str(e)
+        return history[-1]["content"], display[-1][1], ""
+
+    stored, shown, error = talk("This is ", "an")
+    assert stored == "This is an" + coding.BROKEN and shown == coding.BROKEN.strip() and "broke off" in error  # stored too: a reload must not make it look whole
+    stored, shown, error = talk("What is the complexity?\n#NOTES# No app")
+    assert shown.strip() == "What is the complexity?" and error == "" and coding.BROKEN not in stored  # only the hidden notes were cut
+    stored, shown, _ = talk("Look at this:\n```java\nint a =")
+    assert stored.endswith("int a =\n```" + coding.BROKEN) and shown == coding.BROKEN.strip()  # not inside the code
+    assert "broke off" in talk()[2]  # nothing was said: the caller drops the empty answer
+
+
 # ---- request size ----------------------------------------------------------
 
 def sized_app():
