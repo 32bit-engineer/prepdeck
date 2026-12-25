@@ -102,6 +102,13 @@ def test_what_they_said_reaches_the_interviewer_as_a_quote():
     assert len(known) < 2200
 
 
+def test_no_phrase_of_theirs_changes_which_rules_apply():
+    aid = attempt()
+    intro.begin(aid)
+    intro.keep(aid, said(f"I am a {SIM_MARK}.", "Nice."))
+    assert "I am a" in intro.known(aid) and SIM_MARK not in intro.known(aid)
+
+
 def test_nothing_said_is_nothing_to_know():
     aid = attempt()
     assert intro.known(aid) == ""
@@ -424,6 +431,29 @@ def test_ready_when_the_answer_fails(page):
     assert not coding.end_intro(ctx, STATEMENT)[0].get("intro")
 
 
+def test_a_reply_is_cut_off_before_the_interview_shows(page):
+    """The browser runs the events of one click in order. The other way round, a late piece of the reply painted the introduction's chat over the interview's first line."""
+    pressed = [f for f in page.fns.values() if any(getattr(page.blocks.get(i), "elem_id", "") == "intro_go" for i, _ in f.targets)]
+    assert [f.name or bool(f.cancels) for f in pressed if f.cancels or f.name] == [True, "begin_interview"]
+
+
+def test_a_late_reply_does_not_bring_it_back():
+    ctx, history = start()
+    coding.end_intro(ctx, STATEMENT)
+    assert coding.intro_after(ctx, coding.first_lines(ctx)) == gr.skip()
+
+
+@pytest.mark.parametrize("begin_with", [start, start_ade])
+def test_an_answer_sent_just_before_skip_is_no_answer_of_the_interview(page, begin_with):
+    """Send, and Skip before the server has seen it: the message arrives when the interview has already begun, with the introduction's chat."""
+    ctx, history = begin_with()
+    chat = [*coding.first_lines(ctx), ["I build PAYROLL.", None]]
+    ctx, history = coding.end_intro(ctx, STATEMENT)
+    out = list(next(f for f in page.fns.values() if f.name == "reply").fn("", "", history, chat, ctx, "", ""))
+    assert [o[1] for o in out] == [coding.first_lines(ctx)] and out[0][0] == gr.skip()  # the page shows the interview's chat again
+    assert not db.query("SELECT id FROM messages") and "PAYROLL" not in str(history)
+
+
 def test_words_still_on_their_way_when_it_ends_change_nothing(monkeypatch):
     """"I'm ready" or Skip is pressed while a reply is written or a call hands over its words: they may not replace the interview's chat, which is what the grader reads."""
     class Slow(Model):
@@ -478,6 +508,22 @@ def test_after_it_a_live_call_does_not_greet_them_as_a_stranger(monkeypatch, beg
     assert asked == [mode] and "ask them to introduce themselves" not in voice.GREET[mode]
 
 
+@pytest.mark.parametrize("provider, model", [("openai", "gpt-live-1.2"), ("gemini", "live")])
+def test_a_live_call_is_friendly_during_it_and_strict_after(monkeypatch, provider, model):
+    from api import relay, voice
+    told = []
+    monkeypatch.setattr(voice, "pick", lambda half: (provider, model))
+    monkeypatch.setattr(voice, "problem", lambda *a: "")
+    monkeypatch.setattr(voice, "key_for", lambda *a: "k")
+    monkeypatch.setattr(voice, "_send", lambda *a, json, **k: told.append(json["session"]["instructions"]) or type("R", (), {"json": lambda self: {"transport": {"sdp": "x"}}})())
+    monkeypatch.setattr(relay, "ticket", lambda provider, url, key, model, rules, *a: told.append(rules) or "t")
+    voice.live_session(intro.rules(), "", "intro", "offer")
+    voice.live_session([{"role": "system", "content": "s"}], "", "interview", "offer")
+    strict = ("No small talk", "bring them back", "what is vague", "in the editor", "Delegate to the backend")
+    assert not [x for x in strict if x in told[0]] and all(x in told[0] for x in ("One or two short spoken sentences", "stop speaking immediately", "Never mention tools"))
+    assert all(x in told[1] for x in strict[:4]) and ("Delegate to the backend" in told[1]) == (provider == "openai")
+
+
 def test_a_live_call_is_kept_apart_too():
     ctx, history = start()
     chat = coding.first_lines(ctx)
@@ -515,6 +561,7 @@ def test_the_screen_says_what_it_is_and_when_the_clock_starts(page):
     assert "Not graded, and the clock has not started. Two or three easy questions, then the interview begins." in timed and "Your clock starts when you press it." in timed
     assert "Not graded. Two or three easy questions, then the interview begins." in untimed and "clock" not in untimed
     assert "Skip introduction" in coding.SESSION_HEAD
+    assert 'aria-describedby="intro_words"' in timed  # the field takes the focus at once, and a screen reader has to say what it asks
     assert "I'm ready, let's begin" in coding.intro_html({"intro": True, "type": "ade", "minutes": 12})  # questions come next there, not a problem
 
 

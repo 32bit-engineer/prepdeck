@@ -177,10 +177,17 @@
     }, 30);
   };
   const seen = new Set();
+  // The introduction before an interview has the screen to itself (intro.js). Set together with the view: a moment later, the problem would flash first.
+  const introduce = () => {
+    const now = location.hash === "#session" && val("session_mode") === "interview" && val("intro_state");
+    if (now) document.body.dataset.intro = now; else delete document.body.dataset.intro;
+    return now;
+  };
   const show = () => {
     if (window.staysHere?.()) return;
     const hash = location.hash.slice(1), was = document.body.dataset.view, session = hash === "session";
     document.body.dataset.view = session ? "session" : "home";
+    introduce();
     window.clearToasts?.();
     if (session !== (was === "session")) rail(session);
     if (was === "session" && !session) { const b = saved(); if (b && b.hash === location.hash) restore(b); }
@@ -287,8 +294,7 @@
     document.body.toggleAttribute("data-focus", interview && s === "active");
     document.body.toggleAttribute("data-practice", inSession && mode === "practice");
     document.body.toggleAttribute("data-interview", interview);
-    const intro = interview && val("intro_state");  // the introduction before it has the screen to itself (intro.js)
-    if (intro) document.body.dataset.intro = intro; else delete document.body.dataset.intro;
+    const intro = introduce();
     if (!inSession) return;
     light(lit());
     if (intro) title("Introduction");

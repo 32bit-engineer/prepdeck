@@ -6,7 +6,7 @@ import time
 from typing import Dict, List
 
 from api import db
-from api.llm import JOINED, NOTES_MARK, unforge
+from api.llm import JOINED, NOTES_MARK, SIM_MARK, unforge
 from resources.prompts import prompts
 
 FIRST = "Hi, welcome. Before we start, tell me a little about yourself."  # needs no model, so it is there at once
@@ -81,4 +81,4 @@ def known(attempt_id) -> str:
     if not any(m["role"] == "user" for m in said):
         return ""
     lines = [f"{'You' if m['role'] == 'assistant' else 'They'}: {' '.join(unforge(m['content'].split(NOTES_MARK)[0]).split())[:500]}" for m in said]
-    return KNOWN + "\n".join([f"You: {FIRST}", *lines])[:1500]
+    return KNOWN + "\n".join([f"You: {FIRST}", *lines]).replace(SIM_MARK, "assistant")[:1500]  # SIM_MARK would change which rules apply (api/llm.py)

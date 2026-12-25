@@ -978,7 +978,7 @@ def grade_stored(attempt_id: int, router: Router) -> None:
 
 def intro_after(ctx, chat_display):
     """The introduction once a reply is there, for the page. Without a model there is none (the chat says so, and does not keep the question): then it is over too."""
-    if not ctx.get("intro"):
+    if not ctx.get("intro") or not intro.is_open(ctx["attempt_id"]):  # it ended while the reply was on its way: nothing may bring it back
         return gr.skip()
     said = intro.spoken(intro.talk(ctx["attempt_id"]))
     unanswered = sum(user is not None for user, _ in chat_display) > sum(m["role"] == "user" for m in said)
@@ -1334,7 +1334,7 @@ def intro_html(ctx) -> str:
     timed = ctx.get("minutes")
     return f"""<div id="intro"><div class="intro-top"><p id="intro_you"></p><p id="intro_words" aria-live="polite">{intro.FIRST}</p></div>
 <canvas id="intro_look" aria-hidden="true"></canvas>
-<div class="intro-low"><div id="intro_bar"><div id="intro_call"></div><textarea id="intro_answer" rows="1" aria-label="Your answer" placeholder="{ASK_INTRO}"></textarea><button type="button" id="intro_send">Send</button></div>
+<div class="intro-low"><div id="intro_bar"><div id="intro_call"></div><textarea id="intro_answer" rows="1" aria-label="Your answer" aria-describedby="intro_words" placeholder="{ASK_INTRO}"></textarea><button type="button" id="intro_send">Send</button></div>
 <button type="button" id="intro_ready" data-intro-go>I'm ready, {"let's begin" if ctx.get("type") == "ade" else "show me the problem"}</button>
 <p class="intro-open">Not graded{", and the clock has not started" if timed else ""}. Two or three easy questions, then the interview begins.</p>{'<p class="intro-ready">Your clock starts when you press it.</p>' if timed else ""}</div></div>"""
 
@@ -1438,7 +1438,11 @@ def get_problem_solving_ui(
         return bool(c.get("intro")) and not intro.is_open(c["attempt_id"])
 
     def reply(*args):
-        events, c = send_and_record(*args, router=router), args[4]
+        shown, c = args[3:5]
+        if not c.get("intro") and shown and shown[0][1] == intro.FIRST:  # typed in the introduction, and Skip got here first: it is no answer of the interview, which is graded
+            yield gr.skip(), first_lines(c), *[gr.skip()] * 5
+            return
+        events = send_and_record(*args, router=router)
         if with_coder(c):
             yield from agent_turn(events, c)
         else:
@@ -1855,7 +1859,6 @@ def get_problem_solving_ui(
             send, ask = chat_inputs(c)
             return {ctx: c, chat_history: history, chat: first_lines(c), deadline: str(c["deadline"] or ""), intro_state: "", send_btn: send, msg: {**ask, "value": ""}, clear_btn: gr.update(interactive=True)}
 
-        intro_go.click(fn=begin_interview, inputs=[ctx, description], outputs=[ctx, chat_history, chat, deadline, intro_state, send_btn, msg, clear_btn], show_progress="hidden").failure(fn=None, js="() => window.uncover()")
         code.change(fn=autosave, inputs=[code, diagram_xml, ctx], outputs=[refused], queue=False, show_progress="hidden", trigger_mode="always_last")
         diagram_xml.change(fn=autosave, inputs=[code, diagram_xml, ctx], outputs=[refused], queue=False, show_progress="hidden", trigger_mode="always_last")
         exit_btn.click(fn=exit_practice, inputs=[code, diagram_xml, chat_history, ctx, session_state], outputs=[session_state, refused]).then(
@@ -2043,8 +2046,11 @@ def get_problem_solving_ui(
         practice_box = gr.Textbox(show_label=False, container=False, elem_id="practice_bridge", elem_classes=["offscreen"])
         practice_go = gr.Button(elem_id="practice_bridge_go", elem_classes=["offscreen"])
         practice_go.click(open_stored, inputs=[practice_box, requirements, post_key], outputs=session_parts, show_progress="hidden", trigger_mode="always_last").failure(**failed)
-        for way in (start_btn, next_btn, practice_go, intro_go):  # an answer still being written belongs to the problem that is being left
+        for way in (start_btn, next_btn, practice_go):  # an answer still being written belongs to the problem that is being left
             way.click(fn=None, cancels=[*replies, writing_tests])
+        # Gradio runs the events of one click in order, each to its end: were the reply cut off second, a late piece of it could paint the introduction's chat over the interview's
+        intro_go.click(fn=None, cancels=[*replies, writing_tests])
+        intro_go.click(fn=begin_interview, inputs=[ctx, description], outputs=[ctx, chat_history, chat, deadline, intro_state, send_btn, msg, clear_btn], show_progress="hidden").failure(fn=None, js="() => window.uncover()")
 
         timed.change(fn=lambda x: (gr.update(visible=visible_if(x)), gr.update(visible=visible_if(x)), gr.update(visible=visible_if(x))), inputs=[timed], outputs=[minutes, timed_note, count_select])
     return problem_tab

@@ -8,7 +8,7 @@
   const text = (el) => el.textContent.replace(/\s+/g, " ").trim();
   const set = (el, words) => { if (el && el.textContent !== words) el.textContent = words; };
   const NO_ANSWER = "I could not reach your interviewer just now. You can begin whenever you like.";
-  let was = "", said = "", until = 0, running = false, frames = 0;
+  let was = "", said = "", until = 0, running = false, frames = 0, sent = -1e9;
 
   // The last thing each side said. A reply can be several bubbles; before the first answer there is only the welcome, which a voice call says once more.
   function talk() {
@@ -52,12 +52,13 @@
     box.dispatchEvent(new Event("input", { bubbles: true }));
     field.value = "";
     field.focus();
+    sent = performance.now();
     setTimeout(() => $("send_btn").click(), 30);
   };
   // The workspace has been loading behind this all along; the loader covers what is left of it.
   const begin = () => {
     window.cover(() => !stage() && !val("intro_state") && window.editorReady(), { word: "Loading", now: true });
-    $("intro_go").click();
+    setTimeout(() => $("intro_go").click(), Math.max(0, sent + 1000 - performance.now()));  // the reply to an answer sent just now has to begin before it can be cut off
   };
   document.addEventListener("click", (e) => {
     if (e.target.closest?.("#intro_send")) send();
