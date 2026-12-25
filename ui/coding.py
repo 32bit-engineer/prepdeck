@@ -193,8 +193,9 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
     ctx = {"type": interview_type, "difficulty": difficulty, "topic": topic, "problem_id": problem_id, "model": spec, "chat_model": chat_spec,
            "minutes": minutes, "mode": "practice" if practice else "interview", "resume": resume_id if practice or running else None, "stored": stored, "grill": 0 if practice else grill}
     if running:
-        # shortcut: what was picked for the later problems is not stored, so they follow this one's type and difficulty; store it if that ever matters
-        ctx.update({k: v for k, v in running.items() if k != "minutes"}, choice={"type": interview_type, "difficulty": difficulty, "topic": db.RANDOM})
+        # an interview from before the pick was stored: the later problems follow this one's type and difficulty
+        picked = running.pop("choice", None) or {"type": interview_type, "difficulty": difficulty, "topic": db.RANDOM, "stored": True}
+        ctx.update({k: v for k, v in running.items() if k != "minutes"}, stored=picked.pop("stored"), choice=picked)
         attempt = db.get_attempt(resume_id)
         ctx["watch"] = attempt["signals"] is not None
         if interview_type == "ade":
@@ -271,7 +272,8 @@ def running_interview(attempt_id) -> Optional[Dict[str, Any]]:
         group[0]["deadline"] = time.time() + 60
         db.set_deadline(a["interview_id"], group[0]["deadline"])
     index = db.query("SELECT COUNT(*) AS n FROM attempts WHERE interview_id = ? AND id <= ?", a["interview_id"], a["id"])[0]["n"]
-    return {"minutes": group[0]["minutes"], "interview_id": a["interview_id"], "planned": group[0]["planned"], "index": index, "deadline": group[0]["deadline"], "grill": a["grill"]}
+    return {"minutes": group[0]["minutes"], "interview_id": a["interview_id"], "planned": group[0]["planned"], "index": index, "deadline": group[0]["deadline"], "grill": a["grill"],
+            "choice": json.loads(group[0]["choice"] or "null")}
 
 
 def unfinished_html() -> str:
@@ -532,7 +534,7 @@ def begin_attempt(ctx, description, router: Router):
     deadline = ctx.get("deadline") or (time.time() + 60 * ctx["minutes"] if ctx.get("minutes") else 0)  # one clock for the whole interview
     with db.transaction():
         if ctx.get("planned") and not ctx.get("interview_id"):
-            ctx["interview_id"] = db.add_interview(ctx["minutes"], ctx["planned"])
+            ctx["interview_id"] = db.add_interview(ctx["minutes"], ctx["planned"], ctx.get("choice") and {**ctx["choice"], "stored": ctx.get("stored", False)})
             db.set_deadline(ctx["interview_id"], deadline)
         elif ctx["type"] == "ade" and ctx.get("interview_id"):  # each round has a clock of its own
             db.set_deadline(ctx["interview_id"], deadline)
