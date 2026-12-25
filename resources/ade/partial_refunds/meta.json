@@ -1,0 +1,28 @@
+{
+  "title": "Refund part of an order",
+  "lang": "java",
+  "level": "Hard",
+  "summary": "Orders, payments and refunds of a web shop.",
+  "ticket": "Support can only refund a whole order. When one item arrives broken they want to give back just some of the money. Finance says we already refunded somebody twice last month, so be careful.",
+  "from": "Aisha, operations",
+  "targets": ["refundPart"],
+  "checks": [
+    ["partial", "Part of the money is refunded through the payment gateway and written on the order"],
+    ["several", "Several small refunds add up"],
+    ["never_too_much", "All refunds together can never be more than what was paid"],
+    ["bad_amount", "Zero and negative amounts are refused"],
+    ["same_request", "The same request sent twice pays once and gives back the same refund"],
+    ["status", "The order is PARTLY_REFUNDED, and REFUNDED once everything is back"],
+    ["unpaid", "An order that was not paid cannot be refunded"],
+    ["gateway_fails", "When the gateway fails nothing is written on the order, and it can be tried again"],
+    ["full_after_part", "A full refund after a partial one gives back only the rest"]
+  ],
+  "rubric": [
+    "The limit is what is left after earlier refunds, not the order total.",
+    "'Refunded twice': the request id already passed into the service is there to recognise a repeated request. A strong candidate notices and uses it.",
+    "The order needs a state between PAID and REFUNDED, and the last cent changes it to REFUNDED. The enum already has it.",
+    "The gateway can fail: record the refund after it succeeded, and let the same request be tried again.",
+    "The existing full refund now has to know about partial ones.",
+    "Money is in cents (long); no floating point."
+  ]
+}

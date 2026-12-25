@@ -13,7 +13,7 @@ from api.models import Router
 from utils.config import Config
 from utils.errors import hook_failures
 from resources.prompts import prompts
-from api import auth, bank, db, game, keys, lists, migrate, relay, sheet, voice
+from api import auth, bank, db, game, integrity, keys, lists, migrate, relay, sheet, voice
 from ui.admin import get_admin_ui
 from ui.achievements import get_achievements_ui
 from ui.coding import get_problem_solving_ui
@@ -50,7 +50,7 @@ def load_model():
 def look() -> dict:
     """The theme, styles and scripts of the page, as launch() takes them."""
     assets = Path(__file__).parent / "ui" / "assets"
-    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "ask.js", "busy.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "palette.js", "stdlib.js", "symbols.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "reader.js", "game.js", "lists.js", "mdbar.js", "voice.js", "auth.js", "draft.js"))
+    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "ask.js", "busy.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "palette.js", "stdlib.js", "symbols.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "reader.js", "game.js", "lists.js", "mdbar.js", "voice-text.js", "voice-look.js", "voice.js", "auth.js", "draft.js", "integrity.js"))
     if os.getenv("DEV"):
         # refresh the page once dev.py has restarted the server (app_id changes per process)
         head += """<script>let appId; setInterval(() => fetch("/config").then(r => r.json()).then(c => {
@@ -121,7 +121,7 @@ def main():
     # One slow model call must never block everyone else: Gradio's default is a single running call per event function for all
     # users, and an unbounded queue. Calls are bounded in api/llm.py (timeouts and slots); here the queue is sized.
     demo.queue(default_concurrency_limit=int(os.getenv("QUEUE_CONCURRENCY", "8")), max_size=int(os.getenv("QUEUE_MAX_SIZE", "64")), api_open=False)
-    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *sheet.routes, *voice.routes, *relay.routes, *problem_routes, *roadmap_routes, *community_routes, *saved_routes, *account.routes], "middleware": account.middleware, "exception_handlers": {404: account.not_found}}, ssr_mode=False, run_history=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")), **look())
+    demo.launch(max_threads=int(os.getenv("MAX_THREADS", "64")), app_kwargs={"routes": [state, *lists.routes, *integrity.routes, *sheet.routes, *voice.routes, *relay.routes, *problem_routes, *roadmap_routes, *community_routes, *saved_routes, *account.routes], "middleware": account.middleware, "exception_handlers": {404: account.not_found}}, ssr_mode=False, run_history=False, server_name=os.getenv("GRADIO_SERVER_NAME", "127.0.0.1"), server_port=int(os.getenv("PORT", "7860")), **look())
 
 
 if __name__ == "__main__":

@@ -174,4 +174,6 @@ def test_judge_note_reports_the_platform_verdicts(tmp_path, monkeypatch):
     db.add_submission(aid, "B", "Accepted 5/5")
     note = db.judge_note(aid, "B")
     assert "1. Wrong answer 3/5" in note and "2. Accepted 5/5" in note and "same as the last judged" in note and "NOT a compile error" in note
-    assert "edited after" in db.judge_note(aid, "C")
+    assert "do not say otherwise" in note
+    stale = db.judge_note(aid, "C")  # Accepted was for B: it must not vouch for what was typed since
+    assert "edited after" in stale and "do not say otherwise" not in stale and "about the earlier code" in stale

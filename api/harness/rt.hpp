@@ -9,6 +9,9 @@
 #include <pthread.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#endif
 
 struct J {
     enum T { NUL, BOOL, NUM, STR, ARR } t = NUL;
@@ -188,6 +191,9 @@ inline int run_isolated(function<string()> fn, string& out, int seconds = 3) {
     pid_t pid = fork();
     if (pid == 0) {
         close(fd[0]);
+#ifdef __APPLE__  // started from an editor such as VS Code, its crash reporter is inherited and would save the whole 512 MB stack of every crash
+        task_set_exception_ports(mach_task_self(), EXC_MASK_CRASH | EXC_MASK_CORPSE_NOTIFY, MACH_PORT_NULL, EXCEPTION_DEFAULT, THREAD_STATE_NONE);
+#endif
         alarm(seconds);
         Job job{&fn, "", false};
         pthread_attr_t attr; pthread_attr_init(&attr); pthread_attr_setstacksize(&attr, 512u << 20);

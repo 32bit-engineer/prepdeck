@@ -94,7 +94,7 @@ def test_bank_solutions_are_shared_between_users_and_own_problems_are_not(tmp_pa
         finally:
             users.current.reset(token)
 
-    assert "Best" in ask(1, "two-sum") and "Best" in ask(2, "two-sum") and len(calls) == 1
+    assert "Best" in ask(1, "no-article") and "Best" in ask(2, "no-article") and len(calls) == 1
     ask(1, "")
     ask(2, "")
     assert len(calls) == 3

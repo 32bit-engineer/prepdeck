@@ -1,0 +1,27 @@
+{
+  "title": "Page the activity feed",
+  "lang": "javascript",
+  "level": "Hard",
+  "summary": "The activity feed of a project tool.",
+  "ticket": "The activity feed loads everything and it's getting slow. Page it. When we tried page numbers last year people saw the same item twice whenever something new came in, so not that again.",
+  "from": "Lena, product",
+  "targets": ["listActivity"],
+  "checks": [
+    ["walks_all", "Following the cursor shows every item once, newest first"],
+    ["same_time", "Items with the same timestamp are neither skipped nor repeated"],
+    ["new_items", "An item that arrives between two pages does not cause a repeat"],
+    ["deleted_item", "Deleting the item a cursor points at does not break the next page"],
+    ["last_page", "The last page has no next cursor, also when it is exactly full"],
+    ["limit_bounds", "The page size has the default and the maximum from config.js"],
+    ["private_items", "Private items of other people never appear, and do not leave short pages"],
+    ["bad_cursor", "A broken cursor is refused with BadRequest instead of showing page one"]
+  ],
+  "rubric": [
+    "Page numbers are ruled out by the ticket, so the position has to be a cursor. The cursor needs more than the timestamp: two items can share one.",
+    "What order the feed has: newest first with the id as tie-break, already written in store.js.",
+    "Page size: config.js has an unused default and maximum.",
+    "What happens to a cursor whose item was deleted, or one that was tampered with.",
+    "Private items must be filtered before the page is cut, or pages come out short and the end looks reached.",
+    "How the client knows it reached the end."
+  ]
+}

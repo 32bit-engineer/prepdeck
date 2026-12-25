@@ -324,11 +324,16 @@ def judge_note(attempt_id: int, final_code: str = "") -> str:
         return ""
     lines = [f"{i}. {r['verdict']}" for i, r in enumerate(rows, 1)]
     last = rows[-1]
-    final = "The final code is the same as the last judged submission." if final_code.strip() == last["code"].strip() else "The final code was edited after the last judged submission."
+    if final_code.strip() == last["code"].strip():
+        final = "The final code is the same as the last judged submission."
+        accepted = "If the latest verdict is Accepted, the code compiles and is correct on every test: do not say otherwise."
+    else:
+        final = "The final code was edited after the last judged submission."
+        accepted = "These verdicts are about the earlier code, so an Accepted here does not show that the final code is correct."
     return ("\n\nJUDGE RESULTS (the platform compiled and ran the candidate's code against the test cases; these are facts, not opinions):\n"
             + "\n".join(lines) + f"\n{final}\n"
             "The platform adds `import java.util.*;` automatically, like LeetCode, so a missing java.util import is NOT a compile error. "
-            "If the latest verdict is Accepted, the code compiles and is correct on every test: do not say otherwise.")
+            + accepted)
 
 
 def save_tests(problem_id: int, tests: str) -> None:

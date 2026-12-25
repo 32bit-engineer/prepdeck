@@ -29,6 +29,8 @@ Details, and how to run it without Docker, are under [Quick start](#quick-start)
 ### Interviews and practice
 
 - Mock interviews for DSA, LLD, HLD, resume deep-dives, backend concepts, SQL or any custom topic, with optional timed multi-problem loops. A finished interview gets a scored debrief: verdict, scores, every mistake, what to study next.
+- **Build with AI:** a warmup conversation about your work (your role, level and answers count, a resume is optional), then a build round: a small Python, Java or JavaScript codebase, a vague ticket and an assistant that only helps with the basics. The debrief runs hidden checks on your code and looks at how you handled the ticket and the assistant.
+- Before a graded interview you choose whether Prepdeck counts leaving the window, large pastes and leaving full screen. Only counts are kept, never what you pasted, and they never change your score. "Note nothing" is always there.
 - Practice and interviews are separate screens, each with only its own controls. A graded interview narrows to the problem, the **Interviewer** chat, the editor and the tests, with an **End the interview** button.
 - **AI teaching** (practice only, on or off with one switch, remembered per account). When it is on, the AI teacher explains how to approach the problem, why each decision is the right one, shows a small example, and says what a wrong choice would cause and what to do instead. It never writes the full solution. When it is off, the chat is disabled. Ask for **Get feedback** to get a written review of your session.
 - **Voice**, in interviews and with the AI teacher. The interviewer follows your editor and test results, asks about what you wrote, and stops when you interrupt. See [Voice interviews](docs/configuration.md#voice-interviews).
@@ -50,6 +52,7 @@ Details, and how to run it without Docker, are under [Quick start](#quick-start)
 
 - About 2,600 problems with test cases, 23 pattern ladders, and a **Roadmap**: all patterns as one tree, each with a diagram you can run on your own input, how to recognise the pattern, practice problems and a quiz.
 - A **Dashboard** feed of engineering blogs and interview experiences, fetched once for everyone. **Save** a post to keep your own private copy of its full text, readable offline in **Saved**, along with saved problems and Learn topics.
+- **Ready solutions** for about 1,000 problems, from brute force to optimal, with the idea, the code and its cost. They need no model or key, and the code passed the problem's own tests. Adapted from the MIT-licensed [NeetCode articles](https://github.com/neetcode-gh/leetcode).
 - Quizzes, a daily challenge, short revision pages, XP, streaks, badges and per-topic progress.
 - One **search** for every problem, Learn topic and page: Cmd K, or Ctrl K.
 - A study **Plan** run as weekly sprints. Each sprint is rated from how you did and reviewed by two AI reviewers (a product owner and an engineering lead). Export the plan to Excel, edit it, and import it back.

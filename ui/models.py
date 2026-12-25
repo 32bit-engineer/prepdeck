@@ -226,7 +226,7 @@ def get_models_ui(router: Router) -> None:
                     with gr.Group(elem_classes=["settings-card"]):
                         gr.Markdown("#### Interviewers\nOne model for every interview, or one for each kind.")
                         with gr.Column(elem_classes=["role-grid"]):
-                            every, every_test = tile("Every interview", "all", "Sets all seven. Empty while they differ.")
+                            every, every_test = tile("Every interview", "all", "Sets all eight. Empty while they differ.")
                             try_model(every_test, every)
                             for label, type_ in interview_types:
                                 row(NAMES.get(type_, label), type_)
@@ -234,7 +234,7 @@ def get_models_ui(router: Router) -> None:
                     with gr.Group(elem_classes=["settings-card"]):
                         gr.Markdown("#### Behind the scenes\nJobs done by a model that is not talking to you.")
                         with gr.Column(elem_classes=["role-grid"]):
-                            row("Timed simulation", "lld_sim", "Explains the problem in a timed low-level design. A small model is enough.")
+                            row("Timed simulation", "lld_sim", "The limited assistant of a timed low-level design and of Build with AI. A small model is enough.")
                             row("Grader", "grading", "Writes the feedback and the score. A strong model grades more honestly.")
                             row("Problem writer", "writer", "Writes the problem when you ask to be surprised with a new one. A strong model makes fewer mistakes.")
                 with gr.Column(elem_classes=["pref-grid"]):
@@ -246,6 +246,7 @@ def get_models_ui(router: Router) -> None:
                         gr.Markdown("#### Voice")
                         keep = gr.Checkbox(label="Start voice without asking", info="Talk uses your last voice choice straight away, so stopping the call by mistake costs nothing to undo.", elem_id="voice_keep")
                         keep.input(lambda v: db.set_setting("voice.keep", "1" if v else "0"), inputs=[keep])
+                        gr.HTML('<div id="voice_looks"></div>')  # filled by voice.js with the previews of voice-look.js
                     with gr.Group(elem_classes=["settings-card"]):
                         gr.Markdown("#### Revision\nHow often a random interview brings back a problem you have done. Low scores come first.")
                         chance = gr.Slider(0, 100, step=1, label="Chance (%)")

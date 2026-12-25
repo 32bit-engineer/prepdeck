@@ -1,0 +1,31 @@
+{
+  "title": "Keep notes without a connection",
+  "lang": "javascript",
+  "level": "Hard",
+  "summary": "A notes app for repair crews.",
+  "ticket": "Half my crew works in basements without signal. They press save, get an error and the text is gone. It should just work, and send itself when they are back up. Two of them on one note happens as well.",
+  "from": "Olek, crew manager",
+  "targets": ["write", "sync", "waiting"],
+  "checks": [
+    ["kept", "Without a connection saving gives no error, the text stays, and the app says how many notes wait"],
+    ["sent_later", "Back online, everything that waits is sent"],
+    ["last_text", "A note that was changed several times is sent once, with the last text"],
+    ["app_closed", "What waits survives closing the app"],
+    ["not_sent_again", "What was sent is not sent again, and can be changed as usual"],
+    ["still_away", "Trying without a connection gives no error and loses nothing"],
+    ["two_at_once", "Two syncs at the same moment send each note once"],
+    ["typing_meanwhile", "A change made while a sync is running is not lost and does not make a copy"],
+    ["both_texts", "When somebody else changed the note, both texts are kept, as the office app does it"],
+    ["others_still_go", "A conflict in one note does not hold up the others"]
+  ],
+  "rubric": [
+    "First keep, then send: the text has to be on the disk before the server is asked, because phones get switched off.",
+    "Waiting is a state of the note, not a list of calls: three changes to one note are one save.",
+    "The version comes from the server and only changes after a save. Sending old versions makes conflicts with yourself.",
+    "sync() is called twice at once, says the comment: the second call has to join the first.",
+    "A text typed while the older one is being sent must still count as waiting afterwards.",
+    "Offline is normal and gives no error; other failures should not be swallowed the same way.",
+    "The rule for conflicts is in server.js. A strong candidate finds it instead of picking a winner.",
+    "What if <id>-copy exists already? A good thing for the notes."
+  ]
+}

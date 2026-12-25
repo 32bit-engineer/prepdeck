@@ -7,7 +7,7 @@ import time
 
 from api import agent, db, voice
 from api.diagram import with_diagram
-from api.llm import NOTES_MARK, with_teaching
+from api.llm import NOTES_MARK, unforge, unforged, with_teaching, with_voice
 from ui import coding
 from utils.errors import APIError
 
@@ -16,13 +16,17 @@ ASK_REVIEW = ("(Voice call: the interviewer asked you to check before answering.
 
 
 def spoken(events):
-    """send_and_record, plus the reply so far as {id, text, done} for voice.js to read aloud while it is still being written."""
-    id_, first, last = str(time.time_ns()), None, None
+    """send_and_record, plus the reply so far as {id, text, done} for voice.js to read aloud while it is still being written.
+    The page draws the whole conversation again each time, so in a long one a step for every token holds up the voice: ten a second, and none for the private notes."""
+    id_, first, last, sent, at = str(time.time_ns()), None, None, None, 0.0
     for history, display, code in events:
         if first is None:
             first = max((i for i, (user, _) in enumerate(display) if user is not None), default=-1) + 1
         last = history, display, code
-        yield *last, json.dumps({"id": id_, "text": "\n\n".join(m for _, m in display[first:] if m), "done": False})
+        text, now = "\n\n".join(m for _, m in display[first:] if m), time.monotonic()
+        if sent is None or text != sent and now - at >= 0.1:
+            sent, at = text, now
+            yield *last, json.dumps({"id": id_, "text": text, "done": False})
     if last:
         yield *last, json.dumps({"id": id_, "text": "\n\n".join(m for _, m in last[1][first:] if m), "done": True})
 
@@ -51,26 +55,27 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
             if role not in ("user", "assistant") or not text:
                 continue
             changed = work != previous_code
+            more = history[-1]["role"] == role  # add_turn joins them then, and so does the chat; a greeting the app wrote is in no history
             voice.add_turn(history, role, text, work, changed)
             if role == "user" and changed and work.strip():
                 db.add_submission(ctx["attempt_id"], work)
                 previous_code = work
             side = 0 if role == "user" else 1
             text = coding.fence_code(text) if role == "user" else text
-            if display and display[-1][side] and display[-1][1] != coding.greeting(ctx):
+            if display and display[-1][side] and more:
                 display[-1][side] += " " + text
             else:
                 display.append([text, None] if role == "user" else [None, text])
         if len(history) > 1 and not coding.save_chat(ctx, history):  # before any model is asked, as in send_and_record
             raise APIError(coding.OLD_CHAT)
         if op == "live":
-            history[:] = with_teaching(history, practice)
-            reply = voice.live_session(history, work + coding.checked(history, code, ctx), "practice" if practice else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""))
+            history[:] = with_voice(with_teaching(history, practice), False)  # live speech has rules of its own (voice.MANNERS)
+            reply = voice.live_session(history, work, "practice" if practice else "ade" if ctx.get("type") == "ade" else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""), coding.checked(history, code, ctx))
         elif op == "look":  # what is on their screen, for the live model's background context
-            reply = {"work": work[:12000] + (coding.checked(history, code, ctx) if work.strip() else "")}
+            reply = {"work": unforge(work[:12000]) + (coding.checked(history, code, ctx) if work.strip() else "")}
         elif op == "review":  # the live model wants something checked: the chat model does it, with the same tools as in a typed interview
             llm = router.get(ctx.get("chat_model") or ctx["model"])
-            asked = [*history, {"role": "user", "content": ASK_REVIEW + coding.checked(history, code, ctx)}]
+            asked = [*unforged(history), {"role": "user", "content": ASK_REVIEW + coding.checked(history, code, ctx)}]
             tools = coding.interviewer_tools(code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, asked) else None
             said, _, notes = "".join(agent.chat(llm, asked, tools, work) if tools else llm.chat(asked, work)).partition(NOTES_MARK)
             if notes.strip() and history[-1]["role"] == "assistant":

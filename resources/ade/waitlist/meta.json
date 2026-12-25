@@ -1,0 +1,26 @@
+{
+  "title": "Fill free seats from the waitlist",
+  "lang": "java",
+  "level": "Medium",
+  "summary": "Bookings for workshops with limited seats.",
+  "ticket": "People cancel and the seats stay empty although we have a waitlist. Give the seats to the waitlist automatically. It has to feel fair.",
+  "from": "Jonas, events team",
+  "targets": ["cancel", "promote"],
+  "checks": [
+    ["promotes_first", "When a booking is cancelled, the first group on the waitlist gets the seats"],
+    ["notifies", "The group that moved up is told, and nobody else is"],
+    ["several", "One cancellation can move several groups up"],
+    ["never_overbooked", "A group moves up only when all its seats fit"],
+    ["fair", "A small group does not overtake a bigger one that waited longer"],
+    ["past", "Nobody is moved up once the workshop has started"],
+    ["cancel_waiting", "Someone on the waitlist can cancel, and frees no seats"],
+    ["cancel_twice", "Cancelling twice frees the seats once"]
+  ],
+  "rubric": [
+    "What 'fair' means when the first group needs more seats than are free. The class comment on Waitlist says strictly in order, nobody overtakes; a strong candidate finds it or states the choice.",
+    "Groups have sizes, so one cancellation can move up none, one or several.",
+    "After the workshop has started moving people up is pointless or harmful: startsAt and the clock are there.",
+    "The people who move up have to know it: the Notifier exists and is only used for bookings now.",
+    "Cancelling can be repeated, or be done by somebody who is still waiting."
+  ]
+}

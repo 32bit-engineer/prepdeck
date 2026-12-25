@@ -7,6 +7,7 @@ interview_types = [
     ("Backend concepts grill", "concepts"),
     ("SQL", "sql"),
     ("Custom", "custom"),
+    ("Build with AI", "ade"),
 ]
 
 topic_lists = {
@@ -50,12 +51,16 @@ topic_lists = {
         "Database Design & Normalization", "Concurrency Control & Locking", "Transaction Management",
     ],
     "custom": ["Specify any topic"],
+    "ade": ["Warmup"],  # the codebases of the build round are in resources/ade
 }
 
 fixed_messages = {
     "intro": "Hi! Pick an interview type and click 'Generate a problem' to start.",
     "start": "Read the problem. Type your thoughts or clarifying questions below (Enter to send). Put code/notes in the editor - it is sent with your next message. Type 'hint' if stuck.",
     "start_practice": "Read the problem and give it a try. Ask the AI teacher how to approach it, why a choice works, or what goes wrong with another. Your code in the editor is sent with each message.",
+    "start_ade": "Talk or type. Answer in your own words, one question at a time. When you are both done, press Go to the build round.",
+    "intro_ade": "Hi, and thanks for coming. I am the AI interviewer for the first part. We will talk for a few minutes about your work and the ideas behind it, then you build something small without me. To start: who are you, and what have you worked on lately?",
+    "start_build": "The interviewer has left. I am a limited assistant: I explain syntax, APIs and error messages, and tell you where things are in the code. I do not design or write the feature, and I can be wrong, so check what I say.",
     "end": "Interview over. Your scored debrief is coming up.",
     "error": "An error occurred. Please try again.",
 }

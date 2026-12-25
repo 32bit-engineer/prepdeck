@@ -130,7 +130,7 @@ def test_unstarted_problems_are_reported_to_the_grader():
     r = FakeRouter()
     ctx = coding.prepare_interview("coding", "Easy", ["Arrays"], None, True, 40, r, count="3")
     ctx, history_, code, previous = coding.begin_attempt(ctx, "## Two Sum\nbody", r)
-    sec, attempted, _ = coding.interview_sections(ctx, "v1", history_)
+    sec, attempted, *_ = coding.interview_sections(ctx, "v1", history_)
     assert attempted == 1 and "PROBLEM 2 of 3: never started" in sec and "PROBLEM 3 of 3: never started" in sec
 
 

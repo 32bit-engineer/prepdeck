@@ -1,0 +1,30 @@
+{
+  "title": "Accept voucher codes",
+  "lang": "java",
+  "level": "Easy",
+  "summary": "The checkout of a web shop.",
+  "ticket": "Marketing is printing voucher codes, so the checkout has to take them. Customers will type them all kinds of ways. And nobody gets money out of the till because of a voucher.",
+  "from": "Hanna, marketing",
+  "targets": ["discount"],
+  "checks": [
+    ["percent", "A percentage comes off the cart"],
+    ["amount", "A fixed amount comes off the cart"],
+    ["typed", "Small letters and spaces around the code make no difference"],
+    ["not_below_zero", "The discount is never more than the cart costs"],
+    ["last_day", "A voucher works on its last day and not after it"],
+    ["minimum", "It is refused below its minimum, and works exactly at it"],
+    ["unknown", "An unknown or empty code is refused with a message"],
+    ["used", "It works once for each customer, and still for others"],
+    ["asking_is_free", "Showing the discount does not use the voucher up"],
+    ["gift_card", "Gift cards are never discounted"]
+  ],
+  "rubric": [
+    "'All kinds of ways': capitals and spaces. The book keeps codes in capitals, so the typed one has to be turned into that before looking it up and before asking who used it.",
+    "'Nobody gets money out of the till': a fixed amount can be more than the cart.",
+    "Gift cards: buying one with a voucher is money out of the till too. The comment in Item.java says so.",
+    "The page asks after every change, and markUsed belongs to the order service: discount() must not mark anything.",
+    "`valid until` includes that day.",
+    "The customer reads the message, so it should say what is wrong.",
+    "How to round a percentage is not decided anywhere: worth a line in the notes."
+  ]
+}

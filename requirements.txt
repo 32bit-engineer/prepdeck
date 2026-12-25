@@ -13,3 +13,4 @@ pygments
 cryptography>=42
 psycopg[binary]>=3.2,<4  # PostgreSQL and Supabase; only used when DATABASE_URL names one
 PyMySQL>=1.1,<2        # the same for MySQL and MariaDB
+sqlglot>=30,<31      # rewrites a MySQL or Postgres query for SQLite, which checks SQL answers

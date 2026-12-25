@@ -18,8 +18,8 @@ def test_prompts_completeness() -> None:
     Test the completeness of prompts.
     """
 
-    assert len(prompts) == len(interview_types) * 3 + 1  # the extra one is the limited assistant of a timed low-level design simulation
-    assert "lld_sim_interviewer_prompt" in prompts
+    assert len(prompts) == len(interview_types) * 3 + 2  # the extra ones are the limited assistants of a timed low-level design simulation and of a build round
+    assert "lld_sim_interviewer_prompt" in prompts and "ade_sim_interviewer_prompt" in prompts
     for _, interview_type in interview_types:
         assert f"{interview_type}_problem_generation_prompt" in prompts
         assert f"{interview_type}_interviewer_prompt" in prompts

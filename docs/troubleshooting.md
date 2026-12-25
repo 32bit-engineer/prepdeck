@@ -33,6 +33,14 @@ Where to look first: `logs/app.log` when you run without Docker, `docker compose
 | "Running code is off because this system has no sandbox for it" | You run without Docker on Linux or WSL, where the code could read your keys and files. Use `./start.sh --docker`, or set `ALLOW_CODE_RUN=1` to run it unprotected on your own machine. |
 | Run tests or Submit says "available in Java, Python, JavaScript and C++" | The bank's hidden tests need typed values, which plain C functions cannot take. In C you can still Run, Compile, Debug and run your own scalar or string test cases; switch language to Submit. |
 
+## Voice
+
+| Problem | Fix |
+| --- | --- |
+| You can only type during a call | The note on the call says why: the browser cannot turn speech into text, the microphone was blocked, or the service refused. Stop voice, press Talk and choose another provider for "Turns your speech into text". |
+| The interviewer answers its own words, or stops when nobody spoke | It hears itself through the speakers. Use headphones or turn the volume down. |
+| The browser's voice sounds robotic | Pick another voice in the chooser, install a Premium or Enhanced one, use Edge, or choose a speech service. |
+
 ## Accounts
 
 | Problem | Fix |

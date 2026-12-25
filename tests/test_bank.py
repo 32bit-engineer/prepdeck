@@ -42,6 +42,25 @@ def test_cases_with_an_impossible_expected_value_are_dropped():
     assert len(bank.convert(ADD)["cases"]) == 20
 
 
+def test_cases_known_to_be_wrong_are_dropped(filled, monkeypatch):
+    before = bank._cases_of(bank.get("two-sum"))
+    wrong = [c for c in before if c[1] == 5]
+    monkeypatch.setattr(bank, "WRONG", {"two-sum": [bank._mark(*wrong[0])], "gone": ["x"]})
+    with sqlite3.connect(bank.path()) as con:
+        bank.settle(con)
+    after = bank._cases_of(bank.get("two-sum"))
+    assert wrong and after == [c for c in before if c not in wrong] and bank.get("two-sum")["ntests"] == len(after)
+
+
+@pytest.mark.parametrize("left, stays", [(bank.MIN_REVIEWED, True), (bank.MIN_REVIEWED - 1, False)])
+def test_a_checked_problem_may_keep_fewer_cases(filled, monkeypatch, left, stays):
+    monkeypatch.setattr(bank, "WRONG", {"two-sum": [bank._mark(*c) for c in bank._cases_of(bank.get("two-sum"))[left:]]})
+    with sqlite3.connect(bank.path()) as con:
+        bank.settle(con)
+    kept = bank.get("two-sum")
+    assert (kept["ntests"] == left) if stays else not kept
+
+
 def test_a_stray_overflowing_case_does_not_change_the_signature():
     cases = [(f"nums = [{i}], k = 1", str(i)) for i in range(30)] + [("nums = [99999999999], k = 1", "1")]
     p = bank.convert(record("x", py("f(self, nums: List[int], k: int) -> int"), cases))
@@ -102,6 +121,26 @@ def test_every_ladder_has_candidates_for_each_stage():
     assert len(bank.LADDERS) == 23
     for l in bank.LADDERS:
         assert l["warmup"] and len(l["build"]) >= 2 and l["disguised"], l["name"]
+
+
+# Listed in the ladders but not in today's bank, so the next candidate takes their place.
+SPARES = {"k-closest-points-to-origin", "non-overlapping-intervals", "find-if-path-exists-in-graph", "open-the-lock", "redundant-connection", "decode-ways",
+          "extra-characters-in-a-string"}
+
+
+def test_ladder_problems_exist_and_show_once():
+    for l in bank.LADDERS:
+        for stage in ("warmup", "build", "disguised"):
+            assert len(l[stage]) == len(set(l[stage])), (l["name"], stage)
+    if not bank.count():
+        pytest.skip("no problem bank here")
+    have = bank.info(sorted({s for l in bank.LADDERS for k in ("warmup", "build", "disguised") for s in l[k]}))
+    assert all(p["ntests"] > 0 for p in have.values())
+    for l in bank.LADDERS:
+        assert {s for k in ("warmup", "build", "disguised") for s in l[k]} - set(have) <= SPARES, l["name"]
+        steps = bank.ladder_steps(l, have)
+        assert [s["stage"] for s in steps] == ["warmup", "build", "build", "disguised"], l["name"]
+        assert len({s["slug"] for s in steps}) == 4, l["name"]
 
 
 def test_disguised_title_stays_hidden_until_solved(filled, monkeypatch):

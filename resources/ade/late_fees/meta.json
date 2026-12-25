@@ -1,0 +1,27 @@
+{
+  "title": "Charge for late books",
+  "lang": "python",
+  "level": "Easy",
+  "summary": "The loans of a town library.",
+  "ticket": "People bring books back weeks late and nothing happens. Charge them something, but keep it fair. Last year a man got a bill that was higher than the price of the book, never again.",
+  "from": "Ingrid, front desk",
+  "targets": ["late_fee"],
+  "checks": [
+    ["on_time", "A book that is back by its due date costs nothing"],
+    ["free_days", "The first late days in settings.py are free, and the day after them is not"],
+    ["per_day", "Each further late day costs the daily fee"],
+    ["still_out", "A book that is still out is charged up to today"],
+    ["stops", "The fee stops growing on the day the book comes back"],
+    ["closed_days", "Days on which the library is closed are not charged"],
+    ["junior", "Members under 16 pay nothing"],
+    ["book_price", "The fee is never more than the book is worth"]
+  ],
+  "rubric": [
+    "'Fair' is spelled out in settings.py: free days, and closed days on which nobody can return a book. A strong candidate uses both instead of inventing rules.",
+    "The cap is the price of the book, which is on the loan.",
+    "Juniors never owe money: a comment in library.py, not in the ticket.",
+    "A book that is still out has no return date: count to today. One that is back must not get more expensive.",
+    "Off by one: the due date itself is not late, and the free days come off before the fee starts.",
+    "Money is in cents."
+  ]
+}

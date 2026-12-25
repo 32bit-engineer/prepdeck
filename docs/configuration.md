@@ -151,29 +151,43 @@ This is off unless you switch it on.
 
 **Resume grill.** Put your resume (PDF, `.md` or `.txt`) in the `resume/` folder (the first file is used), upload it in the app, or set `RESUME_PATH`. The resume is sent once and condensed into a short list of claims that the interviewer works through. It leaves your machine only in that one request to your chosen model.
 
+## Build with AI
+
+- The warmup uses the interview model, the build round's assistant the "limited assistant" model, and the debrief the grading model, all set on the Models page. A small model is fine for the assistant.
+- The warmup lasts up to 12 minutes and the build round up to 45. "I need more time" adds half to both.
+- The hidden checks run in the same runner as every other project, so the language has to be available there. Without a runner the feature gets no mark, and the rest is still graded.
+- The role, background and resume text are stored with the interview in your own database, and go to the model that interviews and grades you.
+- To add a codebase, copy a folder in `resources/ade/`, and put its solution in `tests/ade_solutions/`. The tests check that the starter fails and the solution passes.
+
 ## Voice interviews
 
 Open an interview (or a practice problem) and press **Talk to the interviewer** (or **Talk to your teacher**). You pick a price (**Budget** or **Premium**), who provides the voice and which model, and you can paste a missing API key right there. While you talk, the chat is closed; stop the voice to type again.
 
 | | Live voice (Premium) | Step-by-step voice (Budget) |
 | --- | --- | --- |
-| How it works | One speech model listens and speaks at the same time, so you can interrupt it. | Your speech becomes text, your own chat model answers, and the answer is read aloud. |
+| How it works | One speech model listens and speaks at the same time, so you can interrupt it. | Your speech becomes text, your own chat model answers, and the answer is read aloud while it is still being written. |
 | Providers | OpenAI, Gemini, Grok, or a server with the OpenAI Realtime protocol (`LIVE_URL`) | Listening and speaking are chosen separately: OpenAI, Gemini, Grok, Groq, your own server, or your browser |
 | Chat model | Any. It checks your code when the voice asks it to. | Any, including Claude and local models |
-| Speech cost for 45 minutes | About $1 to $2.40, by provider, when 15 of them are silent | Free with the browser or your own server, otherwise about $0.15 to $0.30 |
+| Speech cost for 45 minutes | About $1 to $2.40, by provider, when 15 of them are silent | Free with the browser or your own server, otherwise about $0.15 to $0.35 |
 
 These costs, and the ones the app shows, are estimates from the providers' public price lists. What you actually pay may differ: your provider sets the price and bills you.
 
 - **Free keys:** a key on a provider's free plan works in Budget too, within that provider's own daily limits. Google, for one, may use what is said on a key without billing to improve its products, so leave out private details.
 - **Silence:** after 20 seconds without a word a live session is paused, and it comes back when you speak. Gemini, Grok and `LIVE_URL` servers are disconnected meanwhile; OpenAI goes on standby, at $0.02 instead of $0.05 a minute.
 
+- **Taking turns (Budget):** the words decide how long a silence ends your turn. After a question or a plain yes it is about a second, after a full sentence a second and a half, and after "and", "so" or "um" five seconds. If you go on after it took your pause for the end, nothing is lost: the reply is dropped, both parts count, and it waits a little longer for the rest of the call.
+- **Interrupting (Budget):** just start talking. The browser's own voice can be interrupted too: words that only repeat what it is saying are taken for its echo. Headphones make this more reliable.
+- **The browser's own voice** depends on what is installed. Edge has natural voices. On a Mac, add a Premium or Enhanced one under System Settings > Accessibility > Spoken Content, then restart the browser. The best one found is used first; you can pick another in the chooser.
+- **Browsers that cannot listen:** speech to text is built into Chrome, Edge, Safari 14.1 and later, and Firefox 160 and later on a computer (it downloads a language pack once and then works on the computer itself). In any other browser choose a speech service or your own server for listening. Without one you type, and the replies are still read aloud.
+- **How the interviewer looks:** Orb, Face, Dial, Dots or Waves. Pick one in the chooser or on the Models page; it is remembered in this browser. With reduced motion switched on, it does not move by itself.
+- **OpenAI's voice:** OpenAI closes `gpt-4o-mini-tts`, `tts-1` and `tts-1-hd` on January 6, 2027. From that day the app uses `gpt-realtime-2.1-mini` in their place, also for a `TTS_URL` that points at OpenAI. You can choose it before then.
 - **Claude** has no speech API, so it cannot be the voice itself. It works as the interviewer behind either kind of voice.
 - **Model names** are suggestions. Type any other model of that provider.
 - **"May not use this model":** keys can be limited to some models. Allow the speech model in the provider's project settings, or pick another provider.
 - **Your own server, from the page:** choose *Your own server* and give its address, for example `http://localhost:8000/v1`. Your browser talks to it directly, so the server has to allow this site (CORS).
 - **Your own server, for the whole app:** set `STT_*`, `TTS_*` or `LIVE_*` in `.env`. Used only with `SELF_HOST=true`.
 - **Claude as the interviewer:** works with Budget. Claude has no speech service of its own, so the listening and the voice come from another provider's key, your own server or the browser. With only a Claude key you get problems, test cases, typed chat and grading; Talk opens a chooser and starts once a speech provider with a key (or your own server, or the browser) is picked there.
-- Chrome's own speech recognition sends your audio to Google.
+- Chrome's own speech recognition sends your audio to Google. An online voice of your browser gets the text of the replies.
 - The interviewer follows your editor, test results and diagram as text. It never sees your screen or camera.
 - A microphone needs `https://` or `localhost`. API keys and the interviewer's instructions stay on the server; the browser never receives them.
 - Audio is passed through and never stored. The words are kept in the chat and graded with it, communication included.

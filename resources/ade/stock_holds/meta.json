@@ -1,0 +1,30 @@
+{
+  "title": "Hold stock during the checkout",
+  "lang": "python",
+  "level": "Hard",
+  "summary": "The stock count of a web shop.",
+  "ticket": "Two people paid for the last lamp again, and I had to call one of them. Keep it for whoever is at the checkout. But people wander off all the time, so not forever.",
+  "from": "Yusuf, shop owner",
+  "targets": ["hold", "release"],
+  "checks": [
+    ["held", "What one cart holds, no other cart can hold, and the product page shows only the rest"],
+    ["expires", "A hold ends after the time in settings.py"],
+    ["changed_cart", "Coming back with a changed cart replaces the hold, and its own old hold is not in the way"],
+    ["failed_change", "When the changed cart does not fit, the old hold stays"],
+    ["all_or_nothing", "If one product is short, nothing of that cart is held"],
+    ["release", "Closing the checkout gives everything back, also when it is reported twice"],
+    ["sold", "Paying uses up the hold, so the stock goes down once"],
+    ["paid_twice", "The same payment reported twice is counted once"],
+    ["late_payment", "A payment that comes after the hold ended still goes through while there is stock"],
+    ["not_theirs", "A late payment cannot take what another cart holds by now"]
+  ],
+  "rubric": [
+    "Nothing runs in the background here: a hold has to end by comparing times when somebody asks.",
+    "available() is used by the product page and by sell(): once holds count, the holder's own payment must not be refused because of their own hold.",
+    "A changed cart replaces the hold. Adding to it, or dropping the old one before knowing that the new one fits, are the usual mistakes.",
+    "A cart with several products is held as a whole or not at all.",
+    "The docstring of sell says that the provider repeats calls: remember which carts were paid.",
+    "A late payment is the hard case: deliver if possible, but never from somebody else's hold.",
+    "How long to hold is already in settings.py."
+  ]
+}
