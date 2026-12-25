@@ -10,7 +10,7 @@ from typing import List, Dict, Generator, Optional, Tuple, Any
 
 import httpx
 from openai import OpenAI
-from api import keys, langs
+from api import keys, langs, reports
 from utils.errors import APIError
 
 try:
@@ -756,6 +756,8 @@ class LLMManager:
         user = f"Difficulty: {difficulty}. Topic: {topic}."
         if requirements:
             user += f" Extra requirements: {requirements}"
+        if interview_type != "resume":
+            user += reports.note(reports.pick(requirements))
         if interview_type == "resume":
             resume = load_resume_text(resume_file)
             if not resume:
@@ -769,6 +771,8 @@ class LLMManager:
         for text in self.get_text(messages, max_tokens=self.max_tokens_problem):
             problem += text
             yield problem
+        if problem and interview_type != "resume" and (drew := reports.sources(reports.pick(requirements))):
+            yield problem + drew  # what it was written with in mind, under the problem
 
     def get_starter_code(self, problem: str, interview_type: str, lang: str = "java") -> Tuple[str, str]:
         """Skeleton for the editor (Java unless another language is asked for). Returned twice (code, previous_code) so it is only sent to the interviewer once edited."""
