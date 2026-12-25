@@ -58,7 +58,7 @@
   const chatCost = (engine) => options.brain_cost * (engine === "live" ? 0.2 : 1);  // behind a live voice it only checks your work now and then
   const KINDS = {
     text: { name: "Text chat", tag: "Quiet", what: "You type and the interviewer replies in writing." },
-    budget: { name: "Budget", tag: "Cheap", what: "Natural voices from a speech service, with a short pause before each reply. Works with any chat model, and with a key on a free plan: the provider sets its limits." },
+    budget: { name: "Budget", tag: "Cheap", what: "Natural voices from a speech service, with a wait of about 5 to 15 seconds before each reply, depending on the models. Works with any chat model, and with a key on a free plan: the provider sets its limits." },
     premium: { name: "Premium", tag: "Most real", what: "One speech model listens and speaks at the same time. You can interrupt it, and it reacts at once." },
   };
   const face = (id) => `<span class="vp-top"><i class="vp-art" aria-hidden="true"><u></u><u></u><u></u><u></u><u></u></i><em>${KINDS[id].tag}</em></span><b>${KINDS[id].name}</b><span class="vp-what">${KINDS[id].what}</span>`;
@@ -677,6 +677,7 @@
     c.speaking = () => (!inBrowser || !playing?.on || playing.voice === null ? 0 : performance.now() - (c.beat || -1e9) < 900 ? 0.05 + 0.1 * Math.exp(-(performance.now() - c.beat) / 160) : 0.07 + 0.05 * Math.abs(Math.sin(performance.now() / 170) * Math.sin(performance.now() / 430)));
     // for the call that takes over: what was not said to the end, and how far a reply that is still being written was read
     const left = () => ({ id, at, done: done || hushed, text: [playing?.text, ...ready.map((p) => p.text)].filter(Boolean).join(" ") });
+    c.waiting = () => ready.length > 0 || !!playing && !playing.on;  // words without their sound yet
     return { say, hush, saying, left, ownVoice: inBrowser, begun: () => begun, busy: () => !!playing?.on, writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = begun = false; } };
   }
 
@@ -705,7 +706,7 @@
     if (c.cut) { ai = 0; c.cut = false; }  // stopped short: the picture stops with it
     ai += (loud - ai) * (loud > ai ? 0.5 : 0.08);
     me += (mic - me) * (mic > me ? 0.5 : 0.08);
-    const state = !c.ready ? "connecting" : ai > 0.006 ? "speaking" : c.muted ? "muted" : me > Math.max(0.012, c.floor * 3) || (c.talking || c.holding) && !c.typed ? "hearing" : (c.engine === "steps" ? replying() : c.thinking) ? "thinking" : c.asleep ? "resting" : "listening";
+    const state = !c.ready ? "connecting" : ai > 0.006 ? "speaking" : c.muted ? "muted" : me > Math.max(0.012, c.floor * 3) || (c.talking || c.holding) && !c.typed ? "hearing" : (c.engine === "steps" ? replying() || c.waiting?.() : c.thinking) ? "thinking" : c.asleep ? "resting" : "listening";
     if (state !== c.state || !stage.dataset.set) {
       if (state !== "listening" || !c.since || t - c.since > 350) { c.state = stage.dataset.state = state; stage.dataset.set = 1; stage.querySelector("b").textContent = WORDS[state](); c.since = 0; } else c.since ||= t;
     }
