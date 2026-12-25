@@ -1,4 +1,5 @@
 import re
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
@@ -10,6 +11,8 @@ from starlette.testclient import TestClient
 
 from api import auth, db, mailer, users
 from ui import account
+
+LATER = mailer.later  # conftest.py makes it send at once
 
 
 @pytest.fixture
@@ -213,6 +216,24 @@ def test_another_website_cannot_sign_a_user_out(client, mails):
         assert client.post("/auth/logout", headers={"sec-fetch-site": site}).status_code == 403
     assert client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]}).status_code == 200  # still signed in
     assert client.post("/auth/logout", headers={"sec-fetch-site": "same-origin"}).status_code == 200
+
+
+def test_a_slow_mail_server_holds_up_nobody_and_gives_no_account_away(client, mails, monkeypatch):
+    client.post("/auth/verify", json={"email": "a@b.co", "code": signup(client, mails)})
+    auth._fails.clear()
+    go, went = threading.Event(), []
+    monkeypatch.setattr(mailer, "later", LATER)
+    monkeypatch.setattr(mailer, "send", lambda to, template, **v: go.wait(20) and went.append((to, template)))
+    try:
+        start = time.time()
+        for path, email in (("forgot", "a@b.co"), ("forgot", "nobody@b.co"), ("resend", "a@b.co")):
+            assert client.post(f"/auth/{path}", json={"email": email}).json() == {"ok": True}
+        assert client.post("/auth/login", json={"email": "a@b.co", "password": "correct horse"}).status_code == 200
+        assert time.time() - start < 10 and not went  # none of them waited for the email, which is still on its way
+    finally:
+        go.set()
+    mailer.queue.submit(lambda: None).result(20)
+    assert went == [("a@b.co", "reset")]
 
 
 def test_password_reset_signs_everyone_out(client, mails):

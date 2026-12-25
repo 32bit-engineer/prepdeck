@@ -457,7 +457,7 @@ def test_a_code_works_once(monkeypatch):
 
 def test_signing_up_twice_at_once_makes_one_account(monkeypatch):
     monkeypatch.setattr(auth.mailer, "send", lambda *a, **k: None)
-    got = together(lambda i: auth.register("a@example.test", "Correct-horse-9", "someone"), 4)
+    got = together(lambda i: auth.register("a@example.test", "Correct-horse-9", "someone")(), 4)
     assert not [g for g in got if g is not None and not isinstance(g, auth.AuthError)]
     assert [u["username"] for u in db.query("SELECT username FROM users")] == ["someone"]
 
