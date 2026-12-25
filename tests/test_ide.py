@@ -65,3 +65,16 @@ def test_infinite_loop_is_stopped(monkeypatch):
     monkeypatch.setattr(runner, "RUN_TIMEOUT", 2)
     out = runner.run_project("public class Main { public static void main(String[] a) { while (true) {} } }")
     assert "Stopped after" in out
+
+
+@pytest.mark.parametrize("code, name", [
+    ("public class Main { enum State { ON } public static void main(String[] a) { } }", "Main"),
+    ("public class Main {\n  static class Node { int v; }\n  // the last class wins\n  String s = \"class Fake {\";\n  public static void main(String[] a) { } }", "Main"),
+    ("package app;\nclass Helper { }\npublic class Main { static class Runner { public static void main(String[] a) { } } }", "app.Main$Runner"),
+])
+def test_the_class_around_main_is_run(code, name):
+    assert runner._main_class({"Main.java": code}) == name
+
+
+def test_an_enum_above_main_does_not_stop_the_program():
+    assert runner.run_project("public class Main { enum State { ON }\n public static void main(String[] a) { System.out.println(State.ON); } }").strip() == "ON"

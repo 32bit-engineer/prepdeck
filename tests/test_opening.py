@@ -248,3 +248,16 @@ def test_an_interview_that_could_not_be_graded_goes_on():
     list(coding.finish_interview("text", "mine", "", [], ctx, router=type("Router", (), {"get": get})()))
     assert coding.autosave("mine, longer", "", ctx) != str(ctx["attempt_id"])
     assert db.get_attempt(ctx["attempt_id"])["code"] == "mine, longer"
+
+
+def test_the_score_at_the_top_is_the_whole_interviews(page, monkeypatch):
+    pid, iid = db.add_problem("coding", "Arrays", "Easy", "## Two Sum\n\ntext", "class Solution {}", "m"), db.add_interview(45, 2)
+    c = {"attempt_id": db.add_attempt(pid, "m", interview_id=iid), "problem_id": pid, "interview_id": iid, "planned": 2, "index": 2, "type": "coding", "model": "m"}
+
+    def finish(*a, **k):
+        yield "**No Hire**"
+        db.finish_attempt(c["attempt_id"], "x", 1)
+        db.finish_interview_row(iid, "x", 2.5)
+    monkeypatch.setattr(coding, "finish_interview", finish)
+    *_, last = handler(page, "grade").fn("d", "code", "", [], [], c, "")
+    assert any("2.5 out of 5" in str(v) for v in last.values())

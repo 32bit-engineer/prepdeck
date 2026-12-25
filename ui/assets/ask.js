@@ -33,6 +33,7 @@
       return document.querySelector("#next_btn.to-build") ? { title: "Go to the build round?", text: "The interviewer leaves and you cannot come back to this conversation. Your code opens, and a new clock starts.", yes: "Start building" }
         : { title: "Go to the next problem?", text: "You cannot come back to this one. Your work on it is saved and graded at the end.", yes: "Next problem" };
     },
+    reset_go: { title: "Delete what you ticked?", text: "This cannot be undone.", yes: "Delete for good", danger: true },
     server_remove: { title: "Remove your server?", text: "Its address, key and headers are deleted. You would have to enter them again.", yes: "Remove server", danger: true },
     delete_post: { title: "Delete your post?", text: "It disappears for everyone. This cannot be undone.", yes: "Delete post", danger: true },
   };

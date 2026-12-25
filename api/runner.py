@@ -258,15 +258,26 @@ def split_files(code: str) -> List[Tuple[str, str]]:
     return files
 
 
+QUIET_JAVA = re.compile(r'"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|//[^\n]*|/\*[\s\S]*?\*/')  # strings and comments
+
+
 def _main_class(files: dict) -> str:
-    """Qualified name of the class that declares main, preferring Main.java; '' if none does."""
+    """Qualified name of the class whose braces enclose main, preferring Main.java; '' if none does."""
     for name in sorted(files, key=lambda n: n != "Main.java"):
-        text = files[name]
-        m = re.search(r"static\s+void\s+main\s*\(", text)
-        if m:
-            declared = re.findall(r"\b(?:class|enum|record|interface)\s+(\w+)", text[: m.start()])
-            pkg = re.search(r"^\s*package\s+([\w.]+)\s*;", text, re.M)
-            return (f"{pkg[1]}." if pkg else "") + (declared[-1] if declared else Path(name).stem)
+        text = QUIET_JAVA.sub(" ", files[name])
+        around, declared = [], ""  # one entry for each open brace: the class it belongs to, or ""
+        for m in re.finditer(r"\b(?:class|enum|record|interface)\s+(\w+)|[{};]|static\s+void\s+main\s*\(", text):
+            if m[1]:
+                declared = m[1]
+            elif m[0] in "{};":
+                if m[0] == "{":
+                    around.append(declared)
+                elif m[0] == "}" and around:
+                    around.pop()
+                declared = ""
+            else:
+                pkg = re.search(r"^\s*package\s+([\w.]+)\s*;", text, re.M)
+                return (f"{pkg[1]}." if pkg else "") + ("$".join(filter(None, around)) or Path(name).stem)
     return ""
 
 

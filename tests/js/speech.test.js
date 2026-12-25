@@ -1,7 +1,7 @@
 // What a voice call decides from words: how a reply is said, when your turn ends, what is only its echo, which voice is used. Run with  node tests/js/speech.test.js
 const assert = require("node:assert/strict");
 const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../ui/assets/voice-text.js"), "utf8");
-const { aloud, sentences, phrases, ready, patience, unecho, english, natural } = new Function(`${source}\nreturn voiceText;`)();
+const { aloud, sentences, phrases, ready, patience, unecho, saidSince, english, natural } = new Function(`${source}\nreturn voiceText;`)();
 
 assert.deepEqual(sentences(aloud("Good start. Is it O(n)? Try 3.5 next!")), ["Good start.", "Is it O of n?", "Try 3.5 next!"]);
 assert.deepEqual(sentences(aloud("**Think about**\n- the empty input\n- duplicates")), ["Think about.", "the empty input.", "duplicates"]);
@@ -46,6 +46,13 @@ assert.equal(unecho("what is the time complexity of your approach it is linear I
 assert.equal(unecho("wait I want to change my answer", said), "wait I want to change my answer");
 assert.equal(unecho("complexity of your approach wait", said), "wait");
 assert.equal(unecho("It's O(n).", ""), "It's O(n).");
+// only what was said while the recording ran counts: an answer in the interviewer's own words stays whole
+const lines = [{ text: "I have read the problem", until: 1000 }, { text: "Can the input be empty", until: 0 }];
+assert.equal(saidSince(lines, 1500), "Can the input be empty");
+assert.equal(saidSince(lines, 600, true), "read the problem Can the input be empty");  // 0.4 s of the first line: its last words
+assert.equal(saidSince(lines, -9000, true), saidSince(lines, -9000));
+assert.equal(saidSince(lines, 900), "I have read the problem Can the input be empty");
+assert.equal(unecho("Hi. I have read the problem. What about duplicates?", saidSince(lines.slice(0, 1), 1500)), "Hi. I have read the problem. What about duplicates?");
 
 // the best voice first
 const v = (name, lang = "en-US", localService = true) => ({ name, lang, localService });

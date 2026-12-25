@@ -55,6 +55,16 @@ def save(uid: int, provider: str, key: str) -> float:
     return added
 
 
+def swap(uid: int, provider: str, key: str, test):
+    """Save this key if it works. test: () -> (ok, message), asked with the new key in place; if it fails, the key from before is back."""
+    before = get(uid, provider)
+    added = save(uid, provider, key)
+    ok, message = test()
+    if not ok:
+        save(uid, provider, before) if before else remove(uid, provider, added)
+    return ok, message
+
+
 CUSTOM = "custom"  # a user's own server: its address, key, extra headers and model names, kept together as one sealed JSON text
 
 

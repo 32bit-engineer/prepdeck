@@ -407,13 +407,13 @@
     let speaking = 0, quietSince = 0, under = false, recorder = null, last = Promise.resolve(), tap = null;
     const mime = ["audio/webm;codecs=opus", "audio/mp4", "audio/ogg;codecs=opus"].find((m) => window.MediaRecorder?.isTypeSupported(m)) || "";
     const record = () => {
-      const parts = [], own = mouth.saying(), before = last, from = Date.now(), r = recorder = new MediaRecorder(tap.stream, { mimeType: mime, audioBitsPerSecond: 32000 });
+      const parts = [], before = last, from = Date.now(), r = recorder = new MediaRecorder(tap.stream, { mimeType: mime, audioBitsPerSecond: 32000 });
       let done;
       last = new Promise((ok) => { done = ok; });  // two pieces may be on their way together: they are taken in the order they were said
       r.ondataavailable = (e) => parts.push(e.data);
       r.onstop = async () => {
         if (call !== c || r.dropped) return done();
-        const seconds = (Date.now() - from) / 1000, echo = `${own} ${mouth.saying()}`, sound = new Blob(parts, { type: mime.split(";")[0] });
+        const seconds = (Date.now() - from) / 1000, echo = mouth.saying(from - LATE * 1000, true), sound = new Blob(parts, { type: mime.split(";")[0] });
         const read = async () => {
           const res = await listenTo(sound), out = await res.json().catch(() => ({}));
           if (!res.ok) throw new Error(out.error || "Your speech could not be turned into text.");
@@ -424,12 +424,13 @@
           await before;
           if (call !== c) return;
           c.heard += seconds;
-          if (!take(heard, echo) && !echo.trim() && !queue.length) c.note = "That was not clear. Could you say it again?";
+          if (!take(heard, echo) && !mouth.saying(r.until - 700) && !queue.length)  // speech that went on after the voice was not only the voice
+            c.note = "That was not clear. Could you say it again?";
         } catch (e) { fallback(e.message); } finally { c.thinking--; done(); }
       };
       r.start();
     };
-    const finish = (drop) => { if (recorder?.state === "recording") { recorder.dropped = drop; if (!drop) c.thinking = (c.thinking || 0) + 1; recorder.stop(); } recorder = null; ended = quietSince || Date.now(); speaking = quietSince = over = 0; };
+    const finish = (drop) => { if (recorder?.state === "recording") { recorder.dropped = drop; recorder.until = quietSince || Date.now(); if (!drop) c.thinking = (c.thinking || 0) + 1; recorder.stop(); } recorder = null; ended = quietSince || Date.now(); speaking = quietSince = over = 0; };
 
     // --- by the browser: it gives words while you talk, some of them not certain yet
     let closing = 0, deaf = 0, since = 0, finishWords = () => {};
@@ -565,7 +566,7 @@
     c.out = node;
     const inBrowser = using("speak").provider === "browser", piece = new RegExp(`[^]{1,${using("speak").limit}}(?=\\s|$)|[^]{1,${using("speak").limit}}`, "g");
     let lines = [];  // what is being said, and was a moment ago: the microphone may hear it
-    const saying = () => { lines = lines.filter((x) => !x.until || Date.now() - x.until < 1500); return lines.map((x) => x.text).join(" "); };
+    const saying = (from = Date.now() - 1500, tail = false) => { lines = lines.filter((x) => !x.until || Date.now() - x.until < LONGEST + 60000); return voiceText.saidSince(lines, from, tail); };
 
     // The sound of one piece as it arrives: raw 24 kHz pieces from most services, or one finished file.
     const fetchAudio = (text) => {

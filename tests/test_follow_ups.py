@@ -46,6 +46,16 @@ def test_it_is_still_there_after_a_reload_and_on_the_next_problem_but_not_in_pra
     assert coding.prepare_interview("coding", "Easy", "Arrays", pid, False, 0, r, grill=100)["grill"] == 0
 
 
+def test_a_reload_keeps_what_was_picked_for_the_next_problem(monkeypatch):
+    r = FakeRouter()
+    ctx = coding.prepare_interview("coding", "Easy", ["Arrays", "Heap"], None, True, 45, r, count="2")
+    ctx, *_ = coding.begin_attempt({**ctx, "stored": True}, "## Two Sum\nbody", r)
+    back = lambda: coding.prepare_interview("coding", "Easy", "Arrays", ctx["problem_id"], False, 0, r, resume_id=ctx["attempt_id"])
+    assert back()["stored"] is True and back()["choice"] == {"type": "coding", "difficulty": "Easy", "topic": ["Arrays", "Heap"]}
+    coding.db.execute("UPDATE interviews SET choice = NULL")  # begun before the pick was stored
+    assert back()["stored"] is True and back()["choice"]["topic"] == db.RANDOM
+
+
 def test_the_grader_hears_about_it_but_not_for_the_limited_assistant():
     assert "75%" in coding.grill_grading({"type": "coding", "grill": 75})
     assert coding.grill_grading({"type": "coding", "grill": 0}) == ""

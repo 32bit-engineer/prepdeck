@@ -48,16 +48,11 @@ def save_key(router: Router, provider: str, key: str):
         return "Sign in first.", False
     if provider not in models.CLOUD:
         return "Pick a provider.", False
-    before = keys.get(uid, provider)
     try:
-        added = keys.save(uid, provider, key)
+        ok, message = keys.swap(uid, provider, key, lambda: test_model(router, f"{provider}:{models.CLOUD[provider][4][0]}"))
     except APIError as e:
         return str(e), False
-    ok, message = test_model(router, f"{provider}:{models.CLOUD[provider][4][0]}")
-    if ok:
-        return f"Saved. {message}", True
-    keys.save(uid, provider, before) if before else keys.remove(uid, provider, added)
-    return f"Not saved. {message}", False
+    return f"{'Saved' if ok else 'Not saved'}. {message}", ok
 
 
 def discover(url: str, key: str, headers: dict) -> list:

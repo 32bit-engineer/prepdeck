@@ -261,8 +261,8 @@ def last_practice(problem_id) -> Optional[Dict[str, Any]]:
     return rows[0] if rows else None
 
 
-def add_interview(minutes: int, planned: int) -> int:
-    return execute("INSERT INTO interviews (started_at, minutes, planned) VALUES (?,?,?)", time.time(), minutes, planned)
+def add_interview(minutes: int, planned: int, choice: Optional[dict] = None) -> int:
+    return execute("INSERT INTO interviews (started_at, minutes, planned, choice) VALUES (?,?,?,?)", time.time(), minutes, planned, json.dumps(choice) if choice else None)
 
 
 def set_deadline(interview_id: int, deadline: float) -> None:

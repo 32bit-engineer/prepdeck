@@ -496,8 +496,19 @@ async def _key(request: Request):
         raise APIError("That provider cannot be used for voice.")
     if keys.self_host():
         raise APIError(f"This app reads its keys from .env: set {models.CLOUD[provider][3]} there and restart.")
-    await run_in_threadpool(keys.save, users.current.get(), provider, _text(b, "key"))
+    ok, message = await run_in_threadpool(keys.swap, users.current.get(), provider, _text(b, "key"), lambda: _works(provider))
+    if not ok:
+        raise APIError(f"Not saved. {message}")
     return JSONResponse(await run_in_threadpool(options))
+
+
+def _works(provider: str):
+    """(ok, message): whether the user's key for this provider gets an answer. The same question as on the Models page."""
+    try:
+        models.Router(None).get(f"{provider}:{models.CLOUD[provider][4][0]}")
+        return True, ""
+    except Exception as e:  # whatever went wrong, the old key has to come back
+        return False, str(e) if isinstance(e, APIError) else f"{models.CLOUD[provider][0]} did not answer. Try again."
 
 
 async def _speak(request: Request):

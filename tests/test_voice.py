@@ -3,6 +3,9 @@ import json
 from pathlib import Path
 
 import pytest
+from cryptography.fernet import Fernet
+from starlette.applications import Starlette
+from starlette.testclient import TestClient
 
 from api import db, keys, relay, users, voice
 from api.llm import CODE_MARK, NOTES_MARK
@@ -98,6 +101,29 @@ def test_on_a_public_site_only_the_users_own_key_is_used(net, monkeypatch):
         assert voice.key_for("openai") == "sk-mine" and by("listen") == "openai"
         users.current.set(8)
         assert voice.key_for("openai") == "" and by("listen") == "browser"
+    finally:
+        users.current.reset(token)
+
+
+def test_a_wrong_key_never_replaces_a_working_one(net, monkeypatch, tmp_path):
+    monkeypatch.setenv("SELF_HOST", "false")
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "t.db"))
+    monkeypatch.setenv("KEY_ENCRYPTION_KEYS", Fernet.generate_key().decode())
+    works = {"sk-good-one", "sk-good-two"}
+
+    def get(self, spec, retest=False):
+        if keys.get(7, spec.partition(":")[0]) not in works:
+            raise voice.APIError("OpenAI did not accept your key.")
+
+    monkeypatch.setattr(voice.models.Router, "get", get)
+    monkeypatch.setattr(voice, "options", lambda: {"ok": True})
+    site, token = TestClient(Starlette(routes=voice.routes)), users.current.set(7)
+    save = lambda key: site.post("/voice/key", json={"provider": "openai", "key": key})
+    try:
+        assert "Not saved" in save("sk-wrong-one").json()["error"] and keys.get(7, "openai") == ""
+        assert save("sk-good-one").json() == {"ok": True}
+        assert "Not saved" in save("sk-wrong-one").json()["error"] and keys.get(7, "openai") == "sk-good-one"
+        assert save("sk-good-two").json() == {"ok": True} and keys.get(7, "openai") == "sk-good-two"
     finally:
         users.current.reset(token)
 
