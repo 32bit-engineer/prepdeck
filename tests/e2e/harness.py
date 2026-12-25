@@ -38,7 +38,8 @@ class Server:
     def env(self) -> dict:
         env = {"PATH": os.environ["PATH"], "HOME": str(self.data), "ENV_FILE": str(self.env_file), "DATA_DIR": str(self.data), "PORT": str(self.port),
                "ACCESS_TTL_SECONDS": str(self.access), "REFRESH_TTL_SECONDS": str(self.refresh), "SKIP_LLM_TEST": "1", "BANK_AUTO_DOWNLOAD": "0",
-               "GRADIO_ANALYTICS_ENABLED": "False", "BANK_DB": str(self.data / "bank.db"), "PYTHONDONTWRITEBYTECODE": "1", "DATABASE_URL": self.database}
+               "GRADIO_ANALYTICS_ENABLED": "False", "BANK_DB": str(self.data / "bank.db"), "PYTHONDONTWRITEBYTECODE": "1", "DATABASE_URL": self.database,
+               "MPLCONFIGDIR": os.path.expanduser("~/.matplotlib")}  # Gradio loads matplotlib at the first event, which searches a Mac's fonts for 17 s when their list is not there
         if self.secret:
             env["JWT_SECRET"] = self.secret
         return env
