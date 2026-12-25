@@ -195,3 +195,9 @@ def test_images_are_re_encoded_limited_and_cleaned_up(tmp_path, monkeypatch):
     monkeypatch.setattr(time, "time", lambda: now + 2 * 86400)
     community.save_image(1, buf.getvalue())  # the day-old one that no post uses goes
     assert community.load_image(url.rsplit("/", 1)[1]) is None
+
+
+def test_the_build_round_has_no_submit_button_to_name():
+    assert "Press Run" in problem_tabs.submissions_html({"problem_id": 1, "type": "ade", "mode": "interview"})
+    assert "not kept" in problem_tabs.submissions_html({"problem_id": 1, "type": "ade", "mode": "practice"})
+    assert "Press Submit" in problem_tabs.submissions_html({"problem_id": 1, "type": "coding"})

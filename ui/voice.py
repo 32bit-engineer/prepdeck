@@ -10,6 +10,7 @@ from api.diagram import with_diagram
 from api.llm import NOTES_MARK, unforge, unforged, with_teaching, with_voice
 from ui import coding
 from utils.errors import APIError
+from utils.maths import readable
 
 ASK_REVIEW = ("(Voice call: the interviewer asked you to check before answering. Look at the current code or design and at what was just said, use your tools if they help, "
               "and reply with what the interviewer should say next: at most three short spoken sentences, no code, no markdown. The rules about what may be revealed still hold.)")
@@ -23,12 +24,12 @@ def spoken(events):
         if first is None:
             first = max((i for i, (user, _) in enumerate(display) if user is not None), default=-1) + 1
         last = history, display, code
-        text, now = "\n\n".join(m for _, m in display[first:] if m), time.monotonic()
+        text, now = readable("\n\n".join(m for _, m in display[first:] if m)), time.monotonic()
         if sent is None or text != sent and now - at >= 0.1:
             sent, at = text, now
             yield *last, json.dumps({"id": id_, "text": text, "done": False})
     if last:
-        yield *last, json.dumps({"id": id_, "text": "\n\n".join(m for _, m in last[1][first:] if m), "done": True})
+        yield *last, json.dumps({"id": id_, "text": readable("\n\n".join(m for _, m in last[1][first:] if m)), "done": True})
 
 
 def on_call(message, code, previous_code, history, display, ctx, diagram, *, router):

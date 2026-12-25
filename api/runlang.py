@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import sys
 import tempfile
 from pathlib import Path
@@ -215,6 +216,19 @@ def _compile_c(d: str, lang: str, sources: List[str], out: str = "run", syntax_o
     return runner._exec(cmd, d, COMPILE_TIMEOUT)
 
 
+CRASH = {signal.SIGSEGV: "segmentation fault (a bad pointer, or recursion that never ends)", signal.SIGBUS: "segmentation fault (a bad pointer, or recursion that never ends)",
+         signal.SIGABRT: "aborted (an uncaught exception, a failed assert or a bad free)", signal.SIGFPE: "arithmetic error (division by zero?)"}  # as in harness/rt.hpp
+
+
+def _run_c(d: str) -> str:
+    """The output of the built program, and why it ended when it crashed: nothing else says so."""
+    status, out = runner._exec(["./run"], d, RUN_TIMEOUT)
+    out = _clean(out)
+    if status < -1:  # -1 is ours: too long, or no runner; the output says which
+        return f"{out}\n\nThe program crashed: {CRASH.get(-status, f'killed by signal {-status}')}".strip()
+    return out or "(finished with no output)"
+
+
 def _c_compile_check(code: str, lang: str, run: bool) -> str:
     with tempfile.TemporaryDirectory(prefix="interview-run-") as d:
         ext = langs.LANGS[lang]["ext"]
@@ -226,8 +240,7 @@ def _c_compile_check(code: str, lang: str, run: bool) -> str:
             return "Compiled successfully" + (f"\n\n{_clean(out)}" if out.strip() else "")
         if not re.search(r"\bmain\s*\(", _strip_comments(code)):
             return "Compiled successfully\n\nNothing to run: there is no main function. Add one, or use Run tests."
-        _, out = runner._exec(["./run"], d, RUN_TIMEOUT)
-        return _clean(out) or "(finished with no output)"
+        return _run_c(d)
 
 
 def _c_debug(code: str, statements: str, lang: str) -> str:
@@ -239,8 +252,7 @@ def _c_debug(code: str, statements: str, lang: str) -> str:
         status, out = _compile_c(d, lang, [f"debug.{ext}"])
         if status != 0:
             return "Compilation failed\n\n" + _clean(out)
-        _, out = runner._exec(["./run"], d, RUN_TIMEOUT)
-        return _clean(out) or "(finished with no output)"
+        return _run_c(d)
 
 
 CPP_BANK_MAIN = r"""
@@ -560,7 +572,7 @@ def _project(files: List[Tuple[str, str]], lang: str, mode: str, statements: str
                 return "Compiled successfully" + (f"\n\n{_clean(out)}" if out.strip() else "")
             if mode == "run" and not has_main:
                 return "Compiled successfully\n\nNothing to run: there is no main function. Add one, for example in main" + SOURCE[lang][0] + "."
-            _, out = runner._exec(["./run"], d, RUN_TIMEOUT)
+            return _run_c(d)
         return _clean(out) or "(finished with no output)"
 
 
