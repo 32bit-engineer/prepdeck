@@ -48,6 +48,13 @@ def no_plan(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def mail_at_once(monkeypatch):
+    """Emails are sent after the answer (mailer.later): a test reads them right after it."""
+    from api import mailer
+    monkeypatch.setattr(mailer, "later", lambda fn, *args: fn(*args))
+
+
+@pytest.fixture(autouse=True)
 def database(request, monkeypatch, tmp_path):
     from api import db, servers, stores
     monkeypatch.setattr(db, "DATA", tmp_path / "data")  # never the real files

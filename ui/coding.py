@@ -1683,7 +1683,7 @@ def get_problem_solving_ui(
             One event with as few page updates as possible: each one makes the browser redraw, and they used to add up to seconds."""
             first, text = opening(c), stored_statement(c)
             lang = db.get_setting("code.lang", "java")
-            if text and c.get("mode") == "practice":  # nothing to write and nobody to wait for: one update
+            if text and (c.get("mode") == "practice" or c.get("resume")):  # nothing to write and nobody to wait for: one update
                 yield merged(first, ready(*begin_attempt({**c, "lang": lang}, text, router), key))
                 return
             yield first
@@ -1694,7 +1694,8 @@ def get_problem_solving_ui(
             except Exception:
                 yield {session_state: ""}
                 raise
-            yield ready(*started, key)
+            # all of it again: a busy browser can drop the first update, and only that one shows the workspace (#68)
+            yield {**merged(first, ready(*started, key)), description: text}
 
         def start_context(type_, difficulty, topic, is_timed, mins, count, resume_path, ai_written, grill, grill_level, watch, *about):
             if models.has_ai():  # without a model it is practice, which is never watched

@@ -15,8 +15,8 @@ def make(reply):
 
 
 def test_strips_fence():
-    code = "class Solution {}\n"
-    assert make("```java\nclass Solution {}\n```").get_starter_code("p", "coding") == (code, code)
+    code = "class Solution {\n    public int f(int n) {\n        // your code here\n    }\n}\n"
+    assert make(f"```java\n{code}```").get_starter_code("p", "coding") == (code, code)
 
 
 def test_falls_back_on_error():

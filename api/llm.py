@@ -10,7 +10,7 @@ from typing import List, Dict, Generator, Optional, Tuple, Any
 
 import httpx
 from openai import OpenAI
-from api import keys, langs, reports
+from api import keys, langs, reports, starters
 from utils.errors import APIError
 
 try:
@@ -837,7 +837,7 @@ class LLMManager:
         try:
             text = "".join(self.get_text(messages, stream=False, max_tokens=300)).strip()
             fenced = re.search(r"```[^\n]*\n(.*?)(?:```|\Z)", text, re.S)
-            code = (fenced.group(1) if fenced else text).strip()
+            code = starters.bare(fenced.group(1) if fenced else text, langs.norm(lang), interview_type).rstrip()
         except APIError as e:
             logging.error(f"Starter code generation failed: {e}")
             code = ""

@@ -7,11 +7,23 @@ console instead, so sign-up works on a laptop with no mail server. Use it with a
 import logging
 import os
 import smtplib
+from concurrent.futures import ThreadPoolExecutor
 from email.message import EmailMessage
 
 from resources.emails import render
 
 log = logging.getLogger("mailer")
+queue = ThreadPoolExecutor(1, "mail")
+
+
+def later(fn, *args) -> None:
+    """Send after the answer. An email takes seconds: nobody should wait for that, and the wait would tell a stranger that the address has an account."""
+    def run():
+        try:
+            fn(*args)
+        except Exception as e:
+            log.error("An email could not be sent: %s: %s", type(e).__name__, e)
+    queue.submit(run)
 
 
 def configured() -> bool:

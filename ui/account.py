@@ -25,7 +25,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from starlette.routing import Route
 
-from api import auth, bank, db, langs, runner, users
+from api import auth, bank, db, langs, mailer, runner, users
 
 ASSETS = Path(__file__).parent / "assets"
 log = logging.getLogger(__name__)
@@ -175,7 +175,7 @@ _desk = ThreadPoolExecutor(1)  # one after the other: the limits on guessing in 
 
 
 async def _at_desk(fn, *args):
-    """Off the event loop, where everybody would wait for the database, bcrypt and the mail server."""
+    """Off the event loop, where everybody would wait for the database and bcrypt. Emails wait in a queue of their own (mailer.later)."""
     return await asyncio.get_running_loop().run_in_executor(_desk, fn, *args)
 
 
@@ -229,7 +229,8 @@ async def _signed_in(request: Request, tokens: dict) -> JSONResponse:
 
 async def register(request):
     data = await _body(request)
-    await _at_desk(auth.register, str(data.get("email", "")), str(data.get("password", "")), str(data.get("username") or ""), _where(request))
+    send = await _at_desk(auth.register, str(data.get("email", "")), str(data.get("password", "")), str(data.get("username") or ""), _where(request))
+    await asyncio.wrap_future(mailer.queue.submit(send))  # not at the desk: nobody could sign in for as long as the email takes
     return JSONResponse({"ok": True})
 
 

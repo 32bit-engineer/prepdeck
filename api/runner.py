@@ -149,6 +149,13 @@ def _mac_profile(program: str, cwd: str) -> str:
 
 
 def _exec(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
+    status, out = _run(cmd, cwd, timeout)
+    if status in (-signal.SIGKILL, 128 + signal.SIGKILL):  # a run that takes too long is stopped with -1, so this was the system
+        out = f"{out.rstrip()}\n\nStopped: your code used too much memory.".strip()
+    return status, out
+
+
+def _run(cmd: List[str], cwd: str, timeout: int) -> Tuple[int, str]:
     if sandbox_url():
         return _exec_remote(cmd, cwd, timeout)
     if shutil.which("sandbox-exec"):

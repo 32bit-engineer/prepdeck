@@ -13,7 +13,7 @@ import os
 import re
 import secrets
 import time
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 import bcrypt
 
@@ -275,8 +275,8 @@ def logout(token: str) -> None:
 
 
 # ---- accounts ----
-def register(email: str, password: str, username: str, where: str = "") -> None:
-    """Create the account (unverified) and email a code. An address that is already registered gets the same answer, and a notice."""
+def register(email: str, password: str, username: str, where: str = "") -> Callable[[], None]:
+    """Create the account (unverified). Returns what emails the code. An address that is already registered gets the same answer, and a notice."""
     email = normalize(email)
     check_password_rules(password)
     username = check_username(username)
@@ -288,27 +288,36 @@ def register(email: str, password: str, username: str, where: str = "") -> None:
     # asked before looking at the email, so the answer says nothing about which addresses have accounts
     if _held(username) or _shared("SELECT 1 FROM users WHERE lower(username) = lower(?) AND verified = 1", username):
         raise AuthError("That username is taken.", 409)
+    hashed = hash_password(password)  # also for an address that has an account: it takes a moment that would be missed
     row = _shared("SELECT * FROM users WHERE email = ?", email)
     if row and row[0]["verified"]:
-        try:
-            mailer.send(email, "already_registered")
-        except OSError:
-            pass
-        return
+        return lambda: _notice(email, "already_registered")
     if row:
         uid = row[0]["id"]
-        _run("UPDATE users SET pw_hash = ? WHERE id = ?", hash_password(password), uid)
+        _run("UPDATE users SET pw_hash = ? WHERE id = ?", hashed, uid)
     else:
         try:
-            uid = _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hash_password(password), time.time())
+            uid = _run("INSERT INTO users (email, pw_hash, verified, created) VALUES (?,?,0,?)", email, hashed, time.time())
         except db.IntegrityError:  # the form was sent twice, and the other one was first: it does the rest
-            return
+            return lambda: None
     claim_username(uid, username)
+    return lambda: _first_code(email)
+
+
+def _first_code(email: str) -> None:
     try:
         send_otp(email, "verify", "verify")
     except AuthError as err:
         if err.status != 429:  # the code sent a moment ago still works
             raise
+
+
+def _notice(email: str, template: str) -> None:
+    """An email nobody waits for."""
+    try:
+        mailer.send(email, template)
+    except OSError:
+        pass
 
 
 def verify(email: str, code: str) -> Dict[str, Any]:
@@ -325,10 +334,7 @@ def verify(email: str, code: str) -> Dict[str, Any]:
     first = not _shared("SELECT 1 FROM users WHERE verified = 1 AND email != ? LIMIT 1", admin_email())  # the .env admin is not anybody's first account
     _run("UPDATE users SET verified = 1 WHERE id = ?", user[0]["id"])
     start_space(user[0]["id"], inherit=first)
-    try:
-        mailer.send(email, "welcome")
-    except OSError:
-        pass  # the welcome note is a courtesy
+    mailer.later(_notice, email, "welcome")
     return issue(user[0])
 
 
@@ -343,22 +349,14 @@ def login(email: str, password: str, where: str = "") -> Dict[str, Any]:
         failed(f"login:{where}")
         raise AuthError("Email or password is not right.", 401)
     if not row[0]["verified"]:
-        try:
-            send_otp(email, "verify", "verify")
-        except AuthError:
-            pass  # a code went out a moment ago
+        mailer.later(_new_code, email, "verify", False)
         raise AuthError("Confirm your email first: we sent you a code.", 403)
     return issue(row[0])
 
 
 def resend(email: str) -> None:
     """A new confirmation code for an account that is still waiting for one. Says nothing about whether the account exists."""
-    email = normalize(email)
-    if _shared("SELECT 1 FROM users WHERE email = ? AND verified = 0", email):
-        try:
-            send_otp(email, "verify", "verify")
-        except AuthError:  # "wait a minute" or "not sent" would tell a stranger that the account exists
-            pass
+    mailer.later(_new_code, normalize(email), "verify", False)
 
 
 def forgot(email: str) -> None:
@@ -366,10 +364,15 @@ def forgot(email: str) -> None:
     email = normalize(email)
     throttle("forgot:" + email, limit=5)
     failed("forgot:" + email)
-    if _shared("SELECT 1 FROM users WHERE email = ? AND verified = 1", email):
+    mailer.later(_new_code, email, "reset", True)
+
+
+def _new_code(email: str, purpose: str, verified: bool) -> None:
+    """A code, if there is such an account."""
+    if _shared("SELECT 1 FROM users WHERE email = ? AND verified = ?", email, int(verified)):
         try:
-            send_otp(email, "reset", "reset")
-        except AuthError:
+            send_otp(email, purpose, purpose)
+        except AuthError:  # "wait a minute" or "not sent": nobody is there to be told
             pass
 
 
@@ -389,10 +392,7 @@ def reset(email: str, code: str, password: str) -> None:
     with db.transaction(shared=True):
         _run("UPDATE users SET pw_hash = ? WHERE id = ?", hashed, user[0]["id"])
         _run("DELETE FROM refresh_tokens WHERE user_id = ?", user[0]["id"])  # every device signs in again
-    try:
-        mailer.send(email, "password_changed")
-    except OSError:
-        pass
+    mailer.later(_notice, email, "password_changed")
 
 
 def start_space(user_id: int, inherit: bool = False) -> None:
