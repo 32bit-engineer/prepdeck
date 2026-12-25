@@ -4,7 +4,7 @@
 
 Solve problems in an in-browser editor with hidden tests, design systems with a diagram canvas, then get grilled and graded by an AI interviewer that does not hand you the answer.
 
-[Website](https://prepdeck-beta.vercel.app/) · [Try the app](https://13-127-38-212.sslip.io/)
+[Website](https://probeora.com) · [Try the app](https://app.probeora.com/)
 
 ![A voice interview with follow-up questions: the candidate explains the approach, writes the code, is asked to go deeper, and gets a score](docs/images/interview.gif)
 
