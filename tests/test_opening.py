@@ -209,6 +209,28 @@ def test_an_older_page_never_saves_over_newer_code(page):
     assert saved(d, "mine = 2") and coding.exit_practice("mine = 2", "", [], d) == ("", "")
 
 
+def test_an_older_page_cannot_change_leave_or_end_an_interview(page):
+    pid = db.add_problem("coding", "Arrays", "Easy", "## Two Sum\n\ntext", "class Solution {}", "m")
+    db.execute("UPDATE problems SET bank_slug = 'two-sum' WHERE id = ?", pid)
+    iid = db.add_interview(45, 2)
+    aid = db.add_attempt(pid, "m", interview_id=iid)
+    group = {"type": "coding", "problem_id": pid, "mode": "interview", "model": "m", "interview_id": iid, "planned": 2, "index": 1}
+    opened = lambda: {**group, "attempt_id": aid, "lang": "java", "page": coding.uuid.uuid4().hex, "base": db.get_attempt(aid)["code"], "chat_rev": db.get_attempt(aid)["chat_rev"]}
+    router = types.SimpleNamespace(get=lambda *_: pytest.fail("nothing is graded"), maybe=lambda *_: None)
+    a = opened()
+    assert coding.autosave("A1", "", a) == gr.skip()
+    b = opened()
+    assert coding.autosave("B1", "", b) == gr.skip() and coding.autosave("A2", "", a) == f"{aid} newer"
+    assert list(coding.finish_interview("text", "A2", "", [], a, router=router)) == [coding.OLD_CODE]
+    with pytest.raises(gr.Error, match="another browser"):
+        coding.prepare_next(a, [], "A2", "", "", router)
+    assert "another browser" in list(coding.send_and_record("A2", "", [], [["hello?", None]], a, router=None))[-1][1][-1][1]
+    row = db.get_attempt(aid)
+    assert (row["code"], row["status"], row["ended_at"]) == ("B1", "active", None) and not db.query("SELECT 1 FROM submissions")
+    assert coding.save_code(b, "B2", end=True) and db.get_attempt(aid)["code"] == "B2"  # the newer page ends it
+    assert coding.autosave("A3", "", a) == str(aid)  # ended, not "newer"
+
+
 def test_nothing_changes_an_interview_after_it_was_ended(page):
     pid = db.add_problem("coding", "Arrays", "Easy", "## Two Sum\n\ntext", "class Solution {}", "m")
     ctx = {"type": "coding", "problem_id": pid, "attempt_id": db.add_attempt(pid, "m"), "model": "m", "lang": "java", "mode": "interview"}

@@ -163,10 +163,10 @@ def add_attempt(problem_id: int, model: str, mode: str = "interview", interview_
 # An interview is closed for changes from the moment it is ended (ended_at), so what is stored is what is graded.
 # Its chat and submissions stay open until the grade is there: the last words and verdicts may still be on their way.
 OPEN = "NOT (mode = 'interview' AND ended_at IS NOT NULL)"
-# Practice can be open in two browsers. A page may save while it was the last to change the code, or the code is still what it opened with;
+# An attempt can be open in two browsers. A page may save while it was the last to change the code, or the code is still what it opened with;
 # otherwise somebody wrote newer code elsewhere. Without a page (:page is NULL) nothing is compared.
-CURRENT = "(mode != 'practice' OR :page IS NULL OR saver = :page OR code = :base)"
-# The same for the chat, also in an interview: each save replaces all of it, so an older page would delete what was said since.
+CURRENT = "(:page IS NULL OR saver = :page OR code = :base)"
+# The same for the chat: each save replaces all of it, so an older page would delete what was said since.
 CHAT_CURRENT = "(:page IS NULL OR chat_saver = :page OR chat_rev = :rev)"
 UNGRADED = "NOT (mode = 'interview' AND feedback IS NOT NULL)"
 
