@@ -1,4 +1,5 @@
-"""The "Build with AI" interview: a warmup conversation, then a small codebase to finish next to an assistant: a deliberately limited one, or a coding agent (api/coder.py).
+"""The "Build with AI" interview: a warmup conversation, then a small codebase to finish next to a deliberately limited assistant.
+A coding agent that proposes the code itself (api/coder.py) is built too, but hidden unless CODING_AGENT is set: agent_on().
 After it the interviewer comes back for a short review of what was built. It is stored as one interview of three attempts, so leaving a round closes it for good, in text and in voice, like any problem that was left.
 
 The codebases are in resources/ade/<key>/: files/ is what the candidate gets; meta.json (level, checks, rubric) and hidden.* stay on the server.
@@ -7,6 +8,7 @@ Only the grader sees the rubric, and nobody but the sandbox sees the hidden chec
 import contextvars
 import difflib
 import json
+import os
 import random
 import re
 import secrets
@@ -73,6 +75,11 @@ def round_of(ctx) -> str:
     return kind(db.get_problem(ctx["problem_id"])) if (ctx or {}).get("type") == "ade" and ctx.get("mode") == "interview" and ctx.get("problem_id") else ""
 
 
+def agent_on() -> bool:
+    """Whether the coding agent is offered at all. Off by default: the round is about the candidate's own code (docs/configuration.md)."""
+    return os.getenv("CODING_AGENT", "").strip().lower() in ("1", "true", "yes")
+
+
 def with_agent(ctx) -> bool:
     """The candidate chose the coding agent as their assistant."""
     return bool(((ctx or {}).get("ade") or {}).get("agent"))
@@ -126,7 +133,7 @@ def brief(role, level, lang, focus, background, resume, more_time, agent=False) 
     """What the candidate says about themselves, checked and cut to size."""
     return {"role": _one_line(role)[:LIMITS["role"]] or "Software Engineer", "level": level if level in LEVELS else "Mid-level", "lang": lang if lang in LANGS else "python",
             "focus": _one_line(focus)[:LIMITS["focus"]], "background": str(background or "").strip()[:LIMITS["background"]],
-            "resume": str(resume or "").strip()[:resume_limit()], "more_time": bool(more_time), "agent": agent is True}
+            "resume": str(resume or "").strip()[:resume_limit()], "more_time": bool(more_time), "agent": agent is True and agent_on()}
 
 
 def open_warmup(about: Dict[str, Any]) -> int:
@@ -162,7 +169,6 @@ def rules(ctx, description: str, llm) -> List[Dict[str, str]]:
 
 MAX_LINES = 8  # new lines of code in one reply
 MAX_TOTAL = 40  # and in the whole round, or a solution could be had in slices
-MAX_OWN, MAX_OWN_TOTAL = 1, 5  # the same for lines that use the project's own names: a short feature is only a few of them, and examples are to be about something else
 MAX_CHARS = 1400
 MAX_ASK, MAX_ASKS = 4000, 60  # length of a message, messages in a round
 REFUSED = "I can't show that: it would be part of the feature you are building. Ask me about syntax, an API, an error message, or where something is in the code."
@@ -198,9 +204,8 @@ def own_names(files: str) -> set:
 def guard(reply: str, base: Dict[str, Any], files: str, before: List[Dict[str, str]]) -> str:
     """The reply as the candidate may see it. shortcut: a plan spelled out in prose is only held back by its length and the prompt; judge it with a second model if that turns out to leak."""
     new, own = code_lines(reply, files), own_names(base["starter"] + "\n" + files) | set(base["targets"])
-    ours = lambda lines: sum(bool(own & set(re.findall(r"\w+", line))) for line in lines)
     earlier = [line for m in before if m["role"] == "assistant" for line in code_lines(m["content"], files)]
-    if len(new) > MAX_LINES or ours(new) > MAX_OWN or ours(new) and ours(new + earlier) > MAX_OWN_TOTAL or any(re.search(rf"\b{re.escape(name)}\b", line) for name in base["targets"] for line in new):
+    if len(new) > MAX_LINES or own & set(re.findall(r"\w+", "\n".join(new))):  # not one new line with the project's own names: an example is about something else, and a short feature is only a few lines
         return REFUSED
     if new and len(new) + len(earlier) > MAX_TOTAL:
         return SPENT

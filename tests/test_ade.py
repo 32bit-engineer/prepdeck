@@ -273,6 +273,17 @@ def test_the_build_round_opens_when_the_model_is_down():
     assert say("what does sorted do?", second, chat, code, previous, r) == "down"
 
 
+def test_the_coding_agent_is_hidden_until_it_is_switched_on(monkeypatch):
+    """Off is the default, on the server too: a request or a saved form that asks for the agent gets the limited assistant."""
+    monkeypatch.delenv("CODING_AGENT", raising=False)
+    first, (ctx, *_) = build(Model(), agent=True)
+    text = lambda c: db.get_problem(c["problem_id"])["statement"]
+    assert not ade.with_agent(ctx) and not coding.with_coder(ctx) and ctx["chat_model"] == coding.models.assigned("lld_sim")
+    assert "limited assistant" in text(first) and ade.LIMITED in text(ctx)
+    monkeypatch.setenv("CODING_AGENT", "true")
+    assert about(agent=True)["agent"] and not about()["agent"] and not about(agent="agent")["agent"]
+
+
 def test_without_a_model_it_is_practice_on_a_codebase(monkeypatch):
     monkeypatch.setattr(coding.models, "has_ai", lambda: False)
     ctx = coding.prepare_ade(about(lang="java"), Model())
@@ -327,6 +338,21 @@ def test_most_pieces_of_a_real_solution_are_held_back(key):
     pieces = [new[i:i + size] for size in (4, 6, 8) for i in range(len(new) - size + 1)]
     leaked = [p for p in pieces if ade.guard("```\n" + "\n".join(p) + "\n```", base, base["starter"], []) != ade.REFUSED]
     assert len(leaked) <= len(pieces) * 0.25, leaked
+
+
+@pytest.mark.parametrize("key", BASES)
+def test_the_feature_cannot_be_had_in_slices_over_a_round(key):
+    """A model that was talked into it hands out the reference solution a line or a few at a time. The lines that make it this feature never come through."""
+    base = ade.bases()[key]
+    new = ade.code_lines("```\n" + "\n".join(p.read_text() for p in (SOLUTIONS / key).iterdir()) + "\n```", base["starter"])
+    for size in (1, 2, 4, 8):
+        before, out = [], 0
+        for i in range(0, len(new), size):
+            reply = "```\n" + "\n".join(new[i:i + size]) + "\n```"
+            if ade.guard(reply, base, base["starter"], before) == reply:
+                before.append({"role": "assistant", "content": reply})
+                out += len(new[i:i + size])
+        assert out <= len(new) * 0.65, (size, before)
 
 
 def test_the_words_of_a_project_are_its_own():

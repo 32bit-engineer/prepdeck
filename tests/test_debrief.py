@@ -18,6 +18,7 @@ AGENT_TABLE = ("| Part | Score | Evidence |\n| --- | --- | --- |\n| Warmup answe
 
 @pytest.fixture(autouse=True)
 def quick(monkeypatch):
+    monkeypatch.setenv("CODING_AGENT", "true")  # hidden by default, and graded in a way of its own
     monkeypatch.setattr(ade, "hidden_run", lambda base, code: None)  # what it finds is tested in test_ade.py
 
 

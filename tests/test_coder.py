@@ -15,6 +15,11 @@ from utils.ui import box
 FILE = "dispatcher.py"
 
 
+@pytest.fixture(autouse=True)
+def switched_on(monkeypatch):
+    monkeypatch.setenv("CODING_AGENT", "true")  # hidden by default
+
+
 class Agent(Model):
     """A model behind the real tool loop: `turns` is what it answers each time it is called, [(text, [tool calls])]."""
 

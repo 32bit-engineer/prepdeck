@@ -87,8 +87,9 @@ HOME_HEADING = "# New interview\nPick a type, or let us choose."
 TILES = [("Build with AI", "ade"), ("Surprise me", db.RANDOM), ("Coding", "coding"), ("Low-level design", "lld"), ("System design", "system_design"), ("Resume", "resume"), ("Concepts", "concepts"), ("SQL", "sql"), ("Custom", "custom")]
 
 
-ADE_ABOUT = (f'<p class="ade-about">A conversation of up to {ade.WARMUP} minutes about your work, then up to {ade.BUILD} minutes to finish a feature in a small codebase, next to the AI assistant you choose here, and a review of up to {ade.REVIEW} minutes about what you built. '
+ADE_ABOUT = (f'<p class="ade-about">A conversation of up to {ade.WARMUP} minutes about your work, then up to {ade.BUILD} minutes to finish a feature in a small codebase, and a review of up to {ade.REVIEW} minutes about what you built. '
              "The questions come from what you say here and in the interview. A resume helps, but you do not need one.</p>")
+ADE_YOURS = '<p class="ade-about">You write the code. An AI assistant explains syntax and errors, but it does not build the feature for you.</p>'
 CONDUCT = ("If you agree, we count how often you leave this window, paste more than a few lines or leave full screen, and remind you gently. Only counts are kept: no pasted text, no camera, no recording. "
            "You see them afterwards and they never change your score. If you use a screen reader, dictation or other helper apps, \"Note nothing\" suits you better.")
 
@@ -1349,14 +1350,14 @@ def get_problem_solving_ui(
                     form_head("What do you want to practice?")
                     interview_type_select = gr.Radio(show_label=False, container=False, choices=TILES, value=db.RANDOM, elem_id="interview_type_select")
                     with gr.Column(elem_id="ade_box"):  # shown for Build with AI in place of the difficulty and topics (style.css)
-                        gr.HTML(ADE_ABOUT)
+                        gr.HTML(ADE_ABOUT + ("" if ade.agent_on() else ADE_YOURS))
                         with gr.Row():
                             ade_role = gr.Textbox(label="The role you are going for", placeholder="Backend Developer", max_lines=1, max_length=ade.LIMITS["role"], min_width=200, elem_id="ade_role")
                             ade_focus = gr.Textbox(label="What you work with", placeholder="Java, Spring, PostgreSQL, testing", max_lines=1, max_length=ade.LIMITS["focus"], min_width=240)
                         with gr.Row():
                             ade_level = gr.Radio(label="Level", choices=list(ade.LEVELS), value="Mid-level", elem_classes=["choice"], min_width=260)
                             ade_lang = gr.Radio(label="Language of the codebase", choices=[(name, key) for key, name in ade.LANGS.items()], value="python", elem_classes=["choice"], min_width=240)
-                        ade_helper = gr.Radio(label="Your assistant in the build round", choices=[("Limited assistant", "limited"), ("Coding agent", "agent")], value="limited", elem_classes=["choice"], elem_id="ade_helper",
+                        ade_helper = gr.Radio(label="Your assistant in the build round", choices=[("Limited assistant", "limited"), ("Coding agent", "agent")], value="limited", elem_classes=["choice"], elem_id="ade_helper", visible=ade.agent_on(),
                                               info="The limited assistant explains syntax and errors, and you write the code. The coding agent reads your files, runs the checks and proposes changes, and you accept or decline each one. "
                                                    "It needs a cloud model for Build with AI.")
                         ade_background = gr.Textbox(label="Your background, if you like", placeholder="What you have built, and what you are good or less good at.", lines=3, max_length=ade.LIMITS["background"])

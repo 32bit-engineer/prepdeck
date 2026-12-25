@@ -153,10 +153,8 @@ This is off unless you switch it on.
 
 ## Build with AI
 
-- The warmup uses the interview model and the debrief the grading model, both set on the Models page. The build round's assistant is your choice before you start:
-  - **Limited assistant:** explains syntax, errors and where things are. It uses the "limited assistant" model, and a small one is fine.
-  - **Coding agent:** reads your files, runs the checks and proposes changes, which you accept or decline one by one. It uses the Build with AI model, which has to come from Anthropic, OpenAI, Google Gemini, OpenRouter or DeepSeek. One message can take up to 8 model calls (`MAX_TOKENS_AGENT` sets the length of each, 4000 by default), so it costs more than the limited one.
-- The coding agent has no terminal and no files but the ones in your editor. Its code runs in the same runner as yours. It does not get the hidden checks or the marking guide.
+- The warmup uses the interview model and the debrief the grading model, both set on the Models page. The assistant of the build round uses the "limited assistant" model, and a small one is fine.
+- The assistant explains syntax, errors and where things are. It does not write the feature: the server checks every reply, and holds back one with more than 8 new lines of code or with any new line that uses the project's own names.
 - The warmup lasts up to 12 minutes, the build round up to 45 and the review up to 5. "I need more time" adds half to each.
 - While you answer the first question, the interview model writes a plan of three to six skills for your role, level and background (one short call). The interviewer follows it and keeps track of what your answers showed, and the debrief lists it. This needs a model from Anthropic, OpenAI, Google Gemini, OpenRouter or DeepSeek. With any other model, or when the call fails, the interviewer chooses the subjects alone.
 - In the review the interviewer has read your changes, your `NOTES.md` and how you worked, and asks about them. If you close the page then, the interview is graded once the review's clock has run out.
@@ -164,6 +162,21 @@ This is off unless you switch it on.
 - The hidden checks run in the same runner as every other project, so the language has to be available there. Without a runner the feature gets no mark, and the rest is still graded.
 - The role, background and resume text are stored with the interview in your own database, and go to the model that interviews and grades you.
 - To add a codebase, copy a folder in `resources/ade/`, and put its solution in `tests/ade_solutions/`. The tests check that the starter fails and the solution passes.
+
+### The coding agent (hidden)
+
+There is a second assistant that is built and tested but switched off: a coding agent that reads the candidate's files, runs the checks and proposes changes, which they accept or decline one by one. It is hidden because the round is there to test the candidate's own code, and the agent would write it for them.
+
+While it is off, nothing in the app offers it, and the server gives a request that asks for it the limited assistant. To offer it as a choice before the interview, set this in `.env` and restart:
+
+```text
+CODING_AGENT=true
+```
+
+- It uses the Build with AI model, which has to come from Anthropic, OpenAI, Google Gemini, OpenRouter or DeepSeek. One message can take up to 8 model calls (`MAX_TOKENS_AGENT` sets the length of each, 4000 by default), so it costs more than the limited assistant.
+- It has no terminal and no files but the ones in the editor. Its code runs in the same runner as the candidate's. It does not get the hidden checks or the marking guide.
+- Those interviews are graded on how the candidate directs the agent and checks its work, so their scores do not compare with the others.
+- The code is in `api/coder.py`, and the switch is `agent_on()` in `api/ade.py`.
 
 ## Voice interviews
 
