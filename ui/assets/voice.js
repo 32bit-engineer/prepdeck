@@ -58,7 +58,7 @@
   const chatCost = (engine) => options.brain_cost * (engine === "live" ? 0.2 : 1);  // behind a live voice it only checks your work now and then
   const KINDS = {
     text: { name: "Text chat", tag: "Quiet", what: "You type and the interviewer replies in writing." },
-    budget: { name: "Budget", tag: "Cheap", what: "Natural voices from a speech service, with a short pause before each reply. Works with any chat model, and with a key on a free plan: the provider sets its limits." },
+    budget: { name: "Budget", tag: "Cheap", what: "Natural voices from a speech service, with a wait of about 5 to 15 seconds before each reply, depending on the models. Works with any chat model, and with a key on a free plan: the provider sets its limits." },
     premium: { name: "Premium", tag: "Most real", what: "One speech model listens and speaks at the same time. You can interrupt it, and it reacts at once." },
   };
   const face = (id) => `<span class="vp-top"><i class="vp-art" aria-hidden="true"><u></u><u></u><u></u><u></u><u></u></i><em>${KINDS[id].tag}</em></span><b>${KINDS[id].name}</b><span class="vp-what">${KINDS[id].what}</span>`;
@@ -116,9 +116,9 @@
     c.mic?.getTracks().forEach((t) => t.stop()); c.mic = null;
     document.body.setAttribute("data-typed", ""); document.body.setAttribute("data-script", "");
   };
-  async function start(engine, mic) {
+  async function start(engine, mic, left) {  // left: what a call that failed had not said yet (speaker.left)
     if (call) return;
-    const c = call = { engine, turns: [], heard: 0, spoken: 0, began: Date.now(), quiet: Date.now(), stops: [], state: "connecting", said: { user: "", assistant: "" }, at: { user: 0, assistant: 0 }, floor: 0.004, note: "" };
+    const c = call = { engine, left, turns: [], heard: 0, spoken: 0, began: Date.now(), quiet: Date.now(), stops: [], state: "connecting", said: { user: "", assistant: "" }, at: { user: 0, assistant: 0 }, floor: 0.004, note: "" };
     document.body.dataset.voice = engine;
     context();  // now, while we still count as answering a click
     if (engine === "steps") put("voice_on", "1");  // the chat model is told that its replies are heard
@@ -221,6 +221,7 @@
             if (m.type === "session.started") ok();
             else if (m.type === "error") { console.warn("voice:", m.error?.code || "", m.error?.message || ""); no(new Error("The live session was refused. Try step-by-step voice.")); }
             if (link && link !== mine) return;  // the other session has the call
+            if (c.asleep && /^session\.(input|output)_transcript\.delta$/.test(m.type)) { c.asleep = false; c.forget?.(); }  // some models never send session.resumed: words mean it is awake
             if (m.type === "session.input_transcript.delta") hear(c, "user", m.delta);
             else if (m.type === "session.output_transcript.delta") hear(c, "assistant", m.delta);
             else if (m.type === "session.delegation.created") review(m.delegation.id);
@@ -388,8 +389,9 @@
       if (call !== c || c.typed && forced) return;
       if (forced || !window.speechSynthesis) { if (c.mic) type(c, `${message} You can type meanwhile.`); else c.note = message; return; }
       const name = [offer("listen"), offer("speak")].find((o) => o && o.id !== "browser")?.name;
-      stop(); forced = true; await start("steps");
-      if (call) call.note = `${message} Until then ${Recognition ? "this call uses your browser's own speech" : "you can type, and your browser reads the replies"}${name ? ` instead of ${name}` : ""}.`;
+      const left = mouth.left();
+      stop(); forced = true; await start("steps", null, left);
+      if (call) call.note = `${message} ${Recognition ? "This call goes on with your browser's own speech" : "For now you can type, and your browser reads the replies"}${name ? ` instead of ${name}` : ""}.`;
     };
     const mouth = speaker(c, fallback);
     const queue = [];  // what you said, as text, and not sent yet
@@ -509,7 +511,8 @@
     c.stops.push(() => { clearInterval(timer); clearInterval(typing); finish(true); mouth.hush(); });
     const turned = document.querySelectorAll("#chat [data-testid=user]").length > 0;
     const opening = [...document.querySelectorAll("#chat [data-testid=bot]")].slice(1).at(-1)?.textContent.trim();  // the first bubble is how the chat works; a second one is a greeting that is already on screen
-    if (!(forced && turned)) mouth.say(turned ? "I'm back. Let's pick up where we stopped." : practice()
+    if (c.left) mouth.say(c.left.text);
+    else mouth.say(turned ? "I'm back. Let's pick up where we stopped." : practice()
       ? "Hi, I'm your teacher for this problem. Tell me what you've understood so far, or what you'd like to try first."
       : opening || "Hello, and welcome. I'll be your interviewer today. Take a moment to read the problem, then tell me in your own words what it asks for.");
     if (c.typed) return;
@@ -557,7 +560,7 @@
   // Reads replies aloud. The reply is still being written while its first sentences are already spoken, and a service's sound plays while it is still arriving.
   function speaker(c, fallback) {
     const ready = [];           // pieces to say, each with its sound on the way
-    let playing = null, id = JSON.parse(val("speech") || "{}").id, at = 0, asked = 0, done = true, run = 0, known = new Set(), begun = true, seen = "", offline = false;
+    let playing = null, id = c.left ? c.left.id : JSON.parse(val("speech") || "{}").id, at = c.left?.at || 0, asked = 0, done = c.left?.done ?? true, run = 0, known = new Set(), begun = true, seen = "", offline = false;
     const errors = () => [...document.querySelectorAll(".toast-body.error .toast-message-text")];  // an error stays on screen until it is closed, so older ones are left out
     const room = context(), node = analyser();
     const press = room.createDynamicsCompressor(), boost = room.createGain();  // speech services differ in loudness: even it out, then lift it
@@ -600,10 +603,10 @@
     };
     const next = async () => {
       if (playing || !ready.length || call !== c) return;
-      const mine = run, p = ready.shift(), me = playing = { on: false, left: () => Infinity, sources: [] }, here = () => mine === run && call === c;
+      const mine = run, p = ready.shift(), me = playing = { on: false, text: p.text, left: () => Infinity, sources: [] }, here = () => mine === run && call === c;
       const line = { text: p.text, until: 0 };
       let ended = false;  // the safety timer below may fire after the voice has already said it is done
-      const end = (gap = p.gap) => { if (ended) return; ended = true; line.until = Date.now(); if (here()) setTimeout(() => { if (playing === me) { playing = null; next(); } }, gap); };
+      const end = (gap = p.gap) => { if (ended) return; ended = true; line.until = Date.now(); if (!p.sound?.error) me.text = ""; if (here()) setTimeout(() => { if (playing === me) { playing = null; next(); } }, gap); };
       me.end = () => end(0);
       while (c.talking && here()) await wait(30);  // you went on: let you finish first
       if (!here()) return;
@@ -672,7 +675,10 @@
     c.stops.push(() => { clearInterval(timer); hush(); });
     // a browser voice cannot be measured, so its words, or failing that a rhythm, move the picture
     c.speaking = () => (!inBrowser || !playing?.on || playing.voice === null ? 0 : performance.now() - (c.beat || -1e9) < 900 ? 0.05 + 0.1 * Math.exp(-(performance.now() - c.beat) / 160) : 0.07 + 0.05 * Math.abs(Math.sin(performance.now() / 170) * Math.sin(performance.now() / 430)));
-    return { say, hush, saying, ownVoice: inBrowser, begun: () => begun, busy: () => !!playing?.on, writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = begun = false; } };
+    // for the call that takes over: what was not said to the end, and how far a reply that is still being written was read
+    const left = () => ({ id, at, done: done || hushed, text: [playing?.text, ...ready.map((p) => p.text)].filter(Boolean).join(" ") });
+    c.waiting = () => ready.length > 0 || !!playing && !playing.on;  // words without their sound yet
+    return { say, hush, saying, left, ownVoice: inBrowser, begun: () => begun, busy: () => !!playing?.on, writing: () => !!asked || !done, expect: () => { asked = Date.now(); known = new Set(errors()); hushed = begun = false; } };
   }
 
   // ---------- the stage ----------
@@ -700,7 +706,7 @@
     if (c.cut) { ai = 0; c.cut = false; }  // stopped short: the picture stops with it
     ai += (loud - ai) * (loud > ai ? 0.5 : 0.08);
     me += (mic - me) * (mic > me ? 0.5 : 0.08);
-    const state = !c.ready ? "connecting" : ai > 0.006 ? "speaking" : c.muted ? "muted" : me > Math.max(0.012, c.floor * 3) || (c.talking || c.holding) && !c.typed ? "hearing" : (c.engine === "steps" ? replying() : c.thinking) ? "thinking" : c.asleep ? "resting" : "listening";
+    const state = !c.ready ? "connecting" : ai > 0.006 ? "speaking" : c.muted ? "muted" : me > Math.max(0.012, c.floor * 3) || (c.talking || c.holding) && !c.typed ? "hearing" : (c.engine === "steps" ? replying() || c.waiting?.() : c.thinking) ? "thinking" : c.asleep ? "resting" : "listening";
     if (state !== c.state || !stage.dataset.set) {
       if (state !== "listening" || !c.since || t - c.since > 350) { c.state = stage.dataset.state = state; stage.dataset.set = 1; stage.querySelector("b").textContent = WORDS[state](); c.since = 0; } else c.since ||= t;
     }
