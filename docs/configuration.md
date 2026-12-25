@@ -57,6 +57,17 @@ Reasoning models spend output tokens before they answer, and those tokens cost m
 | `LLM_SEND_TEMPERATURE` | `auto` | Some current models reject `temperature`, so it is sent only where accepted. `1` forces it on, `0` off. |
 | `LLM_PROVIDER` | `auto` | Force a provider if detection is wrong (for example Ollama on another port). |
 
+### Search by meaning
+
+Optional. The search box and "Similar problems" work on words and topics without it. With an embedding model they also find problems by what they are about.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| `EMBED_URL`, `EMBED_NAME`, `EMBED_KEY` | automatic | Address, model name and key of any server with an OpenAI-style `/embeddings` API. Not set: `nomic-embed-text` in Ollama when `LLM_URL` is on this machine (run `ollama pull nomic-embed-text` once), else OpenAI's `text-embedding-3-small` when `OPENAI_API_KEY` is set, else none. |
+| `EMBED_TIMEOUT` | 8 | Seconds one call may take. |
+
+All problems are embedded once in the background, which can take several minutes on a local model. On a shared site (`SELF_HOST=false`) only `EMBED_URL` counts, so the server's own keys are never spent on it.
+
 ### Token-saving settings
 
 | Setting | Default | Effect |

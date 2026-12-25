@@ -540,9 +540,9 @@ def tags() -> List[str]:
 
 
 def search(text: str, difficulty: str, tag: str, page: int, size: int = 15):
-    where = """(? = '' OR instr(lower(title), lower(?)) > 0 OR CAST(num AS TEXT) = ?)
+    where = """(? = '' OR instr(replace(lower(title), '-', ' '), lower(?)) > 0 OR CAST(num AS TEXT) = ?)
                AND (? = 'All' OR difficulty = ?) AND (? = 'All' OR instr(tags, ?) > 0)"""
-    text = " ".join((text or "").split())
+    text = " ".join((text or "").replace("-", " ").split())
     args = (text, text, text.lstrip("#0"), difficulty, difficulty, tag, json.dumps(tag))
     rows = _query(f"SELECT COUNT(*) AS n FROM bank WHERE {where}", *args)
     total = rows[0]["n"] if rows else 0

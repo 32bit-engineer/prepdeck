@@ -9,6 +9,11 @@ from typing import Any, Dict, List
 from api import db
 
 NOT_A_COMPANY = {"interview", "experience", "sde", "software", "senior", "technical", "the", "my", "how", "got", "cracked", "selected", "offer", "intern", "internship", "campus"}
+# "Amazon S3", "Google Cloud", "Oracle database": something the company makes, not where the job is
+PRODUCT = re.compile(r"\W{1,3}(?:s3|ec2|rds|sqs|sns|ecs|eks|emr|web services|aws|dynamodb|redshift|aurora|lambda|athena|cloud|kubernetes|bigquery|maps|analytics|ads|sheets|docs|drive|workspace|play|pay|apis?|"
+                     r"databases?|db|sql|pl/sql|java|linux|azure|office|teams|excel|windows|dynamics|crm|sdks?|platform|integrations?)\b", re.I)
+HERE = re.compile(r"(?:^|\b(?:at|for|join|joining|about|company|employer|by))[\W_]{0,3}$", re.I)  # what stands before the employer's name in a job description
+LONG = 200  # characters: more is a job description, which also names tools and competitors
 MAX = 3
 
 
@@ -18,9 +23,17 @@ def companies() -> set:
     return {w for w in set(firsts) if w and w not in NOT_A_COMPANY and firsts.count(w) >= 2}
 
 
+def _named(text: str) -> set:
+    """The words that can name the company asked for: in a short request any that is not part of a product, in a long one only where an employer is named."""
+    text = (text or "").strip()
+    return {m[0].lower() for m in re.finditer(r"[A-Za-z]{3,}", text)
+            if not PRODUCT.match(text, m.end()) and (len(text) <= LONG or HERE.search(text[max(0, m.start() - 20):m.start()] if m.start() else "")
+                                                     or re.match(r"\s+(?:is|was) (?:a|an|the|hiring|looking)\b", text[m.end():]))}
+
+
 def pick(requirements: str) -> List[Dict[str, Any]]:
     """The best reports about the company named in the request, best first; [] when it names none that has reports."""
-    asked = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", requirements or "")} & companies()
+    asked = _named(requirements) & companies()
     if not asked:
         return []
     rows = [json.loads(r["data"]) for r in db.query("SELECT data FROM feed_items WHERE kind = 'experiences' ORDER BY rank DESC", shared=True)]

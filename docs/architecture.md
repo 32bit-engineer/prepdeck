@@ -42,9 +42,9 @@ Deployment: Docker Compose runs three containers: the app, the sandbox (`network
 
 ## 3. Is it RAG?
 
-**No.** There is no embedding model, vector store, chunking or similarity search anywhere in the code. The only hits for "vector" are C++ `vector<int>` in test-case code.
+**Mostly no.** Interviews and grading do not search by meaning. The search box and "Similar problems" do, when an embedding model is set up ([configuration.md](configuration.md#search-by-meaning)): vectors sit in a plain `vectors` table and are compared with numpy ([vectors.py](../api/vectors.py)), so there is no vector database and no chunking. Without a model both work on words and topics ([search.py](../api/search.py)).
 
-What it does instead, deliberately:
+What the interviews use instead, deliberately:
 
 | Need | What is used | Why not RAG |
 | --- | --- | --- |

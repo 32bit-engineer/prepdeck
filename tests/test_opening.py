@@ -261,3 +261,18 @@ def test_the_score_at_the_top_is_the_whole_interviews(page, monkeypatch):
     monkeypatch.setattr(coding, "finish_interview", finish)
     *_, last = handler(page, "grade").fn("d", "code", "", [], [], c, "")
     assert any("2.5 out of 5" in str(v) for v in last.values())
+
+
+def test_after_a_review_the_codebase_is_what_can_be_practised(page, monkeypatch):
+    build, review = (db.add_problem("ade", t, "Easy", f"## {t}", "", "m") for t in ("Build", "Review"))
+    c = {"attempt_id": db.add_attempt(review, "m"), "problem_id": review, "interview_id": 1, "planned": 3, "index": 3, "type": "ade", "model": "m"}
+    monkeypatch.setattr(coding.debrief, "rounds", lambda iid: {"build": {"problem_id": build}})
+    monkeypatch.setattr(coding.ade, "round_of", lambda ctx: "review")
+
+    def finish(*a, **k):
+        yield "x"
+        db.finish_attempt(c["attempt_id"], "x", 3)
+    monkeypatch.setattr(coding, "finish_interview", finish)
+    *_, last = handler(page, "grade").fn("d", "code", "", [], [], c, "")
+    after = next(v for k, v in last.items() if k.elem_id == "feedback_next")
+    assert f'href="/problem/{build}">Practice' in after and f"#history/{review}" in after
