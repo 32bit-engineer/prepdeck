@@ -15,8 +15,8 @@ Solve problems in an in-browser editor with hidden tests, design systems with a 
 - **Useful without AI.** Coding, LLD and HLD problems open, run and save with no key at all.
 
 ```bash
-git clone https://github.com/32bit-engineer/prepdeck.git
-cd prepdeck
+git clone https://github.com/32bit-engineer/probeora.git
+cd probeora
 ./start.sh --docker   # then open http://localhost:7860
 ```
 
@@ -71,8 +71,8 @@ Details, and how to run it without Docker, are under [Quick start](#quick-start)
 You need [Docker](https://docs.docker.com/get-docker/) with the Compose plugin.
 
 ```bash
-git clone https://github.com/32bit-engineer/prepdeck.git
-cd prepdeck
+git clone https://github.com/32bit-engineer/probeora.git
+cd probeora
 ./start.sh --docker
 ```
 
@@ -85,8 +85,8 @@ On Windows without WSL, run the commands under [Run with Docker Compose](docs/de
 You need Python 3.11 or newer, plus a toolchain for each language you want to write code in: a JDK 17+ for Java (`javac -version`), Node.js for JavaScript, a C/C++ compiler for C and C++. Python needs nothing extra.
 
 ```bash
-git clone https://github.com/32bit-engineer/prepdeck.git
-cd prepdeck
+git clone https://github.com/32bit-engineer/probeora.git
+cd probeora
 ./start.sh            # creates .venv, installs the requirements, starts the app
 ```
 
