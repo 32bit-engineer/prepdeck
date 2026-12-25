@@ -160,6 +160,9 @@ async def _body(request: Request) -> dict:
 def _endpoint(fn):
     """Wrap a handler: AuthError becomes a JSON error with its status."""
     async def handler(request: Request):
+        # another website's form or script must not act on this visitor's session; browsers always say where a request comes from
+        if request.method == "POST" and request.headers.get("sec-fetch-site") in ("cross-site", "same-site"):
+            return JSONResponse({"error": "This request came from another website."}, status_code=403)
         try:
             return await fn(request)
         except auth.AuthError as e:
@@ -382,12 +385,17 @@ class AuthGate:
             users.current.reset(token)
 
 
+# Where the pictures of Learn articles and saved posts come from. Problem texts, chats and feedback are written by models that also read
+# other people's texts: a picture from anywhere else could tell its owner who opened it, or carry a piece of the chat in its address.
+PICTURES = "'self' data: blob: https://raw.githubusercontent.com http://i.imgur.com https://assets.leetcode.com"  # http: allows https too, and some articles link that way
+
+
 class SecurityHeaders:
     """Headers every response carries: no content sniffing, no framing by other sites, no referrer to other sites, and nothing from
     the app page, the sign-in pages or /auth/* is stored by the browser or a proxy."""
     FIXED = {b"x-content-type-options": b"nosniff", b"x-frame-options": b"SAMEORIGIN", b"referrer-policy": b"same-origin", b"permissions-policy": b"camera=(), geolocation=()",
-             # the page itself needs inline scripts and styles (Gradio), so only what cannot break it is restricted: no plugins, no <base> hijack, forms and framing only by this site
-             b"content-security-policy": b"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'"}
+             # the page itself needs inline scripts and styles (Gradio), so only what cannot break it is restricted: no plugins, no <base> hijack, forms and framing only by this site, pictures from few places
+             b"content-security-policy": f"object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'self'; img-src {PICTURES}; media-src 'self' data: blob:".encode()}
 
     def __init__(self, app):
         self.app = app

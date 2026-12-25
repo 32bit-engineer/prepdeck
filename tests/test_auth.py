@@ -82,10 +82,12 @@ def test_guesses_sent_at_the_same_time_are_counted_one_by_one(client, monkeypatc
         assert sorted(pool.map(guess, range(20))) == [401] * 8 + [429] * 12
 
 
-def test_a_new_code_cannot_be_requested_every_second(client, mails):
+def test_a_new_code_is_not_sent_every_second_and_the_answer_is_the_same_for_everyone(client, mails):
     signup(client, mails)
-    r = client.post("/auth/resend", json={"email": "a@b.co"})
-    assert r.status_code == 429 and "Wait" in r.json()["error"]
+    sent = len(mails)
+    waiting, unknown = (client.post("/auth/resend", json={"email": e}) for e in ("a@b.co", "nobody@b.co"))
+    assert (waiting.status_code, waiting.json()) == (unknown.status_code, unknown.json()) == (200, {"ok": True})
+    assert len(mails) == sent
 
 
 def test_registering_a_taken_email_says_the_same_thing_and_warns_the_owner(client, mails):
@@ -203,6 +205,14 @@ def test_logout_ends_the_session(client, mails):
     tokens = sign_in(client, mails)
     assert client.post("/auth/logout").status_code == 200
     assert client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]}).status_code == 401
+
+
+def test_another_website_cannot_sign_a_user_out(client, mails):
+    tokens = sign_in(client, mails)
+    for site in ("cross-site", "same-site"):
+        assert client.post("/auth/logout", headers={"sec-fetch-site": site}).status_code == 403
+    assert client.post("/auth/refresh", json={"refresh_token": tokens["refresh_token"]}).status_code == 200  # still signed in
+    assert client.post("/auth/logout", headers={"sec-fetch-site": "same-origin"}).status_code == 200
 
 
 def test_password_reset_signs_everyone_out(client, mails):

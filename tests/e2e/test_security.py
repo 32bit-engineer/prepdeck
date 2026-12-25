@@ -170,6 +170,7 @@ def test_security_headers_are_on_every_kind_of_response(servers):
             assert r.headers["referrer-policy"] == "same-origin" and "camera=()" in r.headers["permissions-policy"], r.url
             csp = r.headers["content-security-policy"]
             assert "object-src 'none'" in csp and "frame-ancestors 'self'" in csp and "base-uri 'self'" in csp, r.url
+            assert "img-src 'self' data: blob: https://raw" in csp, r.url  # a picture in a text a model wrote cannot call home
         for r in (responses[0], responses[3], responses[5]):
             assert "no-store" in r.headers["cache-control"], r.url  # the sign-in page and auth answers are never cached
 

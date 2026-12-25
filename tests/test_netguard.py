@@ -1,3 +1,4 @@
+import httpcore
 import pytest
 
 from api import netguard
@@ -22,6 +23,29 @@ def test_a_name_that_resolves_inside_is_refused(monkeypatch):
     monkeypatch.setattr(netguard.socket, "getaddrinfo", lambda *a, **k: [(2, 1, 6, "", ("192.168.1.9", 0))])
     with pytest.raises(APIError, match="private network"):
         netguard.check_url("https://sneaky.example.com")
+
+
+def test_the_connection_goes_to_the_address_that_was_checked(monkeypatch):
+    lookups, dialled, names = [], [], []
+
+    class Stream(httpcore.MockStream):
+        def start_tls(self, ssl_context, server_hostname=None, timeout=None):
+            names.append(server_hostname)
+            return self
+
+    def lookup(host, *a, **k):  # public when it is checked, private for anybody who asks again
+        lookups.append(host)
+        return [(2, 1, 6, "", ("93.184.216.34" if len(lookups) == 1 else "192.168.1.9", 0))]
+
+    def dial(self, host, port, **k):
+        dialled.append(host)
+        return Stream([b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"])
+
+    monkeypatch.setattr(netguard.socket, "getaddrinfo", lookup)
+    monkeypatch.setattr(httpcore.SyncBackend, "connect_tcp", dial)
+    r = netguard.client(5).get("https://sneaky.example.com/v1")
+    assert r.text == "ok" and dialled == ["93.184.216.34"] and lookups == names == ["sneaky.example.com"]
+    assert r.request.headers["host"] == "sneaky.example.com"
 
 
 def test_headers_are_limited():
