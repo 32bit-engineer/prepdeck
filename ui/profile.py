@@ -404,7 +404,7 @@ def get_profile_ui() -> None:
                         picks = gr.CheckboxGroup(show_label=False, container=False, elem_id="reset_choices")
                         gr.HTML(f'<p class="muted">{RESET_NOTE}</p>')
                         with gr.Row(elem_classes=["button-row"]):
-                            reset_go = gr.Button("Delete for good", size="sm", variant="stop", elem_classes=["confirm"], scale=0, min_width=150, interactive=False)
+                            reset_go = gr.Button("Delete for good", size="sm", variant="stop", elem_id="reset_go", elem_classes=["confirm"], scale=0, min_width=150, interactive=False)
                             reset_cancel = gr.Button("Cancel", size="sm", scale=0, min_width=90)
             with gr.Column(elem_classes=["off"], elem_id="profile_form") as form:
                 gr.HTML('<div class="page-head"><h1>Edit profile</h1><p>Everyone who uses this site can see this.</p></div>')
