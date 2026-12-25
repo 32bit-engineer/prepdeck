@@ -1827,7 +1827,7 @@ def get_problem_solving_ui(
         tests_box.change(fn=remember_tests, inputs=[tests_box, ctx], outputs=[refused], show_progress="hidden")
         runs(run_btn, run_solution, [code, tests_box, ctx, code_lang]).then(**check)
         runs(compile_btn, runlang.compile_code, [code, code_lang])
-        runs(play_btn, run_project, [code, code_lang, ctx])
+        runs(play_btn, run_project, [code, code_lang, ctx]).then(fn=problem_tabs.submissions_html, inputs=[ctx], outputs=[submissions_view], show_progress="hidden")
         runs(debug_btn, runlang.debug, [code, debug_box, code_lang])
         writing_tests = runs(tests_btn, partial(generate_tests, router=router), [description, code, tests_box, ctx, code_lang], [tests_box, run_output])
 
