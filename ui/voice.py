@@ -5,7 +5,7 @@ import json
 import logging
 import time
 
-from api import ade, agent, db, voice
+from api import ade, agent, db, intro, voice
 from api.diagram import with_diagram
 from api.llm import NOTES_MARK, unforge, unforged, with_teaching, with_voice
 from ui import coding
@@ -55,7 +55,8 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
         practice = ctx.get("mode") == "practice"
         if practice and not coding.teaching_on():
             raise APIError(coding.TEACH_OFF)
-        work = with_diagram(code, diagram)
+        meeting = bool(ctx.get("intro"))
+        work = "" if meeting else with_diagram(code, diagram)  # nothing on the hidden workspace belongs in the introduction
         for turn in ask.get("turns") or []:  # what was said since the last request
             role, text = turn.get("role"), str(turn.get("text") or "").strip()[:8000]
             if role not in ("user", "assistant") or not text:
@@ -76,9 +77,14 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
             raise APIError(coding.OLD_CHAT)
         if op == "live":
             history[:] = with_voice(with_teaching(history, practice), False)  # live speech has rules of its own (voice.MANNERS)
-            reply = voice.live_session(history, work, "practice" if practice else "review" if ade.round_of(ctx) == "review" else "ade" if ctx.get("type") == "ade" else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""), coding.private(history, code, ctx))
+            mode = "practice" if practice else "intro" if meeting else "review" if ade.round_of(ctx) == "review" else "ade" if ctx.get("type") == "ade" else "interview"
+            if mode in ("ade", "interview") and intro.known(ctx["attempt_id"]):
+                mode += "_known"
+            reply = voice.live_session(history, work, mode, str(ask["sdp"])[:20000], str(ask.get("state") or ""), intro.plan(history) if meeting else coding.private(history, code, ctx))
         elif op == "look":  # what is on their screen, for the live model's background context
             reply = {"work": unforge(work[:12000]) + (coding.checked(history, code, ctx) if work.strip() else "")}
+        elif op == "review" and meeting:
+            reply = {"text": "There is nothing to check yet. Carry on with the introduction."}
         elif op == "review":  # the live model wants something checked: the chat model does it, with the same tools as in a typed interview
             llm = router.get(ctx.get("chat_model") or ctx["model"])
             asked = [*unforged(history), {"role": "user", "content": ASK_REVIEW + coding.private(history, code, ctx)}]

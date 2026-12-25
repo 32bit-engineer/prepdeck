@@ -9,7 +9,8 @@ from api import ade, db, debrief, integrity, intro, llm
 from api.llm import SIM_MARK
 from resources.data import fixed_messages
 from tests.test_ade import Model, about
-from ui import coding
+from utils.errors import APIError
+from ui import account, coding
 
 
 @pytest.fixture(autouse=True)
@@ -348,3 +349,154 @@ def test_a_reload_after_the_last_question_offers_to_begin(page):
     c = {**c, "chat_rev": db.get_attempt(c["attempt_id"])["chat_rev"], "page": db.get_attempt(c["attempt_id"])["chat_saver"]}
     talked(c, history, "three", "Press I'm ready.")
     assert reload()["intro_state"] == "ready"
+
+
+# ---- talking, typed and out loud
+
+def say(ctx, history, chat, text, router, code="class Solution { int secret; }", previous="class Solution {}"):
+    """Type one line; returns (the last update, the error the page is told or None)."""
+    chat.append([text, None])
+    out, broke = None, None
+    try:
+        for out in coding.send_and_record(code, previous, history, chat, ctx, "", "", router=router):
+            pass
+    except APIError as e:
+        broke = e
+    return out, broke
+
+
+def test_no_problem_or_code_is_sent_during_it():
+    router = Model(reply="Payments, lovely. What did you enjoy lately?")
+    ctx, history = start(router=router)
+    chat = coding.first_lines(ctx)
+    out, _ = say(ctx, history, chat, "I build payments.", router)
+    sent = json.dumps(router.sent[-1])
+    assert "I build payments." in sent and intro.NEXT[0] in sent and llm.INTRO_REMINDER.strip() in json.loads(json.dumps(router.sent[-1][-1]["content"]))
+    assert "Two Sum" not in sent and "Solution" not in sent and "nothing written yet" not in sent and "tests" not in sent.lower()
+    assert out[2] == "class Solution {}"  # their code has not been sent, so it still counts as new when the interview begins
+    assert chat[-1] == [None, "Payments, lovely. What did you enjoy lately?"]
+    assert [m["content"] for m in intro.talk(ctx["attempt_id"])] == ["I build payments.", "Payments, lovely. What did you enjoy lately?"]
+    assert not db.query("SELECT id FROM messages") and not db.query("SELECT id FROM submissions")
+
+
+def test_the_interviewer_has_no_tools_during_it(monkeypatch):
+    monkeypatch.setattr(coding.agent, "usable", lambda *a: True)
+    monkeypatch.setattr(coding, "interviewer_tools", lambda *a: pytest.fail("no tools in the introduction"))
+    router = Model()
+    ctx, history = start(router=router)
+    assert say(ctx, history, coding.first_lines(ctx), "Hi.", router)[1] is None
+
+
+def test_the_plan_of_a_warmup_waits_for_the_warmup(monkeypatch):
+    monkeypatch.setattr(coding.warmup, "note", lambda ctx: "THE PLAN")
+    router = Model()
+    ctx, history = start_ade(router)
+    say(ctx, history, coding.first_lines(ctx), "Hi.", router)
+    assert "THE PLAN" not in json.dumps(router.sent[-1])
+
+
+def test_ready_after_three_answers():
+    router = Model()
+    ctx, history = start(router=router)
+    chat, states = coding.first_lines(ctx), []
+    for text in ("one", "two", "three"):
+        say(ctx, history, chat, text, router)
+        states.append(coding.intro_after(ctx, chat))
+    assert states == ["open", "open", "ready"] and "press \"I'm ready\"" in router.sent[-1][-1]["content"]
+
+
+@pytest.mark.parametrize("down", ["no answer", "no model"])
+def test_ready_when_the_model_fails(down):
+    """A model that is down must not keep anybody in here."""
+    router = Model(reply=APIError("The model did not answer."))
+    if down == "no model":
+        router.get = lambda spec: (_ for _ in ()).throw(APIError("No model is set."))
+    ctx, history = start(router=Model())
+    chat = coding.first_lines(ctx)
+    out, broke = say(ctx, history, chat, "Hi.", router)
+    assert broke or "No model" in chat[-1][1]
+    assert coding.intro_after(ctx, chat) == "ready"
+    assert not coding.end_intro(ctx, STATEMENT)[0].get("intro")
+
+
+def test_words_still_on_their_way_when_it_ends_change_nothing(monkeypatch):
+    """"I'm ready" or Skip is pressed while a reply is written or a call hands over its words: they may not replace the interview's chat, which is what the grader reads."""
+    class Slow(Model):
+        def get(self, spec):
+            made = super().get(spec)
+            made.get_text = lambda *a, **k: (time.sleep(0.11) or w for w in ["Payments, ", "lovely. ", "Tell me more."])
+            return made
+    with gr.Blocks() as demo:
+        coding.get_problem_solving_ui(demo, Slow()).render()
+    event = lambda name: next(f for f in demo.fns.values() if f.name == name).fn
+    ctx, history = start(minutes=30)
+    chat = [*coding.first_lines(ctx), ["I build PAYROLL.", None]]
+    words = event("reply")("", "", history, chat, ctx, "", "")
+    next(words)
+    coding.end_intro(ctx, STATEMENT)
+    assert list(words) == [] and list(event("reply")("", "", history, chat, ctx, "", "")) == []
+    late = event("speak")(json.dumps({"id": "a", "op": "say", "turns": [{"role": "user", "text": "PAYROLL"}]}), "", "", history, chat, ctx, "")
+    assert late[1:] == (gr.skip(),) * 4
+    assert not db.query("SELECT id FROM messages")
+
+
+def call(ctx, history, chat, op="say", turns=(), **more):
+    from ui.voice import on_call
+    ask = json.dumps({"id": "a", "op": op, "turns": [{"role": r, "text": t} for r, t in turns], **more})
+    out = on_call(ask, "class Solution { int secret; }", "class Solution {}", history, chat, ctx, "", router=Model())
+    return json.loads(out[0]), out
+
+
+def test_a_live_call_gets_the_introduction_greeting(monkeypatch):
+    from api import voice
+    asked = []
+    monkeypatch.setattr(voice, "live_session", lambda *a: asked.append(a) or {"sdp": "x"})
+    ctx, history = start()
+    call(ctx, history, coding.first_lines(ctx), "live", sdp="o")
+    said, work, mode, _, _, facts = asked[-1]
+    assert mode == "intro" and intro.FIRST in voice.GREET["intro"] and work == ""
+    assert all(step in facts for step in intro.NEXT) and "Two Sum" not in str(asked[-1])
+    ctx, history = coding.end_intro(ctx, STATEMENT)  # skipped: the interview greets them as before
+    call(ctx, history, coding.first_lines(ctx), "live", sdp="o")
+    assert asked[-1][2] == "interview"
+
+
+@pytest.mark.parametrize("begin_with, mode", [(start, "interview_known"), (start_ade, "ade_known")])
+def test_after_it_a_live_call_does_not_greet_them_as_a_stranger(monkeypatch, begin_with, mode):
+    from api import voice
+    asked = []
+    monkeypatch.setattr(voice, "live_session", lambda *a: asked.append(a[2]) or {"sdp": "x"})
+    ctx, history = begin_with()
+    talked(ctx, history, "I build payments.")
+    ctx, history = coding.end_intro(ctx, STATEMENT)
+    call(ctx, history, coding.first_lines(ctx), "live", sdp="o")
+    assert asked == [mode] and "ask them to introduce themselves" not in voice.GREET[mode]
+
+
+def test_a_live_call_is_kept_apart_too():
+    ctx, history = start()
+    chat = coding.first_lines(ctx)
+    call(ctx, history, chat, turns=[("assistant", intro.FIRST)])
+    assert coding.intro_after(ctx, chat) == "open"
+    call(ctx, history, chat, turns=[("user", "I build PAYROLL."), ("assistant", "What was fun lately?"), ("user", "A migration."), ("assistant", "Why?"), ("user", "It was quick.")])
+    assert coding.intro_after(ctx, chat) == "ready"  # joining the call is not an answer
+    assert not db.query("SELECT id FROM messages") and not db.query("SELECT id FROM submissions")
+    assert "Solution" not in json.dumps(intro.talk(ctx["attempt_id"])) and "joined the call" not in intro.known(ctx["attempt_id"])
+    assert not any("joined the call" in str(line) for line in reopen(ctx)[2])
+    assert "nothing to check" in call(ctx, history, chat, "review")[0]["text"]
+    assert not call(ctx, history, chat, "look")[0]["work"]
+
+
+def test_the_page_is_told_after_each_reply(page):
+    got = begin(page)
+    chat = [*got["chat"], ["Hi.", None]]
+    after = next(f for f in page.fns.values() if f.name == "after_reply")
+    assert dict(zip([c.elem_id for c in after.outputs], after.fn(got["ctx"], "active", "", "", chat)))["intro_state"] == "ready"  # nothing came back
+    speak = lambda *turns: next(f for f in page.fns.values() if f.name == "speak").fn(json.dumps({"id": "a", "op": "say", "turns": [{"role": r, "text": "x"} for r in turns]}), "", "", got["history"], chat, got["ctx"], "")[-1]
+    assert speak("assistant", "user") == "open" and speak("assistant", "user", "assistant", "user") == "ready"  # out loud their words come first and the reply later
+
+
+def test_a_visitor_can_send_a_second_message(page):
+    """After a reply this event switches Send on again; a guest may only run what ui/account.py lists."""
+    named = lambda name: next(f for f in page.fns.values() if f.name == name).fn
+    assert account.guest_may(named("after_reply")) and not account.guest_may(named("speak"))

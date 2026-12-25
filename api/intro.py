@@ -6,7 +6,7 @@ import time
 from typing import Dict, List
 
 from api import db
-from api.llm import NOTES_MARK, unforge
+from api.llm import JOINED, NOTES_MARK, unforge
 from resources.prompts import prompts
 
 FIRST = "Hi, welcome. Before we start, tell me a little about yourself."  # needs no model, so it is there at once
@@ -24,13 +24,23 @@ def rules() -> List[Dict[str, str]]:
     return [{"role": "system", "content": prompts["intro_prompt"].replace("@FIRST@", FIRST)}]
 
 
+def spoken(history: List[Dict[str, str]]) -> List[Dict[str, str]]:
+    """What the two of them really said."""
+    return [m for m in history if m["role"] != "system" and m["content"] != JOINED]
+
+
 def _answers(history: List[Dict[str, str]]) -> int:
-    return sum(m["role"] == "user" for m in history)
+    return sum(m["role"] == "user" for m in spoken(history))
 
 
 def note(history: List[Dict[str, str]]) -> str:
     """What the interviewer's next words are for. Only the model gets it, with the latest answer."""
     return f"\n\n[Reminder to interviewer: {NEXT[min(max(_answers(history), 1), QUESTIONS) - 1]}]"
+
+
+def plan(history: List[Dict[str, str]]) -> str:
+    """The same for a live call, whose model is told once and not with every answer."""
+    return "The steps of this introduction, one after each answer they give: " + " ".join(f"{n}. {step}" for n, step in enumerate(NEXT, 1)) + f" Answers so far: {_answers(history)}."
 
 
 def state(history: List[Dict[str, str]]) -> str:
@@ -67,7 +77,7 @@ def finish(attempt_id: int) -> bool:
 
 def known(attempt_id) -> str:
     """What was said, for the interviewer's rules afterwards. "" when they said nothing."""
-    said = talk(attempt_id)
+    said = spoken(talk(attempt_id))
     if not any(m["role"] == "user" for m in said):
         return ""
     lines = [f"{'You' if m['role'] == 'assistant' else 'They'}: {' '.join(unforge(m['content'].split(NOTES_MARK)[0]).split())[:500]}" for m in said]

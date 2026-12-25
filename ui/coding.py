@@ -648,7 +648,7 @@ def restore_chat(ctx):
     if ctx.get("mode") == "interview":
         gr.Info(BACK + (" The clock kept running." if ctx.get("deadline") else ""), duration=5)
     if ctx.get("intro"):
-        return first_lines(ctx) + [[m["content"], None] if m["role"] == "user" else [None, m["content"].split(NOTES_MARK)[0].strip()] for m in intro.talk(ctx["resume"])]
+        return first_lines(ctx) + [[m["content"], None] if m["role"] == "user" else [None, m["content"].split(NOTES_MARK)[0].strip()] for m in intro.spoken(intro.talk(ctx["resume"]))]
     return first_lines(ctx) + chat_of(ctx["resume"])
 
 
@@ -816,6 +816,8 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
         chat_display.append([None, TEACH_OFF])
         yield chat_history, chat_display, previous_code
         return
+    if meeting := bool(ctx.get("intro")):  # their code is not looked at yet, and still counts as new when the interview begins
+        code = previous_code
     # The question is stored before the model is asked (which costs money and takes time): a page loaded meanwhile then has it too, and an older page stops here.
     sends = chat_display[-1][0] is not None or code != previous_code
     if not save_chat(ctx, LLMManager.update_chat_history(code, previous_code, [*chat_history], chat_display) if sends else chat_history):
@@ -841,10 +843,12 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
         chat_display.append([None, NO_AGENT])
         yield chat_history, chat_display, previous_code
         return
-    tools = interviewer_tools(raw_code, ctx) if not coding and db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
+    tools = interviewer_tools(raw_code, ctx) if not coding and not meeting and db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
     try:
         if coding:
             yield from send_request(code, previous_code, chat_history, chat_display, llm, work=lambda history: coder.reply(llm, history, ctx, raw_code))
+        elif meeting:
+            yield from send_request(code, previous_code, chat_history, chat_display, llm, known=intro.note, work=lambda history: llm.chat(history))
         else:
             yield from send_request(code, previous_code, chat_history, chat_display, llm, tools, lambda history: private(history, raw_code, ctx),
                                     (lambda text: ade.guard(text, build, raw_code, chat_history)) if build else None)
@@ -970,6 +974,15 @@ def grade_stored(attempt_id: int, router: Router) -> None:
     history = [{"role": "system", "content": ""}, *db.query("SELECT role, content FROM messages WHERE attempt_id = ? ORDER BY id", a["id"])]
     for _ in grade_interview(p["statement"], a["code"], history, ctx, router):
         pass
+
+
+def intro_after(ctx, chat_display):
+    """The introduction once a reply is there, for the page. When none came it is over too: a model that is down must not keep anybody in it."""
+    if not ctx.get("intro"):
+        return gr.skip()
+    said = intro.spoken(intro.talk(ctx["attempt_id"]))
+    unanswered = sum(user is not None for user, _ in chat_display) > sum(m["role"] == "user" for m in said) or bool(said) and said[-1]["role"] == "user"
+    return "ready" if unanswered else intro.state(said)
 
 
 def finish_interview(description, code, previous_code, chat_history, ctx, diagram="", *, router: Router):
@@ -1406,12 +1419,18 @@ def get_problem_solving_ui(
     """
     from ui import voice  # it uses this module's session helpers
 
+    def left(c) -> bool:
+        """The introduction this event began in is over. The page has the interview's chat by now, which is what gets graded, and what was said before must not replace it."""
+        return bool(c.get("intro")) and not intro.is_open(c["attempt_id"])
+
     def reply(*args):
         events, c = send_and_record(*args, router=router), args[4]
         if with_coder(c):
             yield from agent_turn(events, c)
         else:
             for out in voice.spoken(events):
+                if left(c):
+                    return
                 yield *out, *[gr.skip()] * 3
 
     with gr.Tab("Interview", render=False, elem_id="tab", id="interview") as problem_tab:
@@ -1952,6 +1971,11 @@ def get_problem_solving_ui(
                 return "", chat, gr.skip(), gr.skip()
             return "", chat + [[fence_code(text.strip()), None]], gr.update(interactive=False), gr.update(interactive=False)  # a reset now would be undone by the answer
 
+        def after_reply(c, state, code, xml, shown):
+            """The chat takes the next message, unless the session ended meanwhile."""
+            back = (chat_inputs(c)[0], gr.update(interactive=True)) if state == "active" else (gr.skip(), gr.skip())
+            return *back, autosave(code, xml, c), intro_after(c, shown)
+
         replies = []
         for trigger in (msg.submit, send_btn.click):
             answer = trigger(fn=add_typed_message, inputs=[msg, chat], outputs=[msg, chat, send_btn, clear_btn]).then(
@@ -1961,13 +1985,17 @@ def get_problem_solving_ui(
             )
             replies.append(answer)
             answer.failure(fn=None, js="() => Array(2).fill({ __type__: 'update', interactive: true })", outputs=[send_btn, clear_btn])  # .then does not run when the server broke down
-            answer.then(fn=lambda c, s, code, xml: (*((chat_inputs(c)[0], gr.update(interactive=True)) if s == "active" else (gr.skip(), gr.skip())), autosave(code, xml, c)), inputs=[ctx, session_state, code, diagram_xml], outputs=[send_btn, clear_btn, refused], show_progress="hidden", queue=False)
+            answer.then(fn=after_reply, inputs=[ctx, session_state, code, diagram_xml, chat], outputs=[send_btn, clear_btn, refused, intro_state], show_progress="hidden", queue=False)
         for button, accept in ((accept_btn, True), (decline_btn, False)):
             button.click(fn=partial(decide_change, accept), inputs=[code, ctx, change_ref], outputs=[code, agent_box, change_bar, change_ref], show_progress="hidden")
         clear_btn.click(fn=reset_chat, inputs=[chat_history, ctx], outputs=[chat_history, chat, previous_code, refused], show_progress="hidden")
+        def speak(message, code, previous_code, history, shown, c, xml):
+            out = on_call(message, code, previous_code, history, shown, c, xml, router=router)
+            return (out[0], *[gr.skip()] * 4) if left(c) else (*out, intro.state(out[1]) if c.get("intro") else gr.skip())
+
         voice_go.click(
-            fn=partial(on_call, router=router), inputs=[voice_in, code, previous_code, chat_history, chat, ctx, diagram_xml],
-            outputs=[voice_out, chat_history, chat, previous_code], show_progress="hidden",
+            fn=speak, inputs=[voice_in, code, previous_code, chat_history, chat, ctx, diagram_xml],
+            outputs=[voice_out, chat_history, chat, previous_code, intro_state], show_progress="hidden",
         )
 
         # "Start" on a Plan task lands here: fill in the form, leave the Generate click to the user

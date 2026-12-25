@@ -385,6 +385,7 @@ ADE_BUILD = "in the build round"
 ADE_REVIEW = "the short review after a build round"
 PLAN_MARK = "\n\n[INTERVIEW PLAN:"  # api/warmup.py
 INTRO = "in the introduction before an interview"  # api/intro.py
+JOINED = "(joined the call)"  # stands in for the candidate when the interviewer speaks first on a voice call (api/voice.py)
 INTRO_REMINDER = "\n\n[Reminder to interviewer: one or two short, warm sentences that start with what they just said. Nothing technical, no advice, no lists.]"
 ADE_WARMUP_REMINDER = (
     "\n\n[Reminder to interviewer: react to their answer in a few words, then ask exactly ONE question of at most two sentences. Follow up on what is vague at most twice, then change the topic. "

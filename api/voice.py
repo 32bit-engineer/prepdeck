@@ -27,7 +27,8 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from api import db, keys, models, users
-from api.llm import CODE_MARK, NOTES_MARK, SIM_MARK, unforge, unforged
+from api.intro import FIRST
+from api.llm import CODE_MARK, JOINED, NOTES_MARK, SIM_MARK, unforge, unforged
 from utils.config import ServiceConfig
 from utils.errors import APIError
 
@@ -102,8 +103,11 @@ REVIEW_TOOL = ("Reads all of the candidate's current code or design, runs their 
                "Do not call it to greet them, to ask a follow-up or to answer a clarifying question. Do not guess its result.")
 
 GREET = {
+    "intro": f'Say this now, in these words: "{FIRST}" Then stop and listen.',
     "interview": "Greet the candidate now in one sentence as their interviewer for this session, then ask them to take a moment with the problem and tell you in their own words what it asks for. Then stop and listen.",
     "ade": "Introduce yourself now in one short sentence as their AI interviewer for a few minutes of talk about their work, then ask them to introduce themselves. Then stop and listen.",
+    "interview_known": "You two have met, so do not greet them again. Say in a few words that the problem is on their screen now, then ask them to take a moment with it and tell you in their own words what it asks for. Then stop and listen.",
+    "ade_known": "You two have met, so do not greet them or ask who they are again. Say in a few words that the questions about their work begin now, then ask them to pick something they built lately and to tell you the hardest decision in it. Then stop and listen.",
     "review": "Say in one short sentence that you are back and have read their changes, then ask them to walk you through what they built and what they decided. Then stop and listen.",
     "practice": "Greet the learner now in one sentence as their teacher for this problem, and ask what they have understood or tried so far. Then stop and listen.",
     "sleep": "The candidate is working quietly. Say nothing now and do not greet them again. When they speak, answer what they say and carry on from where the conversation stopped.",
@@ -470,7 +474,7 @@ def add_turn(history: List[Dict[str, str]], role: str, text: str, work: str = ""
         last["content"] = f"{said.strip()} {text}" + (code or mark + rest)
         return
     if role == "assistant" and last["role"] == "system":  # some models refuse a conversation that starts with them
-        history.append({"role": "user", "content": "(joined the call)"})
+        history.append({"role": "user", "content": JOINED})
     history.append({"role": role, "content": text + code})
 
 

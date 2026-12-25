@@ -97,7 +97,7 @@ def guest_cookie(port) -> str:
 GUEST_EVENTS = {
     "ui.coding": "<lambda> start_context run_session unfinished_html autosave "
                  "exit_practice show_solutions starter_of change_language "
-                 "remember_tests result_html show_result leave_if_solved prefill load_retry open_stored add_typed_message reply "
+                 "remember_tests result_html show_result leave_if_solved prefill load_retry open_stored add_typed_message reply after_reply "
                  "get_duration_string",
     "ui.problem_tabs": "submissions_html",
     "ui.community": "listing",
