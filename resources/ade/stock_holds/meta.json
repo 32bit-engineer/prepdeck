@@ -25,6 +25,7 @@
     "A cart with several products is held as a whole or not at all.",
     "The docstring of sell says that the provider repeats calls: remember which carts were paid.",
     "A late payment is the hard case: deliver if possible, but never from somebody else's hold.",
-    "How long to hold is already in settings.py."
+    "How long to hold is already in settings.py.",
+    "Two requests can overlap, although the ticket does not say so. Never take marks off for leaving this out. Some credit when checking and changing the stock is protected as a whole (a lock); more when NOTES.md or a comment says why; most when they add that this only helps inside one running copy of the app."
   ]
 }

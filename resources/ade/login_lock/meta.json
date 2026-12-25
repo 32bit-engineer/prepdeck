@@ -24,6 +24,7 @@
     "Accounts.key exists because emails differ in case; counting by the raw text gives a guesser extra tries.",
     "If only real accounts can be shut, LOCKED tells a stranger who is a customer.",
     "After the time is over the count starts at zero, not at five.",
-    "Counting every made-up email uses memory, and several logins at once can race: good things to mention in the notes."
+    "Counting every made-up email uses memory: a good thing to mention in the notes.",
+    "Two requests can overlap, although the ticket does not say so. Never take marks off for leaving this out. Some credit when checking and counting a try is protected as a whole (synchronized, a lock, or an atomic step for each account); more when NOTES.md or a comment says why; most when they add that this only helps inside one running copy of the app."
   ]
 }

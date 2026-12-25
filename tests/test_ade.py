@@ -160,6 +160,36 @@ def test_code_that_does_not_run_or_has_no_files_scores_the_lowest():
         assert not any(works.values()) and ade.feature_score(works, True) == 1
 
 
+def test_a_valid_solution_does_not_have_to_look_like_ours():
+    base, code = ade.bases()["partial_refunds"], solved("partial_refunds")
+    if runlang.unavailable("java"):
+        pytest.skip("no toolchain")
+    lock = code.replace("public synchronized Refund refundPart(Order order, String requestId, long cents) {", """private final java.util.concurrent.atomic.AtomicReference<Thread> busy = new java.util.concurrent.atomic.AtomicReference<>();
+
+    public Refund refundPart(Order order, String requestId, long cents) {
+        while (!busy.compareAndSet(null, Thread.currentThread())) Thread.onSpinWait();
+        try { return pay(order, requestId, cents); } finally { busy.set(null); }
+    }
+
+    private Refund pay(Order order, String requestId, long cents) {""")
+    assert lock != code and all(ade.hidden_run(base, lock).values())
+
+
+def test_checks_that_cannot_start_are_not_reported_as_broken_behaviour():
+    r = Model()
+    _, (ctx, chat, code, previous) = build(r)
+    base = ade.base_for(ctx)
+    files = dict(runner.split_files(code))
+    out, rows = finish(ctx, chat, ade._bundle({**files, **{n: "this is not code (" for n in files if n not in (base["entry"], "NOTES.md")}}), previous, r)
+    asked = r.sent[-1][-1]["content"]
+    assert "The checks could not start with your code" in out and "Does not work" not in out and "| Finished feature | 1/5 |" in out
+    assert ade.NOT_STARTED in asked and "DOES NOT WORK" not in asked and rows[1]["score"]
+
+
+def test_the_ticket_says_what_has_to_stay():
+    assert all("public fields, so keep those" in ade.ticket(base) for base in ade.bases().values())
+
+
 def test_without_a_runner_there_is_no_mark(monkeypatch):
     base = ade.bases()["webhook_retries"]
     monkeypatch.setattr(ade.runlang, "run_project", lambda *a: "The code runner is busy. Try again in a moment.")

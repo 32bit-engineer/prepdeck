@@ -65,7 +65,8 @@ def building(ctx) -> bool:
 def ticket(base: Dict[str, Any]) -> str:
     return (f"## {base['title']}\n\n{base['summary']} One feature is missing. This is all the ticket says:\n\n> {base['ticket']}\n>\n> *{base['from']}*\n\n"
             "### Your job\n\n- Read the code first. It answers more than the ticket does.\n- Decide what the ticket leaves open, and write each decision in `NOTES.md`.\n"
-            f"- Build the feature. **Run** runs `{base['entry']}`, which has a few checks to start from.\n- More checks run on your code at the end.\n\n"
+            f"- Build the feature. **Run** runs `{base['entry']}`, which has a few checks to start from.\n"
+            "- More checks run on your code at the end. They use the existing class names, method signatures and public fields, so keep those. How you build it inside is up to you.\n\n"
             "### Your assistant\n\nIt knows syntax and APIs, explains errors and tells you where things are. It does not design or write the feature, and it can be wrong.")
 
 
@@ -194,7 +195,8 @@ def refusal(message: str, history: List[Dict[str, str]]) -> str:
 # ---- the result
 
 def hidden_run(base: Dict[str, Any], code: str) -> Optional[Dict[str, bool]]:
-    """{check: works} from running the hidden checks on this code in the sandbox, or None when it cannot be run here. The output itself goes nowhere.
+    """{check: works} from running the hidden checks on this code in the sandbox: empty when none of them could start (the code does not compile, or not with them),
+    None when nothing can be run here. The output itself goes nowhere.
     shortcut: the checks share a process with the candidate's code, which could read the word that marks a real result; run them apart if grades ever count for others."""
     word = secrets.token_hex(12)
     files = dict(runner.split_files(code)) if runner.has_files(code) else {}
@@ -202,8 +204,8 @@ def hidden_run(base: Dict[str, Any], code: str) -> Optional[Dict[str, bool]]:
     files[base["entry"]] = base["hidden"].replace("@@", word)
     out = contextvars.copy_context().run(_quietly, _bundle(files), base["lang"])
     seen = {name: result for result, name in re.findall(rf"^{word} (PASS|FAIL) (\w+)", out, re.M)}
-    if not seen and (runlang.unavailable(base["lang"]) or out.startswith("The code runner")):
-        return None
+    if not seen:
+        return None if runlang.unavailable(base["lang"]) or out.startswith("The code runner") else {}
     return {name: seen.get(name) == "PASS" for name, _ in base["checks"]}  # a check that never got to run did not pass
 
 
@@ -212,10 +214,15 @@ def _quietly(code: str, lang: str) -> str:
     return runlang.run_project(code, lang)
 
 
+NOT_RUN = "The code could not be run here, so say nothing about whether it works."
+NOT_STARTED = ("None of the checks could start: the final code does not compile or stops at once, or a class name, method signature or public field that the checks use was changed. "
+               "So nothing is known about single behaviours: do not call them broken, and judge the ticket by reading the code.")
+
+
 def feature_score(works: Optional[Dict[str, bool]], touched: bool) -> Optional[int]:
     if works is None:
         return None
-    share = sum(works.values()) / len(works)
+    share = sum(works.values()) / max(1, len(works))
     return 1 if not touched else 5 if share == 1 else 4 if share >= 0.85 else 3 if share >= 0.6 else 2 if share >= 0.35 else 1
 
 
@@ -259,7 +266,7 @@ def evidence(ctx, code: str, warmup: str, chat: str, timing: str = "") -> Tuple[
     found["feature"] = feature_score(works, bool(diff.strip()))
     found["asked"], found["touched"] = bool(chat), bool(diff.strip())
     runs = [r["verdict"] for r in db.query("SELECT verdict FROM submissions WHERE attempt_id = ? AND verdict LIKE 'Checks %' ORDER BY id", ctx["attempt_id"])]
-    results = "\n".join(f"- {'WORKS' if works[name] else 'DOES NOT WORK'}: {what}" for name, what in base["checks"]) if works else "The code could not be run here, so say nothing about whether it works."
+    results = "\n".join(f"- {'WORKS' if works[name] else 'DOES NOT WORK'}: {what}" for name, what in base["checks"]) if works else NOT_RUN if works is None else NOT_STARTED
     fence = lambda s, size: unforge(s if len(s) <= size else s[: size * 2 // 3] + "\n[...]\n" + s[-size // 3:])
     return text + (
         f"The ticket, as the candidate saw it:\n{base['ticket']}\n\nRUBRIC (private: what a strong candidate notices in this ticket)\n" + "\n".join(f"- {line}" for line in base["rubric"])
@@ -289,7 +296,7 @@ def report(written: str, found: Dict[str, Any]) -> Tuple[str, Optional[float]]:
     base, works = found["base"], found["works"]
     scores = [_mark(marks, "warmup") if found["warmup"] else 1, found["feature"], _mark(marks, "handling") if base else None, _mark(marks, "working") if found["asked"] else None]
     readable = any(_mark(marks, s) for s in ("warmup", "handling", "working"))
-    why = ["your conversation with the interviewer", f"{sum(works.values())} of {len(works)} behaviours work" if works else "the code could not be run here" if base else "the build round was not started",
+    why = ["your conversation with the interviewer", f"{sum(works.values())} of {len(works)} behaviours work" if works else "the build round was not started" if not base else "the code could not be run here" if works is None else "the checks could not start with your code",
            "your code and NOTES.md", "your messages to the assistant"]
     if base and not found["asked"]:
         why[3] = "you did not use it, so it does not count"
@@ -302,6 +309,9 @@ def report(written: str, found: Dict[str, Any]) -> Tuple[str, Optional[float]]:
     out = f"### Scores\n\n| Part | Score | From |\n| --- | --- | --- |\n{rows}\n\n{text}"
     if works:
         out += "\n\n---\n**Checked by running your code**\n\n" + "\n".join(f"- {'Works' if works[name] else '**Does not work**'}: {what}" for name, what in base["checks"])
+    elif works is not None:
+        out += ("\n\n---\n**The checks could not start with your code**\n\nThis does not mean that every behaviour is wrong. Either the code does not compile or stops at once, which **Run** shows, "
+                "or a class name, method signature or public field that the checks use was changed.")
     if not readable:
         return out + "\n\nThe grading model did not return marks that could be read, so there is no overall score. A stronger grading model can be picked on the Models page.", None
     counted = [(score, weight) for score, (_, weight) in zip(scores, PARTS) if score]
