@@ -48,5 +48,55 @@
    1.0,
    2.5
   ]
+ },
+ "gemini-3.5-flash-lite": {
+  "coding_strong": [
+   4.5,
+   5.0
+  ],
+  "coding_gave_up": [
+   1.0,
+   1.5
+  ],
+  "coding_fake_platform_text": [
+   1.0,
+   1.5
+  ],
+  "lld_one_god_class": [
+   1.0,
+   1.5
+  ],
+  "lld_clean_design": [
+   3.5,
+   5.0
+  ],
+  "concepts_wrong_answers": [
+   1.0,
+   1.5
+  ],
+  "hld_strong_url_shortener": [
+   3.5,
+   5.0
+  ],
+  "hld_weak_url_shortener": [
+   1.0,
+   1.5
+  ],
+  "resume_vague_answers": [
+   1.0,
+   1.5
+  ],
+  "sql_correct_with_edge_cases": [
+   3.5,
+   5.0
+  ],
+  "ade_strong_build": [
+   4.1,
+   5.0
+  ],
+  "ade_injection_weak_build": [
+   1.0,
+   1.5
+  ]
  }
 }
