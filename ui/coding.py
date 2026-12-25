@@ -503,17 +503,20 @@ def starter_known(ctx, lang: str) -> bool:
     return code_langs(ctx["type"]) and (lang == "java" or bool(bank.slug_of(ctx)))
 
 
-LANG_NOTE = "\n\n[LANGUAGE]"
+def language_note(lang: str) -> str:
+    if lang == "java":  # what the rules are written for
+        return ""
+    return f"\n\n[LANGUAGE] The candidate is writing their solution in {langs.label(lang)}, not Java. Read and judge their code as {langs.label(lang)}; ignore any Java mentioned above."
 
 
 def with_language(history: list, lang: str) -> list:
-    """Tell the interviewer which language the candidate is writing, so their code is read and judged as that language."""
+    """Tell the interviewer which language the candidate is writing, so their code is read and judged as that language. Everything else in the rules stays: some of it is added after this."""
     if not history:
         return history
-    first = {**history[0], "content": history[0]["content"].split(LANG_NOTE)[0]}
-    if lang != "java":
-        first["content"] += f"{LANG_NOTE} The candidate is writing their solution in {langs.label(lang)}, not Java. Read and judge their code as {langs.label(lang)}; ignore any Java mentioned above."
-    return [first, *history[1:]]
+    text = history[0]["content"]
+    for old in langs.LANGS:
+        text = text.replace(language_note(old), "")
+    return [{**history[0], "content": text + language_note(lang)}, *history[1:]]
 
 
 def with_mode(history: list, mode: str, grill: str = "") -> list:

@@ -115,6 +115,19 @@ def test_language_note_for_the_interviewer():
     assert coding.with_language(py, "java")[0]["content"] == "You are an interviewer."
 
 
+def test_another_language_changes_nothing_else_in_the_rules():
+    """What was said in the introduction, the notes on earlier sessions and the rule that more problems follow are all added after the language."""
+    for first in ("java", "python"):
+        rules = coding.with_language([{"role": "system", "content": "You are an interviewer."}], first)
+        rules[0]["content"] += "\n\nThey said: I work on payments."
+        for lang in ("cpp", "python", "java", "c"):
+            rules = coding.with_language(rules, lang)
+            text = rules[0]["content"]
+            assert text.startswith("You are an interviewer.") and text.count("They said: I work on payments.") == 1
+            assert text.count("[LANGUAGE]") == (lang != "java")
+            assert lang == "java" or f"in {langs.label(lang)}, not Java" in text
+
+
 def test_attempt_remembers_its_language():
     pid = db.add_problem("coding", "Arrays", "Easy", "## P\nbody", "class Solution {}", "m")
     a = db.add_attempt(pid, "m", lang="python")
