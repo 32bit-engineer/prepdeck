@@ -145,7 +145,7 @@ def evidence(ctx) -> Tuple[str, Dict[str, Any]]:
     plan, marks = (warmup.plan_of(had["warmup"]["id"]), warmup.marks(had["warmup"]["id"])) if "warmup" in had else ([], {})
     if marks:  # a model that does not keep track of it says nothing about what was left out
         found["skills"] = [{**s, **marks.get(s["skill"], {"result": ""})} for s in plan]
-    planned = "PLAN (the skills the interviewer was to look at)\n" + "\n".join(f"- {s['skill']}: a strong answer touches {s['look_for']} ({warmup.RESULTS[s['result']].lower() if s['result'] else 'not talked about'})" for s in found["skills"]) + "\n\n" if marks else ""
+    planned = "PLAN (the skills the interviewer was to look at)\n" + "\n".join(f"- {s['skill']}: a strong answer touches {s['look_for']} ({warmup.RESULTS[s['result']].lower() if s['result'] else 'no mark was recorded: judge it from what was said'})" for s in found["skills"]) + "\n\n" if marks else ""
     text = (f"The candidate applies as {about['role']}, level {about['level']}.{ade._about(about)}\n\n=== PART 1: WARMUP ===\n{planned}"
             f"{told(happened['warmup'], had['warmup'], 14000) if found['warmup'] else '(nothing was said)'}\n\n=== PART 2: BUILD ROUND ===\n")
     build = had.get("build")
@@ -235,7 +235,7 @@ def report(written: str, found: Dict[str, Any]) -> Tuple[str, Optional[float]]:
     if cited:
         out += "\n\n---\n**The moments behind this**\n\n" + "\n".join(f"- **{_when(known[i]).capitalize()}** {_quote(known[i], 240)}" for i in sorted(cited)[:20])
     if found["skills"]:
-        rows = (f"- **{_escaped(s['skill'], 60)}**: {warmup.RESULTS[s['result']].lower() + ' (' + _when(known[s['id']]) + ')' if s['result'] else 'not talked about'}. A strong answer touches: {_escaped(s['look_for'], 240)}" for s in found["skills"])
+        rows = (f"- **{_escaped(s['skill'], 60)}**: {warmup.RESULTS[s['result']].lower() + ' (' + _when(known[s['id']]) + ')' if s['result'] else 'the interviewer recorded no mark'}. A strong answer touches: {_escaped(s['look_for'], 240)}" for s in found["skills"])
         out += "\n\n---\n**What the warmup looked at**\n\n" + "\n".join(rows)
     if found["habits"]:
         out += f"\n\n---\n**How you handled the agent's changes**\n\n{found['habits']}"

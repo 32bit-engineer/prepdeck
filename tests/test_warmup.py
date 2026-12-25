@@ -128,10 +128,10 @@ def test_the_grade_knows_what_was_talked_about():
     mark("Consumer lag in Kafka", "shown", "then *named* offsets")
     session = go_on((ctx, chat, code, previous), r)
     text, found = debrief.evidence(session[0])
-    assert "Interviewer marked Consumer lag in Kafka as shown: then *named* offsets" in text and "Slow query plans: a strong answer touches Indexes, estimates against real rows. (not talked about)" in text
+    assert "Interviewer marked Consumer lag in Kafka as shown: then *named* offsets" in text and "Slow query plans: a strong answer touches Indexes, estimates against real rows. (no mark was recorded: judge it from what was said)" in text
     assert [s["result"] for s in found["skills"]] == ["shown", "", ""]
     out, _ = finish(*session, r)
-    assert "**What the warmup looked at**" in out and "- **Consumer lag in Kafka**: shown (warmup 0:00). A strong answer touches: Offsets, partitions, slow handlers." in out and "- **Slow query plans**: not talked about." in out
+    assert "**What the warmup looked at**" in out and "- **Consumer lag in Kafka**: shown (warmup 0:00). A strong answer touches: Offsets, partitions, slow handlers." in out and "- **Slow query plans**: the interviewer recorded no mark." in out
 
 
 def test_nothing_is_claimed_about_skills_nobody_kept_track_of():
