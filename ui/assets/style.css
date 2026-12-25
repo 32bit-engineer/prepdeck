@@ -1640,6 +1640,38 @@ body[data-view=session] #session_bar button:not(.icon-btn) { flex: none !importa
 #drawio .draw-note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; padding: 1.5rem; margin: 0; text-align: center; color: var(--muted); font: var(--t-body); }
 :is(#feedback, .attempt-body) table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; } :is(#feedback, .attempt-body) :is(th, td):nth-child(2) { min-width: 4.5rem; } :is(#feedback, .attempt-body) :is(th, td):first-child { min-width: 6.25rem; }  /* no breaks inside "4/5" or a word */
  .gradio-container :is(#feedback, .attempt-body) :is(table, thead, tbody, tr) { border: 0 !important; } .gradio-container :is(#feedback, .attempt-body) :is(th, td) { padding: 0.5rem 0.75rem !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; text-align: left; } .gradio-container :is(#feedback, .attempt-body) hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
+/* the introduction before an interview: the interviewer across the whole width, one line of large text, a way to answer. The workspace waits behind it (data-intro: routing.js, the rest: intro.js) */
+body:not([data-intro]) :is(#intro_box, #intro_skip), body[data-intro=ready] :is(#intro_skip, #intro_answer, #intro_send, #intro .vs-talk, .intro-open), body[data-intro=open] :is(#intro_ready, .intro-ready) { display: none !important; }
+body[data-intro] #interview_session#interview_session > :not(#session_bar, #intro_box), body[data-intro] #session_bar > :not(#session_head), body[data-intro] #session_head #interview_timer { display: none !important; }
+html[data-phone] body[data-intro][data-interview] #session_bar #session_name { display: block; }
+#session_bar #intro_skip { margin-left: auto; border: 0; border-radius: var(--r-btn); background: none; color: var(--muted); cursor: pointer; } #session_bar #intro_skip:hover { background: var(--hover); color: var(--text); }
+.gradio-container #intro_box#intro_box { flex: none; height: calc(100dvh - 3.5rem - env(safe-area-inset-bottom)); min-height: 26rem; padding: 0 !important; border: 1px solid var(--line) !important; border-radius: var(--r-card) !important; background: var(--bg) !important; overflow: hidden auto !important; }
+#intro_box :is(.prose, .html-container) { height: 100%; max-width: none; padding: 0 !important; }
+#intro { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1.75rem; min-height: 100%; padding: 1.75rem 1.5rem; font-family: var(--font); }
+#intro :is(p, textarea, button) { margin: 0 !important; }
+.intro-top { flex: none; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; min-height: 6.75rem; }
+#intro #intro_you { max-width: 36rem; font: 400 0.9375rem/1.5rem var(--font); color: var(--muted) !important; text-align: center; text-wrap: balance; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; } #intro #intro_you:empty { display: none; }
+#intro #intro_words { max-width: 44rem; font: 600 1.625rem/2.25rem var(--font); letter-spacing: -0.01em; color: var(--text) !important; text-align: center; text-wrap: balance; overflow-wrap: anywhere; }
+#intro #intro_words[data-long] { font-size: 1.25rem; line-height: 1.75rem; } #intro #intro_words.wait { color: var(--muted) !important; font-weight: 500; }
+#intro_look { display: block; flex: 1 1 0; width: calc(100% + 3rem); min-height: 9rem; max-height: 32rem; margin: 0 -1.5rem; -webkit-mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); mask-image: linear-gradient(transparent, #000 14%, #000 86%, transparent); }
+.intro-low { flex: none; display: flex; flex-direction: column; align-items: center; gap: 1.125rem; width: 100%; } #intro .intro-low > p { font: var(--t-small); color: var(--muted) !important; text-align: center; }
+#intro_bar { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: center; gap: 0.5rem; width: min(44rem, 100%); } #intro_call { display: contents; }
+#intro :is(.vs-talk, #intro_send, #intro_ready) { flex: none; width: auto; height: 3rem; padding: 0 1.25rem; border-radius: var(--r-btn); font: 600 0.875rem/1.25rem var(--font); cursor: pointer; }
+#intro :is(#intro_send, #intro_ready) { border: 0; background: var(--primary); color: var(--on-primary); } #intro :is(#intro_send, #intro_ready):hover:not(:disabled) { background: var(--primary-hover); } #intro #intro_send:disabled { opacity: 0.5; cursor: default; }
+#intro #intro_answer { box-sizing: border-box; flex: 1 1 0; min-width: 0; min-height: 3rem; max-height: 9rem; field-sizing: content; resize: none; padding: 0.6875rem 1rem; border: 1px solid var(--field-line); border-radius: var(--r-in); background: var(--surface); color: var(--text); font: 400 1rem/1.5rem var(--font); }
+#intro #intro_answer::placeholder { color: var(--input-placeholder-color); }
+#intro :is(button, textarea):focus-visible, #intro_skip:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+#intro .vs-note { flex: 1 0 100%; text-align: center; } #intro .vs-note:not([hidden]) { order: -1; }
+/* a call takes the place of the field: who is talking, what it costs, Mute and Stop */
+body[data-voice]:not([data-typed]) :is(#intro_answer, #intro_send) { display: none !important; }
+#intro #voice_stage { flex: 1 1 100%; flex-flow: row wrap; align-items: center; justify-content: space-between; min-height: 3rem; padding: 0.5rem 0.5rem 0.5rem 1rem; box-sizing: border-box; } #intro #voice_stage :is(.vs-script, .vs-said) { display: none !important; }
+#intro .vs-acts button { height: 2.75rem; padding: 0 1rem; font-size: 0.8125rem; }
+@media (max-width: 640px) {
+  #intro { gap: 1.25rem; padding: 1.25rem 1rem; } #intro_look { width: calc(100% + 2rem); margin: 0 -1rem; }
+  #intro #intro_words { font-size: 1.25rem; line-height: 1.75rem; } #intro #intro_words[data-long] { font-size: 1.0625rem; line-height: 1.5rem; }
+  #intro #intro_answer { flex: 1 1 100%; order: -1; } #intro :is(.vs-talk, #intro_send) { flex: 1 1 0; } #intro #voice_stage { padding-right: 1rem; } #intro .vs-acts { flex: 1 1 100%; }
+}
+@media (hover: none) and (pointer: coarse) { #session_bar #intro_skip#intro_skip { height: 2.75rem !important; } }
 /* the review: a card of its own between the bar and the panels */
 #feedback_box { margin-bottom: 0.5rem; } #feedback_box > .block { padding: 1rem 1.25rem !important; border: 1px solid var(--line) !important; border-radius: var(--r-card) !important; background: var(--surface-2) !important; }
 #feedback_box button.label-wrap { margin-bottom: 0; } #feedback_box button.label-wrap > span:first-child { font: var(--t-h2); } .gradio-container #feedback :is(h1, h2, h3) { margin: 1rem 0 0.25rem; font: var(--t-h2) !important; } #feedback_box .block .block { padding: 0 !important; } #feedback { max-width: 90ch; }

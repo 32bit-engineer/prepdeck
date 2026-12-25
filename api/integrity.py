@@ -21,7 +21,7 @@ def start(attempt_id: int, on: bool) -> None:
 
 
 def _running(attempt) -> bool:
-    return bool(attempt) and attempt["mode"] == "interview" and attempt["status"] == "active" and attempt["ended_at"] is None and attempt["signals"] is not None
+    return bool(attempt) and attempt["mode"] == "interview" and attempt["status"] == "active" and attempt["ended_at"] is None and attempt["signals"] is not None and not attempt["intro_open"]
 
 
 def record(attempt_id, kind: str, amount) -> bool:

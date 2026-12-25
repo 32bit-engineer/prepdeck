@@ -18,7 +18,7 @@ from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import Chat, Prose, add_candidate_message, add_interviewer_message, fence_code, five, tip, visible_if, box
 from api import ade, bank, design, facts, integrity, jobs, keys, langs, memory, reference, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
-from api import agent, coder, debrief, warmup
+from api import agent, coder, debrief, intro, warmup
 from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, LAST, MODE_MARK, MORE_PROBLEMS, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, CUT_MARK, with_teaching, with_voice
 from api.jobs import being_graded
 from api.models import Router
@@ -216,6 +216,8 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
         ctx.update({k: v for k, v in running.items() if k != "minutes"}, stored=picked.pop("stored"), choice=picked)
         attempt = db.get_attempt(resume_id)
         ctx["watch"] = attempt["signals"] is not None
+        if attempt["intro_open"]:
+            ctx["intro"] = True
         if interview_type == "ade":
             about, round_ = ade.kept(resume_id), ade.round_of(ctx)
             ctx.update(ade=about, minutes=ade.minutes(about, round_), chat_model=build_model(about, spec) if round_ == "build" else spec)
@@ -297,7 +299,7 @@ def running_interview(attempt_id) -> Optional[Dict[str, Any]]:
 def unfinished_html() -> str:
     """On the interview page: the interview that is still running, if there is one, with a way back into it."""
     db.expire_stale()
-    rows = db.query("""SELECT a.id, a.problem_id, p.title, i.deadline FROM attempts a JOIN problems p ON p.id = a.problem_id LEFT JOIN interviews i ON i.id = a.interview_id
+    rows = db.query("""SELECT a.id, a.problem_id, a.intro_open, p.title, i.deadline FROM attempts a JOIN problems p ON p.id = a.problem_id LEFT JOIN interviews i ON i.id = a.interview_id
                        WHERE a.mode = 'interview' AND a.status = 'active' ORDER BY a.id DESC LIMIT 1""")
     if not rows:
         return ""
@@ -309,7 +311,8 @@ def unfinished_html() -> str:
     if rows[0]["deadline"]:
         mins = -int(-(rows[0]["deadline"] - time.time()) // 60)  # rounded up
         left = " Time is up." if mins <= 0 else f" {mins} minute{'s' if mins != 1 else ''} left on the clock."
-    return (f'<div class="unfinished"><p><b>You left an interview running</b><span>{html.escape(rows[0]["title"])}.{left} Your chat and code are saved.</span></p>'
+    where = "You were still in the introduction." if rows[0]["intro_open"] else f"{html.escape(rows[0]['title'])}.{left} Your chat and code are saved."  # the problem has not been shown yet
+    return (f'<div class="unfinished"><p><b>You left an interview running</b><span>{where}</span></p>'
             f'<a class="cta" href="/?resume={rows[0]["id"]}#interview">Continue the interview</a></div>')
 
 
@@ -350,6 +353,8 @@ def save_code(ctx, code: str, end: bool = False) -> bool:
 
 
 def save_chat(ctx, chat_history, reply: bool = False) -> bool:
+    if ctx.get("intro"):
+        return intro.keep(ctx["attempt_id"], chat_history, ctx.get("page"), ctx.get("chat_rev", 0), reply)
     with db.transaction():
         kept = db.save_messages(ctx["attempt_id"], chat_history, ctx.get("page"), ctx.get("chat_rev", 0), reply)
         if kept and ctx.get("type") == "ade" and ctx.get("mode") == "interview":
@@ -368,6 +373,8 @@ def refusal(ctx) -> str:
 
 def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router) -> Dict[str, Any]:
     """Leave the current problem of a multi-problem interview (everything on it is saved) and settle the next one."""
+    if ctx.get("intro"):
+        raise gr.Error("Finish or skip the introduction first.", duration=6)
     if not ctx.get("interview_id") or ctx.get("index", 1) >= ctx.get("planned", 1):
         raise gr.Error("This was the last problem. Use End the interview to get your verdict.", duration=None)
     aid = ctx["attempt_id"]
@@ -535,7 +542,7 @@ def begin_attempt(ctx, description, router: Router):
         code = a["code"] or (last[0]["code"] if last else starter_for(a["problem_id"]))
         saved_chat = db.query("SELECT role, content FROM messages WHERE attempt_id = ? AND content != '' ORDER BY id", a["id"])
         limited = going and ctx.get("minutes") and ctx["type"] == "lld"
-        bot = session_rules({"mode": "practice", **ctx}, description, llm, lang, limited) + saved_chat
+        bot = intro.rules() + intro.talk(a["id"]) if ctx.get("intro") else after_intro({"mode": "practice", **ctx, "attempt_id": a["id"]}, description, llm, lang, limited) + saved_chat
         book_review({**ctx, "attempt_id": a["id"]})
         return {**ctx, "page": uuid.uuid4().hex, "base": a["code"], "chat_rev": a["chat_rev"], "problem_id": a["problem_id"], "attempt_id": a["id"], "deadline": ctx.get("deadline", 0) if going else 0, "lang": lang,
                 "starters": {lang: starter_text(ctx, lang)} if starter_known(ctx, lang) else {}, "drafts": {k: {"code": v} for k, v in db.drafts_of(a).items()}}, bot, code, code
@@ -551,7 +558,7 @@ def begin_attempt(ctx, description, router: Router):
     if slug := bank.slug_of(ctx):
         db.save_tests(problem_id, bank.with_examples(slug, db.get_problem(problem_id)["tests"]))
     ctx = {**ctx, "starters": {lang: code}}
-    deadline = ctx.get("deadline") or (time.time() + 60 * ctx["minutes"] if ctx.get("minutes") else 0)  # one clock for the whole interview
+    deadline = ctx.get("deadline") or (time.time() + 60 * ctx["minutes"] if ctx.get("minutes") and not ctx.get("intro") else 0)  # one clock for the whole interview; end_intro starts it when there is an introduction
     with db.transaction():
         if ctx.get("planned") and not ctx.get("interview_id"):
             ctx["interview_id"] = db.add_interview(ctx["minutes"], ctx["planned"], ctx.get("choice") and {**ctx["choice"], "stored": ctx.get("stored", False)})
@@ -567,13 +574,41 @@ def begin_attempt(ctx, description, router: Router):
             ade.keep(aid, ctx["ade"])
         if ctx.get("watch") and ctx.get("mode") == "interview":
             integrity.start(aid, True)
+        if ctx.get("intro"):
+            intro.begin(aid)
     ctx = {**ctx, "page": uuid.uuid4().hex, "base": code, "chat_rev": 0, "previous": None, "problem_id": problem_id, "deadline": deadline, "lang": lang, "attempt_id": aid}
     book_review(ctx)
     warmup.begin(ctx, router)
     if code_langs(ctx["type"]):
         db.set_setting("code.lang", lang)
     limited = ctx.get("minutes") and ctx["type"] == "lld"
-    return ctx, session_rules(ctx, description, llm, lang, limited), code, code
+    return ctx, intro.rules() if ctx.get("intro") else session_rules(ctx, description, llm, lang, limited), code, code
+
+
+def introduced(ctx) -> Dict[str, Any]:
+    """An interview that is started now begins with an introduction. Practice has none, and neither has a later problem or round: they come from prepare_next."""
+    return {**ctx, "intro": True} if ctx.get("mode") == "interview" else ctx
+
+
+def after_intro(ctx, description, llm, lang: str, limited) -> list:
+    """session_rules, with what was said in the introduction. Not for the limited assistant: it is somebody else."""
+    rules = session_rules(ctx, description, llm, lang, limited)
+    said = intro.known(ctx["attempt_id"]) if ctx["mode"] == "interview" and not limited else ""
+    if said and ade.round_of(ctx) == "warmup":
+        said += f'\n\nYou opened this part with: "{greeting(ctx)}"'
+    return [{**rules[0], "content": rules[0]["content"] + said}, *rules[1:]] if said else rules
+
+
+def end_intro(ctx, description) -> Tuple[Dict[str, Any], list]:
+    """The introduction is over, or was skipped: (ctx, chat history) of the interview itself. Its clock starts here, and only once."""
+    if is_closed(ctx):
+        raise gr.Error(CLOSED, duration=None)
+    with db.transaction():
+        if intro.finish(ctx["attempt_id"]) and ctx.get("minutes") and ctx.get("interview_id"):
+            db.set_deadline(ctx["interview_id"], time.time() + 60 * ctx["minutes"])
+    clock = db.query("SELECT deadline FROM interviews WHERE id = ?", ctx["interview_id"]) if ctx.get("interview_id") else []
+    ctx = {**{k: v for k, v in ctx.items() if k != "intro"}, "deadline": clock[0]["deadline"] if clock else 0}
+    return ctx, after_intro(ctx, description, models.Offline(), session_lang(ctx, ctx.get("lang")), ctx.get("minutes") and ctx["type"] == "lld")
 
 
 CLOSED = ("This interview was closed because it sat idle or its time ran out. Your chat, code and test cases are saved. "
@@ -590,13 +625,16 @@ def is_closed(ctx) -> bool:
 
 def greeting(ctx) -> str:
     """The last thing on screen before anybody has said something."""
+    if (ctx or {}).get("intro"):
+        return intro.FIRST
     if round_ := ade.round_of(ctx):
-        return fixed_messages["intro_ade" if round_ == "warmup" else "start_review" if round_ == "review" else "start_build_agent" if ade.with_agent(ctx) else "start_build"]
+        met = round_ == "warmup" and intro.known(ctx.get("attempt_id") or ctx.get("resume"))
+        return fixed_messages["intro_ade_known" if met else "intro_ade" if round_ == "warmup" else "start_review" if round_ == "review" else "start_build_agent" if ade.with_agent(ctx) else "start_build"]
     return fixed_messages["start_practice" if (ctx or {}).get("mode") == "practice" else "start"]
 
 
 def first_lines(ctx) -> list:
-    return ([[None, fixed_messages["start_ade"]]] if ade.round_of(ctx) == "warmup" else []) + [[None, greeting(ctx)]]
+    return ([[None, fixed_messages["start_ade"]]] if ade.round_of(ctx) == "warmup" and not ctx.get("intro") else []) + [[None, greeting(ctx)]]
 
 
 BACK = "You are back. Your interview continues."
@@ -609,6 +647,8 @@ def restore_chat(ctx):
     from ui.history import chat_of
     if ctx.get("mode") == "interview":
         gr.Info(BACK + (" The clock kept running." if ctx.get("deadline") else ""), duration=5)
+    if ctx.get("intro"):
+        return first_lines(ctx) + [[m["content"], None] if m["role"] == "user" else [None, m["content"].split(NOTES_MARK)[0].strip()] for m in intro.spoken(intro.talk(ctx["resume"]))]
     return first_lines(ctx) + chat_of(ctx["resume"])
 
 
@@ -656,6 +696,7 @@ ASK_PRACTICE = "Ask how to solve it, why a choice works, or what goes wrong othe
 ASK_BUILD = "Ask about syntax, an API, an error, or where something is. Enter to send."
 ASK_AGENT = "Tell the agent what to do, and what to leave alone. Enter to send."
 ASK_ANSWER = "Your answer. Enter to send."
+ASK_INTRO = "Type your answer. Enter to send"
 ASK_OFF = "AI teaching is off. Switch it on above to ask questions."
 
 
@@ -667,7 +708,7 @@ def chat_inputs(ctx):
     """(send button, message box): a practice chat is closed while AI teaching is switched off, so nothing can be typed or sent."""
     practice = (ctx or {}).get("mode") == "practice"
     off = practice and models.has_ai() and not teaching_on()
-    return gr.update(interactive=not off), gr.update(interactive=not off, placeholder=ASK_OFF if off else ASK_PRACTICE if practice else (ASK_AGENT if ade.with_agent(ctx) else ASK_BUILD) if ade.building(ctx) else ASK_ANSWER if (ctx or {}).get("type") == "ade" else ASK)
+    return gr.update(interactive=not off), gr.update(interactive=not off, placeholder=ASK_INTRO if (ctx or {}).get("intro") else ASK_OFF if off else ASK_PRACTICE if practice else (ASK_AGENT if ade.with_agent(ctx) else ASK_BUILD) if ade.building(ctx) else ASK_ANSWER if (ctx or {}).get("type") == "ade" else ASK)
 
 
 def chat_panel(ctx):
@@ -776,6 +817,8 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
         chat_display.append([None, TEACH_OFF])
         yield chat_history, chat_display, previous_code
         return
+    if meeting := bool(ctx.get("intro")):  # their code is not looked at yet, and still counts as new when the interview begins
+        code = previous_code
     # The question is stored before the model is asked (which costs money and takes time): a page loaded meanwhile then has it too, and an older page stops here.
     sends = chat_display[-1][0] is not None or code != previous_code
     if not save_chat(ctx, LLMManager.update_chat_history(code, previous_code, [*chat_history], chat_display) if sends else chat_history):
@@ -801,10 +844,12 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
         chat_display.append([None, NO_AGENT])
         yield chat_history, chat_display, previous_code
         return
-    tools = interviewer_tools(raw_code, ctx) if not coding and db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
+    tools = interviewer_tools(raw_code, ctx) if not coding and not meeting and db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
     try:
         if coding:
             yield from send_request(code, previous_code, chat_history, chat_display, llm, work=lambda history: coder.reply(llm, history, ctx, raw_code))
+        elif meeting:
+            yield from send_request(code, previous_code, chat_history, chat_display, llm, known=intro.note, work=lambda history: llm.chat(history))
         else:
             yield from send_request(code, previous_code, chat_history, chat_display, llm, tools, lambda history: private(history, raw_code, ctx),
                                     (lambda text: ade.guard(text, build, raw_code, chat_history)) if build else None)
@@ -935,10 +980,21 @@ def grade_stored(attempt_id: int, router: Router) -> None:
         pass
 
 
+def intro_after(ctx, chat_display):
+    """The introduction once a reply is there, for the page. Without a model there is none (the chat says so, and does not keep the question): then it is over too."""
+    if not ctx.get("intro") or not intro.is_open(ctx["attempt_id"]):  # it ended while the reply was on its way: nothing may bring it back
+        return gr.skip()
+    said = intro.spoken(intro.talk(ctx["attempt_id"]))
+    unanswered = sum(user is not None for user, _ in chat_display) > sum(m["role"] == "user" for m in said)
+    return "ready" if unanswered else intro.state(said)
+
+
 def finish_interview(description, code, previous_code, chat_history, ctx, diagram="", *, router: Router):
     if is_closed(ctx):
         yield f"**This interview was closed**, so it was not graded.\n\n{CLOSED}"
         return
+    if ctx.get("intro"):  # nothing said there is graded
+        ctx, chat_history = end_intro(ctx, description)
     if not being_graded(ctx["attempt_id"]) and db.is_open(ctx["attempt_id"]) and not chat_current(ctx):  # it would be graded without what was said since
         yield OLD_CHAT
         return
@@ -1285,7 +1341,21 @@ def panel_head(title: str, elem_id: str = None):
 
 
 # The bar above the panels. layout.js fills in the name, timer.js the clock; the buttons beside it are Gradio's.
-SESSION_HEAD = """<button type="button" id="session_back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b id="session_name"></b><span id="interview_timer" role="timer" aria-label="Time left" hidden></span>"""
+SESSION_HEAD = """<button type="button" id="session_back" class="icon-btn" title="Back" aria-label="Back"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg></button><b id="session_name"></b><button type="button" id="intro_skip" data-intro-go>Skip introduction</button><span id="interview_timer" role="timer" aria-label="Time left" hidden></span>"""
+
+
+def intro_html(ctx) -> str:
+    """The screen of an introduction. intro.js fills in the talk from the chat, which is out of sight meanwhile, and answers through it."""
+    if not ctx.get("intro"):
+        return ""
+    timed = ctx.get("minutes")
+    return f"""<div id="intro"><div class="intro-top"><p id="intro_you"></p><p id="intro_words" aria-live="polite">{intro.FIRST}</p></div>
+<canvas id="intro_look" aria-hidden="true"></canvas>
+<div class="intro-low"><div id="intro_bar"><div id="intro_call"></div><textarea id="intro_answer" rows="1" aria-label="Your answer" aria-describedby="intro_words" placeholder="{ASK_INTRO}"></textarea><button type="button" id="intro_send">Send</button></div>
+<button type="button" id="intro_ready" data-intro-go>I'm ready, {"let's begin" if ctx.get("type") == "ade" else "show me the problem"}</button>
+<p class="intro-open">Not graded{", and the clock has not started" if timed else ""}. Two or three easy questions, then the interview begins.</p>{'<p class="intro-ready">Your clock starts when you press it.</p>' if timed else ""}</div></div>"""
+
+
 # Up to 900 px one panel is shown at a time
 PANEL_TABS = '<div id="panel_tabs" role="tablist" aria-label="Panels">' + "".join(
     f'<button type="button" role="tab" data-show="{k}" aria-selected="{str(k == "problem").lower()}">{t}</button>' for k, t in (("problem", "Problem"), ("code", "Code"), ("console", "Tests"), ("chat", "Chat"))) + "</div>"
@@ -1380,12 +1450,22 @@ def get_problem_solving_ui(
     """
     from ui import voice  # it uses this module's session helpers
 
+    def left(c) -> bool:
+        """The introduction this event began in is over. The page has the interview's chat by now, which is what gets graded, and what was said before must not replace it."""
+        return bool(c.get("intro")) and not intro.is_open(c["attempt_id"])
+
     def reply(*args):
-        events, c = send_and_record(*args, router=router), args[4]
+        shown, c = args[3:5]
+        if not c.get("intro") and shown and shown[0][1] == intro.FIRST:  # typed in the introduction, and Skip got here first: it is no answer of the interview, which is graded
+            yield gr.skip(), first_lines(c), *[gr.skip()] * 5
+            return
+        events = send_and_record(*args, router=router)
         if with_coder(c):
             yield from agent_turn(events, c)
         else:
             for out in voice.spoken(events):
+                if left(c):
+                    return
                 yield *out, *[gr.skip()] * 3
 
     with gr.Tab("Interview", render=False, elem_id="tab", id="interview") as problem_tab:
@@ -1463,6 +1543,7 @@ def get_problem_solving_ui(
                 exit_btn = gr.Button("Save and exit", size="sm", visible="hidden", elem_id="exit_btn", min_width=80, scale=0)
                 end_btn = gr.Button("End the interview", size="sm", interactive=False, variant="stop", elem_id="end_btn", min_width=80, scale=0)
 
+            intro_box = gr.HTML(elem_id="intro_box")
             with gr.Column(elem_classes=["off"], elem_id="feedback_box") as feedback_acc:
                 with gr.Accordion("Feedback", open=True):
                     interview_time = gr.HTML()
@@ -1527,6 +1608,8 @@ def get_problem_solving_ui(
                     session_state = gr.Textbox("", show_label=False, container=False, elem_id="session_state", elem_classes=["offscreen"])
                     session_mode = gr.Textbox("", show_label=False, container=False, elem_id="session_mode", elem_classes=["offscreen"])  # "practice" or "interview": only an interview needs protecting
                     attempt_ref = gr.Textbox("", show_label=False, container=False, elem_id="attempt_ref", elem_classes=["offscreen"])  # the open attempt, so a reload can reopen it
+                    intro_state = gr.Textbox("", show_label=False, container=False, elem_id="intro_state", elem_classes=["offscreen"])  # the introduction: "open", "ready" after its last question, "" without one
+                    intro_go = gr.Button(elem_id="intro_go", elem_classes=["offscreen"])
                     refused = gr.Textbox("", show_label=False, container=False, elem_id="refused", elem_classes=["offscreen"])  # the last refused save, as refusal() says it
                     opened = gr.Textbox("", show_label=False, container=False, elem_id="opened", elem_classes=["offscreen"])  # which request the problem on screen answers
                     code_lang = gr.Textbox("java", show_label=False, container=False, elem_id="code_lang", elem_classes=["offscreen"])
@@ -1645,7 +1728,7 @@ def get_problem_solving_ui(
                 unfinished: "", agent_box: gr.update(value="", visible="hidden"), change_bar: box(), change_ref: 0,
                 chat: saved_chat, feedback_acc: box(), feedback: "", feedback_next: "", interview_time: "", run_output: "", diagram_xml: "", attempt_ref: "", problem_extra: "",
                 deadline: str(c.get("deadline") or ""),  # the clock of a multi-problem interview keeps running
-                session_state: "starting", session_mode: c.get("mode", ""),
+                session_state: "starting", session_mode: c.get("mode", ""), intro_state: "open" if c.get("intro") else "", intro_box: intro_html(c),
                 solution_acc: box(True), run_acc: box(shape in ("coding", "lld")), canvas_acc: box(c["type"] == "system_design"),
                 problem_meta: meta_html(kind, c["difficulty"], models.label(c["model"]), *tags),
                 description: known,
@@ -1682,7 +1765,7 @@ def get_problem_solving_ui(
                 chat_head: head, teach: switch, list_btn: list_button(c), problem_extra: problem_extras(c),
                 solutions_view: panel, solutions_btn: gr.update(visible=visible_if(can_ask)), submissions_view: problem_tabs.submissions_html(c),
                 **dict(zip(post_outputs, reset_post(c, lang, key))), **dict(zip((agent_box, change_bar, change_ref), agent_parts(c))),
-                deadline: str(c["deadline"] or ""), session_state: "active", attempt_ref: str(c["attempt_id"]),
+                deadline: str(c["deadline"] or ""), session_state: "active", attempt_ref: str(c["attempt_id"]), intro_state: intro.state(history) if c.get("intro") else "",
                 tests_btn: gr.update(visible=visible_if(not bank.slug_of(c)), interactive=True), restore_btn: gr.update(visible=visible_if(bool(bank.slug_of(c)))),
                 code_head: head_html({"sql": "SQL", "coding": "Code", "lld": "Code"}.get("lld" if build else c["type"], "Notes")), run_view: result_html(""),
             }
@@ -1726,10 +1809,10 @@ def get_problem_solving_ui(
                 if said["agent"] and models.has_ai() and not router.has_tools(models.assigned("ade")):
                     raise gr.Error(NO_AGENT, duration=None)
                 db.set_setting("ade.form", json.dumps([*(said[k] for k in ("role", "focus", "level", "lang", "background", "more_time")), "agent" if said["agent"] else "limited"]))
-                return {**prepare_ade(said, router), **watched}
+                return introduced({**prepare_ade(said, router), **watched})
             if type_ == "resume" and not resume_for(resume_path):
                 raise gr.Error("Attach your resume first: a PDF, MD or TXT file under \"Your resume\".", duration=None)
-            return {**prepare_interview(type_, difficulty, topic, None, is_timed, mins, router, count=count, stored=not ai_written, grill=grill_level if grill else 0), **watched}
+            return introduced({**prepare_interview(type_, difficulty, topic, None, is_timed, mins, router, count=count, stored=not ai_written, grill=grill_level if grill else 0), **watched})
 
         def open_stored(message, requirements, key):
             """A stored problem or a saved attempt, from the click to the finished workspace in one event.
@@ -1763,7 +1846,7 @@ def get_problem_solving_ui(
         # the workspace was cleared for it already, so the Interview page is told again which interview is still running
         failed = {"fn": unfinished_html, "js": "() => window.openFailed()", "outputs": [unfinished], "show_progress": "hidden"}
         session_parts = [*needs_attempt, agent_box, change_bar, change_ref, interview_type_select, difficulty_select, topic_select, unfinished, chat, feedback_acc,
-                         feedback, feedback_next, interview_time, run_output, diagram_xml, attempt_ref, opened, deadline, session_state, session_mode, solution_acc, run_acc, canvas_acc, problem_meta,
+                         feedback, feedback_next, interview_time, run_output, diagram_xml, attempt_ref, opened, deadline, session_state, session_mode, intro_state, intro_box, solution_acc, run_acc, canvas_acc, problem_meta,
                          description, code_label, code_lang, code_mode, code, console_tabs, exit_btn, review_btn, end_btn, next_btn, lang_select, tests_box, debug_box,
                          solutions_tab, community_tab, problem_actions, problem_tabset, ctx, chat_history, previous_code, chat_head, teach, list_btn, problem_extra,
                          solutions_view, solutions_btn, submissions_view, restore_btn, code_head, run_view, *post_outputs]
@@ -1787,6 +1870,12 @@ def get_problem_solving_ui(
             inputs=[ctx, chat_history, code, previous_code, diagram_xml],
             outputs=[ctx],
         ))
+        def begin_interview(c, text):
+            """I'm ready, or Skip introduction. The workspace has been there all along (style.css hid it), so only the talk, the rules and the clock change."""
+            c, history = end_intro(c, text)
+            send, ask = chat_inputs(c)
+            return {ctx: c, chat_history: history, chat: first_lines(c), deadline: str(c["deadline"] or ""), intro_state: "", send_btn: send, msg: {**ask, "value": ""}, clear_btn: gr.update(interactive=True)}
+
         code.change(fn=autosave, inputs=[code, diagram_xml, ctx], outputs=[refused], queue=False, show_progress="hidden", trigger_mode="always_last")
         diagram_xml.change(fn=autosave, inputs=[code, diagram_xml, ctx], outputs=[refused], queue=False, show_progress="hidden", trigger_mode="always_last")
         exit_btn.click(fn=exit_practice, inputs=[code, diagram_xml, chat_history, ctx, session_state], outputs=[session_state, refused]).then(
@@ -1917,6 +2006,11 @@ def get_problem_solving_ui(
                 return "", chat, gr.skip(), gr.skip()
             return "", chat + [[fence_code(text.strip()), None]], gr.update(interactive=False), gr.update(interactive=False)  # a reset now would be undone by the answer
 
+        def after_reply(c, state, code, xml, shown):
+            """The chat takes the next message, unless the session ended meanwhile."""
+            back = (chat_inputs(c)[0], gr.update(interactive=True)) if state == "active" else (gr.skip(), gr.skip())
+            return *back, autosave(code, xml, c), intro_after(c, shown)
+
         replies = []
         for trigger in (msg.submit, send_btn.click):
             answer = trigger(fn=add_typed_message, inputs=[msg, chat], outputs=[msg, chat, send_btn, clear_btn]).then(
@@ -1925,14 +2019,19 @@ def get_problem_solving_ui(
                 outputs=[chat_history, chat, previous_code, speech, agent_box, change_bar, change_ref],
             )
             replies.append(answer)
-            answer.failure(fn=None, js="() => Array(2).fill({ __type__: 'update', interactive: true })", outputs=[send_btn, clear_btn])  # .then does not run when the server broke down
-            answer.then(fn=lambda c, s, code, xml: (*((chat_inputs(c)[0], gr.update(interactive=True)) if s == "active" else (gr.skip(), gr.skip())), autosave(code, xml, c)), inputs=[ctx, session_state, code, diagram_xml], outputs=[send_btn, clear_btn, refused], show_progress="hidden", queue=False)
+            # .then does not run after a failure. An introduction whose interviewer does not answer is over: nobody is kept in it
+            answer.failure(fn=None, js="""(now) => [...Array(2).fill({ __type__: "update", interactive: true }), now && "ready"]""", inputs=[intro_state], outputs=[send_btn, clear_btn, intro_state])
+            answer.then(fn=after_reply, inputs=[ctx, session_state, code, diagram_xml, chat], outputs=[send_btn, clear_btn, refused, intro_state], show_progress="hidden", queue=False)
         for button, accept in ((accept_btn, True), (decline_btn, False)):
             button.click(fn=partial(decide_change, accept), inputs=[code, ctx, change_ref], outputs=[code, agent_box, change_bar, change_ref], show_progress="hidden")
         clear_btn.click(fn=reset_chat, inputs=[chat_history, ctx], outputs=[chat_history, chat, previous_code, refused], show_progress="hidden")
+        def speak(message, code, previous_code, history, shown, c, xml):
+            out = on_call(message, code, previous_code, history, shown, c, xml, router=router)
+            return (out[0], *[gr.skip()] * 4) if left(c) else (*out, intro.state(out[1]) if c.get("intro") else gr.skip())
+
         voice_go.click(
-            fn=partial(on_call, router=router), inputs=[voice_in, code, previous_code, chat_history, chat, ctx, diagram_xml],
-            outputs=[voice_out, chat_history, chat, previous_code], show_progress="hidden",
+            fn=speak, inputs=[voice_in, code, previous_code, chat_history, chat, ctx, diagram_xml],
+            outputs=[voice_out, chat_history, chat, previous_code, intro_state], show_progress="hidden",
         )
 
         # "Start" on a Plan task lands here: fill in the form, leave the Generate click to the user
@@ -1966,6 +2065,9 @@ def get_problem_solving_ui(
         practice_go.click(open_stored, inputs=[practice_box, requirements, post_key], outputs=session_parts, show_progress="hidden", trigger_mode="always_last").failure(**failed)
         for way in (start_btn, next_btn, practice_go):  # an answer still being written belongs to the problem that is being left
             way.click(fn=None, cancels=[*replies, writing_tests])
+        # Gradio runs the events of one click in order, each to its end: were the reply cut off second, a late piece of it could paint the introduction's chat over the interview's
+        intro_go.click(fn=None, cancels=[*replies, writing_tests])
+        intro_go.click(fn=begin_interview, inputs=[ctx, description], outputs=[ctx, chat_history, chat, deadline, intro_state, send_btn, msg, clear_btn], show_progress="hidden").failure(fn=None, js="() => window.uncover()")
 
         timed.change(fn=lambda x: (gr.update(visible=visible_if(x)), gr.update(visible=visible_if(x)), gr.update(visible=visible_if(x))), inputs=[timed], outputs=[minutes, timed_note, count_select])
     return problem_tab

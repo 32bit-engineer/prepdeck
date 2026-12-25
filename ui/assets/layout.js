@@ -51,7 +51,7 @@
       if (b.dataset.show === "console") b.hidden = !console_;
       if (b.dataset.show === "code") b.textContent = document.querySelector("#panel_code .panel-title")?.textContent || "Code";
     });
-    const head = document.getElementById("session_name"), name = (document.querySelector("#problem_description :is(h1, h2)") || document.querySelector("#problem_meta .kind"))?.textContent.trim() || "";
+    const head = document.getElementById("session_name"), name = document.querySelector("#intro_state textarea")?.value ? "Introduction" : (document.querySelector("#problem_description :is(h1, h2)") || document.querySelector("#problem_meta .kind"))?.textContent.trim() || "";
     if (head && head.textContent !== name) head.textContent = name;
   }
 

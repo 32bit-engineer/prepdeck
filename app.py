@@ -51,7 +51,7 @@ def load_model():
 def look() -> dict:
     """The theme, styles and scripts of the page, as launch() takes them."""
     assets = Path(__file__).parent / "ui" / "assets"
-    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "ask.js", "busy.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "palette.js", "stdlib.js", "symbols.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "reader.js", "game.js", "lists.js", "mdbar.js", "voice-text.js", "voice-look.js", "voice.js", "auth.js", "draft.js", "integrity.js"))
+    head = "".join(f"<script>{(assets / name).read_text()}</script>" for name in ("theme.js", "ask.js", "busy.js", "stepper.js", "roadmap.js", "layout.js", "routing.js", "palette.js", "stdlib.js", "symbols.js", "complete.js", "format.js", "cases.js", "editor.js", "timer.js", "bridge.js", "reader.js", "game.js", "lists.js", "mdbar.js", "voice-text.js", "voice-look.js", "intro.js", "voice.js", "auth.js", "draft.js", "integrity.js"))
     if os.getenv("DEV"):
         # refresh the page once dev.py has restarted the server (app_id changes per process)
         head += """<script>let appId; setInterval(() => fetch("/config").then(r => r.json()).then(c => {

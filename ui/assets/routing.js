@@ -87,6 +87,11 @@
     if (location.hash !== "#session") return idle > 80;
     if (ahead || s === "starting" || (asked && val("opened") !== asked)) return false;
     if (s !== "active") return idle > 80;
+    if (val("intro_state")) {  // the introduction has the screen, and the problem behind it is not to be seen yet
+      if (!document.body.hasAttribute("data-intro")) return false;
+      opening = null;
+      return true;
+    }
     window.syncCases();
     if (!window.editorReady()) return false;
     opening = null;
@@ -172,10 +177,17 @@
     }, 30);
   };
   const seen = new Set();
+  // The introduction before an interview has the screen to itself (intro.js). Set together with the view: a moment later, the problem would flash first.
+  const introduce = () => {
+    const now = location.hash === "#session" && val("session_mode") === "interview" && val("intro_state");
+    if (now) document.body.dataset.intro = now; else delete document.body.dataset.intro;
+    return now;
+  };
   const show = () => {
     if (window.staysHere?.()) return;
     const hash = location.hash.slice(1), was = document.body.dataset.view, session = hash === "session";
     document.body.dataset.view = session ? "session" : "home";
+    introduce();
     window.clearToasts?.();
     if (session !== (was === "session")) rail(session);
     if (was === "session" && !session) { const b = saved(); if (b && b.hash === location.hash) restore(b); }
@@ -282,9 +294,11 @@
     document.body.toggleAttribute("data-focus", interview && s === "active");
     document.body.toggleAttribute("data-practice", inSession && mode === "practice");
     document.body.toggleAttribute("data-interview", interview);
+    const intro = introduce();
     if (!inSession) return;
     light(lit());
-    if (s === "active") title(document.querySelector("#problem_description :is(h1, h2, h3)")?.textContent.trim());
+    if (intro) title("Introduction");
+    else if (s === "active") title(document.querySelector("#problem_description :is(h1, h2, h3)")?.textContent.trim());
   }, 250);
   ahead = !!first;
   window.cover((idle) => document.body.hasAttribute("data-view") && (first ? problemReady(idle) : idle > 80), { now: true });

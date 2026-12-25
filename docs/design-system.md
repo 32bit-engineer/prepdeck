@@ -52,6 +52,7 @@ Use these before writing a new rule. They are under "shared parts" in `style.css
 | A question first | `window.ask({ title, text, yes, danger })` in [ask.js](../ui/assets/ask.js), or `data-confirm` on a button, with `data-ask` for the question itself |
 | Something to read | `slot()` and `page()` in [ui/reader.py](../ui/reader.py). [reader.js](../ui/assets/reader.js) opens it over the list it belongs to, at an address of its own such as `#saved/12`. Text from another site goes through `article()` in [api/reading.py](../api/reading.py) first, and nowhere else |
 | The voice call | [voice-look.js](../ui/assets/voice-look.js) draws the stage and the previews. A new look is one function that gets the state and the sound level, added to `LOOKS` and `DRAW`; it must tell all eight states apart with the clock standing still |
+| The introduction | A screen of its own before an interview: `intro_html` in [ui/coding.py](../ui/coding.py), drawn by [intro.js](../ui/assets/intro.js). `data-intro` on the body (`open`, `ready`) hides the workspace. The picture is the voice call's (`voiceLook`), across the full width, with `dots` unless another look was chosen. Words are 1.625rem, 1.25rem on a phone or when they are long |
 | A conversation | Live: `#chat`. Saved: `<div class="bubble them">` or `"bubble you"`, starting with `<b>name</b>`. A reply is plain text under a name; what the user said is a card on the right |
 | More about a control | `tip(id, selector, html)` in `utils/ui.py`: shown while the control is pointed at, focused or tapped |
 | A message | `gr.Info`, `gr.Warning`, `gr.Error` |
@@ -81,7 +82,7 @@ None of this exists yet. [platform-readiness.md](platform-readiness.md) says wha
 
 Each of these has cost hours.
 
-1. Inside `@media`, a selector that starts with `.gradio-container` matches nothing: Gradio adds its own in front.
+1. Inside `@media`, a selector that starts with `.gradio-container`, `html` or `body` matches nothing: Gradio adds its own in front. That prefix also makes the rules there stronger than the same ones outside, so a rule that must hide something at every size needs one id more (`#a#a`).
 2. A rule that does not start with `.gradio-container` is also copied with a stronger prefix. A bare `.card {}` therefore beats `.gradio-container .card {}`. Fix the bare rule.
 3. A shorthand with a variable (`font: var(--t-num)`) is dropped when a longhand of the same family follows in the same rule (`font-variant-numeric`). Put the longhand in its own rule.
 4. `:is(a, b)` can be split at the comma in the copy.

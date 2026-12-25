@@ -358,6 +358,8 @@ def _reminder(system: str) -> str:
         return PRACTICE_REMINDER
     if MODE_MARK + "interview]" in system:
         return INTERVIEW_REMINDER + (GRILL_REMINDER if GRILL_MARK in system else "")
+    if INTRO in system:
+        return INTRO_REMINDER
     return ADE_REVIEW_REMINDER if ADE_REVIEW in system else ADE_WARMUP_REMINDER if ADE_WARMUP in system else COACH_REMINDER
 
 
@@ -382,6 +384,9 @@ ADE_WARMUP = "the warmup before a build round"
 ADE_BUILD = "in the build round"
 ADE_REVIEW = "the short review after a build round"
 PLAN_MARK = "\n\n[INTERVIEW PLAN:"  # api/warmup.py
+INTRO = "in the introduction before an interview"  # api/intro.py
+JOINED = "(joined the call)"  # stands in for the candidate when the interviewer speaks first on a voice call (api/voice.py)
+INTRO_REMINDER = "\n\n[Reminder to interviewer: one or two short, warm sentences that start with what they just said. Nothing technical, no advice, no lists.]"
 ADE_WARMUP_REMINDER = (
     "\n\n[Reminder to interviewer: react to their answer in a few words, then ask exactly ONE question of at most two sentences. Follow up on what is vague at most twice, then change the topic. "
     "Do not build every question on the resume. No code, no lecture, no answers.]"
