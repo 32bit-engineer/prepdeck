@@ -841,7 +841,10 @@ def grill_grading(ctx) -> str:
 
 def resume_for(path) -> str:
     """The resume text; says so on screen when it was too long and the end was left out."""
-    text = load_resume_text(path)
+    try:
+        text = load_resume_text(path)
+    except APIError as e:
+        raise gr.Error(str(e), duration=None)
     if CUT_MARK in text:
         gr.Warning("Your resume is longer than the limit, so the interviewer only read the first part. Shorten it" + (", or set RESUME_MAX_CHARS higher in .env." if keys.self_host() else "."), duration=8)
     return text
@@ -1158,6 +1161,17 @@ def generate_tests(description, code, existing, ctx, lang, router: Router):
     return text, f"Added {len(new)} test cases.{left_out} They are AI-written, so if one looks wrong, check its expected value (you can edit it)."
 
 
+def same_value(text: str) -> str:
+    """One spelling per value: a model writes new int[]{18L} in one reply and [18] in the next. Text in quotes stays as it is."""
+    parts = re.split(r"""("(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*')""", text.strip().strip("`").rstrip(";"))
+    for i in range(0, len(parts), 2):
+        s = re.sub(r"\s+", "", parts[i])
+        s = re.sub(r"new\w+\[0\](?:\[\])*", "[]", s)
+        s = re.sub(r"new\w+(?:\[\])+(?=\{)|(?:std::)?vector<[\w:<>,]*>(?=\{)|(?:List\.of|Arrays\.asList)(?=\()", "", s)
+        parts[i] = re.sub(r"(?<=\d)(?:\.0+)?[lLdDfF]?\b(?!\.)", "", s.translate(str.maketrans("{}()", "[][]")))
+    return "".join(parts)
+
+
 def confirmed(cases, description, code, lang, llm) -> list:
     """The AI-written cases whose expected value a second source agrees with."""
     output = runlang.run_tests(code, "\n".join(f"{call}{runner.SEP}{expected}" for call, expected in cases), lang)
@@ -1165,9 +1179,8 @@ def confirmed(cases, description, code, lang, llm) -> list:
     open_ = [i for i in range(1, len(cases) + 1) if i not in passed]
     if open_:
         reply = "".join(llm.get_text(runner.recheck_prompt(description, [cases[i - 1][0] for i in open_]), stream=False, max_tokens=3000))
-        same = lambda s: re.sub(r"\s+", "", s.strip().strip("`").rstrip(";"))
-        again = {int(n): same(value) for n, value in re.findall(r"^[\s*]*ANSWER (\d+)\**:[ *]*(.+?)\**$", reply, re.M)}
-        passed |= {i for n, i in enumerate(open_, 1) if again.get(n) == same(cases[i - 1][1])}
+        again = {int(n): same_value(value) for n, value in re.findall(r"^[\s*]*ANSWER (\d+)\**:[ *]*(.+?)\**$", reply, re.M)}
+        passed |= {i for n, i in enumerate(open_, 1) if again.get(n) == same_value(cases[i - 1][1])}
     return [case for i, case in enumerate(cases, 1) if i in passed]
 
 
