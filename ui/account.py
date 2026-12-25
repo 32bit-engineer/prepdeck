@@ -333,7 +333,7 @@ class AuthGate:
     async def __call__(self, scope, receive, send):
         path = scope.get("path", "")
         # /startup-events is how Gradio's own launch() starts its event queue: it calls it before anyone can be signed in
-        if scope["type"] != "http" or path in ("/login", "/favicon.ico", "/gradio_api/startup-events") or path.startswith("/auth/"):
+        if scope["type"] != "http" or path in ("/login", "/favicon.ico", "/manifest.json", "/gradio_api/startup-events") or path.startswith("/auth/"):
             return await self.app(scope, receive, send)
         if path.startswith("/gradio_api") and not GRADIO_API.fullmatch(path):
             return await JSONResponse({"detail": "Not found."}, status_code=404)(scope, receive, send)

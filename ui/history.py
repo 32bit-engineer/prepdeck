@@ -75,6 +75,12 @@ def is_empty(a, starter: str) -> bool:
     return not db.query("SELECT 1 FROM messages WHERE attempt_id = ? UNION SELECT 1 FROM submissions WHERE attempt_id = ? LIMIT 1", a["id"], a["id"])
 
 
+def attempts_of(problem_id, starter_code: str) -> list:
+    """The attempts at a problem that hold something, newest first."""
+    starter = runner.compilable_starter(starter_code.strip())
+    return [a for a in db.query("SELECT * FROM attempts WHERE problem_id = ? ORDER BY id DESC", problem_id) if not is_empty(a, starter)]
+
+
 def attempt_status(a) -> str:
     if a["score"] is not None:
         return badge(f"Graded {a['score']:g}/5", "green" if a["score"] >= 4 else "amber" if a["score"] >= 3 else "red")
@@ -126,8 +132,7 @@ def attempts_view(problem_id, page=0):
     p = db.get_problem(problem_id) if problem_id else None
     if not p:
         return "", "", 0, gr.update(interactive=False), gr.update(interactive=False)
-    starter = runner.compilable_starter(p["starter_code"].strip())
-    rows = [a for a in db.query("SELECT * FROM attempts WHERE problem_id = ? ORDER BY id DESC", problem_id) if not is_empty(a, starter)]
+    rows = attempts_of(problem_id, p["starter_code"])
     pages = max(1, -(-len(rows) // ATTEMPTS_PER_PAGE))
     page = max(0, min(int(page or 0), pages - 1))
     shown = rows[page * ATTEMPTS_PER_PAGE:(page + 1) * ATTEMPTS_PER_PAGE]
@@ -183,7 +188,8 @@ def load_table(page, sort, status, type_, search):
         elif not items:
             items = '<ul class="rows">'
         kind = NAMES.get(p["type"], p["type"])
-        tries = f'{p["attempts"]} attempt{"s" if p["attempts"] != 1 else ""}'
+        many = len(attempts_of(p["id"], p["starter_code"]))  # shortcut: "Most attempts" still sorts by all of them, until emptiness is stored with the attempt
+        tries = f'{many} attempt{"s" if many != 1 else ""}' if many else "opened, nothing done yet"
         stamp = time.strftime("%H:%M" if day else "%d %b %Y", time.localtime(at))
         items += (f'<li class="log"><div><a href="#history/{p["id"]}">{html.escape(p["title"])}</a><small>{html.escape(kind)}, {html.escape(p["difficulty"])}, {html.escape(p["topic"])}, {tries}</small></div>'
                   f'{badge("Being graded", "amber") if p["id"] in graded_now else score_badge(p["best"])}<time>{stamp}</time></li>')

@@ -637,7 +637,7 @@ def run_tests(code: str, tests_text: str, lang: str = "java") -> str:
 
 
 NO_BANK_C = ("Run tests and Submit for problem-bank problems are available in Java, Python, JavaScript and C++. "
-             "In C you can still Run, Compile and Debug; switch language to submit this problem.")
+             "In C you can still Compile, and try your code in the Debug tab; switch language to submit this problem.")
 
 
 def run_bank(code: str, p, cases: list, quiet: bool, lang: str) -> str:

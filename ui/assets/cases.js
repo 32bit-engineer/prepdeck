@@ -2,7 +2,7 @@
 // The hidden #tests_box textarea ("call => expected" per line) stays the source of truth, so saving and Run tests need no extra wiring.
 (() => {
   const SEP = " => ";
-  const parse = (text) => text.split("\n").map((l) => l.trim().replace(/^`+|`+$/g, "").trim()).filter((l) => l && !/^(\/\/|#)/.test(l) && (l.includes(SEP) || l.endsWith("=>")))
+  const parse = (text) => text.split("\n").map((l) => l.trim().replace(/^`+|`+$/g, "").trim()).filter((l) => l && !/^(\/\/|#)/.test(l) && (l.includes(SEP) || l.endsWith("=>") || l.startsWith("=> ")))
     .map((l) => { const at = l.indexOf("=>"), call = l.slice(0, at).trim().replace(/^(?:\d+[.)]\s*|[-*]\s+)/, "").replace(/^`+|`+$/g, ""); return { call, expected: l.slice(at + 2).trim().replace(/;$/, "").replace(/^`+|`+$/g, "") }; });
   const oneLine = (v) => v.replace(/\s*\n\s*/g, " ");
   const X = '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>';

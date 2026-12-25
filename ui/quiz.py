@@ -51,7 +51,7 @@ def pattern_start(name: str, rng=random):
     for text, right, wrong, why in rng.sample(rows, len(rows)):
         options = rng.sample([right] + wrong, len(wrong) + 1)
         questions.append({"id": hashlib.sha1(text.encode()).hexdigest()[:12], "area": "Roadmap", "q": text, "options": options, "answer": options.index(right), "why": why})
-    return {"mode": "pq:" + name, "questions": questions, "i": 0, "correct": 0, "answered": 0, "chosen": None, "combo": 0, "best_combo": 0, "lives": None, "done": False}
+    return {"id": uuid.uuid4().hex, "mode": "pq:" + name, "questions": questions, "i": 0, "correct": 0, "answered": 0, "chosen": None, "combo": 0, "best_combo": 0, "lives": None, "done": False}
 
 
 def start(mode: str, rng=random):
@@ -192,8 +192,10 @@ def home_html() -> str:
         note = f"{acc}% accuracy over {total}" if total else "Not tried yet"
         areas += (f'<div class="area {k}"><div class="area-top"><b>{e(plan.QUIZZES[k])}</b><span>{len(v)} questions</span></div>'
                   f'<div class="track"><i style="width:{acc}%"></i></div><div class="area-foot"><span>{note}</span>{button("Start", "quiz_bridge", "start", k, cls="quiet")}</div></div>')
+    patterns = "".join(button(name, "quiz_bridge", "start", "pq:" + name, cls="secondary") for name in PATTERNS)
     return f'''<div class="page quiz-home"><div class="page-head"><h1>Quiz</h1><p>Short rounds that keep concepts sharp. Every right answer earns 10 XP.</p></div>
-      {lead}<div class="modes">{modes}</div><h2 class="section">One area at a time</h2><div class="areas">{areas}</div></div>'''
+      {lead}<div class="modes">{modes}</div><h2 class="section">One area at a time</h2><div class="areas">{areas}</div>
+      <h2 class="section">One coding pattern at a time</h2><div class="card"><div class="facts">{patterns}</div></div></div>'''
 
 
 def quiz_html(state) -> str:
@@ -204,7 +206,7 @@ def quiz_html(state) -> str:
     if state["done"]:
         c, total = state["correct"], state["answered"]
         pct = round(100 * c / total)
-        verdict = "Flawless." if pct == 100 else "Strong round." if pct >= 80 else "Getting there." if pct >= 60 else "That one bit back. The misses are waiting in Rematch."
+        verdict = "Flawless." if pct == 100 else "Strong round." if pct >= 80 else "Getting there." if pct >= 60 else "That one bit back." + ("" if state["mode"].startswith("pq:") else " The misses are waiting in Rematch.")
         return (f'<div class="page"><div class="card result"><div class="eyebrow">{name}</div><div class="ring big-ring" style="--p:{pct}"><div><b>{c}/{total}</b><span>correct</span></div></div>'
                 f'<h2>{verdict}</h2><div class="result-stats"><div><b>+{c * 10}</b><span>XP earned</span></div><div><b>{state["best_combo"]}</b><span>best streak</span></div><div><b>{pct}%</b><span>accuracy</span></div></div>'
                 f'<div class="result-actions">{button("Back to quizzes", "quiz_bridge", "home", "", cls="quiet")}{button("Play again", "quiz_bridge", "start", state["mode"], cls="primary")}</div></div></div>')

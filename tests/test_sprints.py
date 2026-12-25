@@ -152,3 +152,10 @@ def test_a_task_that_names_a_pattern_opens_the_next_unsolved_problem(monkeypatch
     assert plan.next_problem(lld["id"]) is None and plan.next_problem(9999) is None  # no bank problem for design tasks
     monkeypatch.setattr(bank, "for_pattern", lambda *a: [])
     assert plan.next_problem(coding["id"]) is None
+
+
+def test_a_sprint_that_has_not_started_gets_no_rating():
+    later = {**made()[0], "start": "2999-01-01", "end": "2999-01-07"}
+    later["tasks"] = [{**t, "status": "struggled" if n == 0 else "todo"} for n, t in enumerate(later["tasks"])]
+    assert "min planned" in plan_ui.sprint_html(later, None, MON) and "Rough sprint" not in plan_ui.sprint_html(later, None, MON)
+    assert "Rough sprint" in plan_ui.sprint_html({**later, "start": MON.isoformat()}, None, MON)

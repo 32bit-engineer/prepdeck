@@ -120,10 +120,10 @@ def grade(kind, score):
 def test_the_line_under_dashboard(fresh_db):
     assert dashboard.finding().startswith("Nothing is graded yet.")
     grade("coding", 4)
-    assert dashboard.finding() == "Coding is your strongest round, at 4.0 out of 5. Low-level design, System design, SQL, Concepts and Resume are still untested."
+    assert dashboard.finding() == "Coding is your strongest round, at 4.0 out of 5. Low-level design, System design, SQL, Concepts, Resume and Build with AI are still untested."
     for i, (kind, _) in enumerate(dashboard.ROUNDS[1:]):
         grade(kind, 3.5 - i / 2)
-    assert dashboard.finding() == "Coding is your strongest round, at 4.0 out of 5. Resume needs the most work, at 1.5."
+    assert dashboard.finding() == "Coding is your strongest round, at 4.0 out of 5. Build with AI needs the most work, at 1.0."
 
 
 def test_pages_outside_the_app_have_the_tokens_and_not_their_marker(monkeypatch):

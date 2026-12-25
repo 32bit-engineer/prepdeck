@@ -62,8 +62,8 @@ def render(kind: str):
 
 def coach(router: Router):
     rows = db.query(
-        """SELECT p.type, p.topic, p.difficulty, a.score, a.feedback FROM attempts a JOIN problems p ON p.id = a.problem_id
-           WHERE a.score IS NOT NULL ORDER BY a.id DESC LIMIT 8"""
+        f"""SELECT p.type, p.topic, p.difficulty, a.score, a.feedback FROM attempts a JOIN problems p ON p.id = a.problem_id
+           WHERE a.score IS NOT NULL AND {db.ONCE} ORDER BY a.id DESC LIMIT 8"""
     )
     if not rows:
         yield "Finish at least one graded interview first."
