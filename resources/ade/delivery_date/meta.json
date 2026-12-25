@@ -1,0 +1,29 @@
+{
+  "title": "Promise a delivery date",
+  "lang": "javascript",
+  "level": "Easy",
+  "summary": "The product page of a web shop.",
+  "ticket": "Everybody asks when their parcel comes. Put a date on the product page. We don't ship at the weekend, and in the afternoon the van is already gone. Better no date than a wrong one.",
+  "from": "Lucia, warehouse",
+  "targets": ["deliveryDate"],
+  "checks": [
+    ["morning", "Ordered before the van leaves, it goes out the same day"],
+    ["van_gone", "Ordered from that hour on, it goes out the next workday"],
+    ["over_weekend", "Saturdays and Sundays do not count as days on the road"],
+    ["friday_late", "Late on Friday means Monday's van"],
+    ["weekend_order", "An order at the weekend goes out on Monday, whatever the hour"],
+    ["holiday", "Holidays count like weekends, for the van and on the road"],
+    ["packing", "The days for packing are added, in workdays"],
+    ["island", "An island takes the extra days"],
+    ["no_stock", "Without stock there is no date"],
+    ["no_service", "For a service the carrier does not have there is no date"]
+  ],
+  "rubric": [
+    "Three things have to be counted in workdays: the van, the packing and the road. One small helper does it all.",
+    "The hour only matters on a workday: Saturday afternoon and Saturday morning are the same van.",
+    "Holidays are in settings.js and not in the ticket, and they count on the road too.",
+    "'Better no date than a wrong one' is what null is for: no stock, or a service that does not exist.",
+    "packDays and islands are not in the ticket either: the comments have them.",
+    "Everything is UTC. A strong candidate notices getHours against getUTCHours."
+  ]
+}

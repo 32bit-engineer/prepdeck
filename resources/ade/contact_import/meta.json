@@ -1,0 +1,28 @@
+{
+  "title": "Import contacts from a file",
+  "lang": "javascript",
+  "level": "Medium",
+  "summary": "The address book of a small CRM.",
+  "ticket": "Admins want to upload their contacts as CSV instead of typing them in. One bad row shouldn't kill the whole thing. They will upload the same file twice, trust me.",
+  "from": "Marek, account manager",
+  "targets": ["importContacts"],
+  "checks": [
+    ["adds_valid", "Valid rows are added, and the result says how many"],
+    ["bad_rows", "A bad row is reported with its line number and the rest still goes in"],
+    ["twice", "Uploading the same file again adds nothing"],
+    ["email_case", "Ann@X.example and ann@x.example are the same person"],
+    ["dup_in_file", "The same email twice in one file is added once"],
+    ["column_order", "Columns are found by their header, in any order or case"],
+    ["quoted", "A quoted value may contain a comma"],
+    ["keeps_existing", "A contact that is already there keeps its data"],
+    ["no_email_column", "A file without an email column is refused as a whole, and nothing is added"]
+  ],
+  "rubric": [
+    "What makes two contacts the same: the email, without regard to case (store.js already looks it up like that).",
+    "'The same file twice': skip or update? Skipping is the safe reading; either way it has to be a stated decision, and no data may be lost.",
+    "What a bad row is: validate.js already has the rule for a contact. A strong candidate reuses it.",
+    "The admin has to find the bad row again: a line number and a reason, not just a count.",
+    "Files from real spreadsheets have quoted commas, other column orders and blank lines. csv.js already reads quotes.",
+    "A file that is not a contact list at all is a different case from one bad row."
+  ]
+}

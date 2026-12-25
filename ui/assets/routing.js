@@ -333,8 +333,8 @@
     const b = e.target.closest?.("#start_btn, #next_btn");
     if (!b || b.disabled) return;
     if (!running() || b.id === "next_btn" || window.sure === b) asked = "";
-    if (b.id === "next_btn") return void begin("Writing your problem");
-    if (!running() || window.sure === b) { put("session_mode", "interview"); return void begin("Writing your problem"); }
+    if (b.id === "next_btn") return void begin(b.classList.contains("to-build") ? "Opening the codebase" : "Writing your problem");
+    if (!running() || window.sure === b) { put("session_mode", "interview"); return void begin(document.querySelector('#interview_type_select input[value="ade"]:checked') ? "Preparing your interview" : "Writing your problem"); }
     e.stopImmediatePropagation();
     e.preventDefault();
     if (state() !== "active") { location.hash = "#session"; return; }  // still being prepared or graded: show that

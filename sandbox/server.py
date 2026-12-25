@@ -35,6 +35,7 @@ MAX_SECONDS = 60
 MAX_OUTPUT = 40_000
 TMP = os.environ.get("SANDBOX_TMP", "/tmp")  # shared by every run, so what a run leaves in it is removed afterwards
 LIMITS = "ulimit -c 0; ulimit -f 100000; ulimit -n 1024"  # no core files, no file over ~50 MB, bounded open files
+KILL_FIRST = "{ echo 1000 > /proc/self/oom_score_adj; } 2>/dev/null"  # out of memory: the kernel ends the run, not this server or a run beside it
 PROCESS_LIMIT = "ulimit -u 128"  # per user id, so one run's fork bomb cannot use up the container's process table; each run has its own id
 
 slots = threading.BoundedSemaphore(max(1, int(os.environ.get("SANDBOX_MAX_PARALLEL", "2"))))
@@ -56,6 +57,13 @@ def safe(base: Path, rel: str) -> Path:
     return base.joinpath(*parts)
 
 
+def drain(pipe, kept: bytearray) -> None:
+    """Keep the first MAX_OUTPUT bytes a run prints and throw the rest away, so endless output fills neither the disk nor the memory."""
+    with pipe:
+        while data := pipe.read1(65536):
+            kept += data[:MAX_OUTPUT - len(kept)]
+
+
 def kill_user(uid: int) -> None:
     """Everything still running as this run's user, however it escaped the process group (setsid, a double fork). A fork bomb keeps
     making new ones while this scans, so it goes round again until a scan finds nothing."""
@@ -72,6 +80,7 @@ def kill_user(uid: int) -> None:
         if not found:
             return
         time.sleep(0.02)
+    print(f"user {uid} still has processes after 100 rounds of kills", file=sys.stderr, flush=True)
 
 
 def clean_tmp(uid: int) -> None:
@@ -131,22 +140,24 @@ def run(job: dict) -> dict:
                     os.chown(n, uid, uid)
         env = {"PATH": os.environ.get("PATH", ""), "HOME": str(base), "TMPDIR": str(base), "LANG": "C.UTF-8"}  # nothing from the caller or from this server's own environment
         kwargs = {"user": uid, "group": uid, "extra_groups": []} if switch else {}
-        with tempfile.TemporaryFile() as out:
-            proc = subprocess.Popen(
-                ["/bin/bash", "-c", f'{LIMITS}{"; " + PROCESS_LIMIT if switch else ""}; exec "$@"', "bash", *cmd],  # bash: the image's sh (dash) has no ulimit -u
-                cwd=base, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, start_new_session=True, **kwargs,
-            )
-            note = ""
-            try:
-                status = proc.wait(timeout)
-            except subprocess.TimeoutExpired:
-                os.killpg(proc.pid, signal.SIGKILL)
-                proc.wait()
-                status, note = -1, f"\nStopped after {int(timeout)}s. Infinite loop?"
-            if switch:
-                kill_user(uid)
-            out.seek(0)
-            text = out.read(MAX_OUTPUT).decode(errors="replace")
+        proc = subprocess.Popen(
+            ["/bin/bash", "-c", f'{LIMITS}; {KILL_FIRST}{"; " + PROCESS_LIMIT if switch else ""}; exec "$@"', "bash", *cmd],  # bash: the image's sh (dash) has no ulimit -u
+            cwd=base, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True, **kwargs,
+        )
+        kept = bytearray()
+        reader = threading.Thread(target=drain, args=(proc.stdout, kept), daemon=True)
+        reader.start()
+        note = ""
+        try:
+            status = proc.wait(timeout)
+        except subprocess.TimeoutExpired:
+            os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
+            status, note = -1, f"\nStopped after {int(timeout)}s. Infinite loop?"
+        if switch:
+            kill_user(uid)
+        reader.join(2)  # the pipe closes with the last process of the run; without its own user id, a detached one can hold it open
+        text = bytes(kept).decode(errors="replace")
         return {"status": status, "output": text + note, "files": collect(base, sent)}
     finally:
         if switch:

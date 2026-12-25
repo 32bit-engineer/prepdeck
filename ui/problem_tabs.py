@@ -3,7 +3,7 @@
 import html
 import re
 
-from api import db, models
+from api import articles, db, models
 from ui.history import highlight, md, verdict_html, when
 from utils.errors import APIError
 
@@ -65,11 +65,11 @@ def _locked(ctx) -> str:
 def solutions_reset(ctx):
     """(panel, button visible): nothing is shown until asked for, so opening the tab never spoils the problem."""
     why = _locked(ctx)
-    return _note(why or "Try it yourself first. The solutions are written by your model and can contain mistakes."), not why
+    return _note(why or "Try it yourself first. Some solutions are ready to read; the others are written by your model and can contain mistakes."), not why
 
 
 def solutions(ctx, lang: str, router, starter: str = "", judge=None):
-    """Yields the solutions for this problem in this language, written once and then kept.
+    """Yields the solutions for this problem in this language: the tested article when there is one, else written once by the model and then kept.
 
     judge(code) -> (verdict, output) runs code against the problem's tests. With one, nothing is shown or kept until the optimal
     solution passes every test."""
@@ -79,6 +79,9 @@ def solutions(ctx, lang: str, router, starter: str = "", judge=None):
     pid = ctx["problem_id"]
     problem = db.get_problem(pid)
     slug = problem["bank_slug"]  # a bank problem is the same for everyone; your own AI-written problems stay yours
+    if ready := articles.body(slug, lang):
+        yield md(ready)
+        return
     saved = db.query("SELECT body FROM solutions WHERE problem_id = ? AND lang = ?", pid, lang)
     if not saved and slug:
         saved = db.query("SELECT body FROM bank_solutions WHERE slug = ? AND lang = ?", slug, lang, shared=True)

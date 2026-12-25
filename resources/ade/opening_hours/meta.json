@@ -1,0 +1,28 @@
+{
+  "title": "Show whether the shop is open",
+  "lang": "java",
+  "level": "Easy",
+  "summary": "The website of a few shops and a bar.",
+  "ticket": "People keep calling to ask if we're open. Put open or closed on the site. The bar goes on until 2 at night, and the last site said closed at 1. Got some angry guests out of that.",
+  "from": "Paolo, owner",
+  "targets": ["isOpen"],
+  "checks": [
+    ["in_hours", "The sign says open during the hours of that day and closed outside them"],
+    ["edges", "It opens on the first minute, and at closing time it says closed"],
+    ["lunch", "It says closed during the lunch break"],
+    ["day_off", "It says closed on a weekday without hours"],
+    ["evening", "A place that stays open past midnight is open in the evening"],
+    ["after_midnight", "That place is still open after midnight, until the slot ends"],
+    ["right_night", "The hours after midnight belong to the evening before, not to every night"],
+    ["holiday", "On a holiday it says closed, and a week later open again"],
+    ["night_before_holiday", "The night before a holiday runs to its end, and a holiday has no night after it"]
+  ],
+  "rubric": [
+    "The bar is the point of the ticket: at 1 at night the slot that counts started yesterday, so yesterday has to be looked at too.",
+    "Slot.java says how a slot past midnight is written and that `until` itself is closed.",
+    "startingOn already handles holidays and days without hours. A strong candidate builds on it for today and for yesterday.",
+    "The night before a holiday is an edge the ticket does not mention. startingOn answers it.",
+    "Several slots a day: the lunch break.",
+    "Time zones: now is local time, says the comment. Worth a line in the notes."
+  ]
+}

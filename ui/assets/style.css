@@ -648,6 +648,7 @@ body:not([data-view=session]) #interview_session, body[data-view=session] #inter
 .role-resume i, .gradio-container #interview_type_select label:has(input[value="resume"]) { --tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8zM14 2v6h6M8 13h8M8 17h5'/%3E%3C/svg%3E"); }
 .role-concepts i, .gradio-container #interview_type_select label:has(input[value="concepts"]) { --tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18h6M10 22h4M12 2a7 7 0 0 0-4 12.700V16h8v-1.300A7 7 0 0 0 12 2z'/%3E%3C/svg%3E"); }
 .role-sql i, .gradio-container #interview_type_select label:has(input[value="sql"]) { --tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cellipse cx='12' cy='5' rx='8' ry='3'/%3E%3Cpath d='M4 5v14c0 1.700 3.600 3 8 3s8-1.300 8-3V5M4 12c0 1.700 3.600 3 8 3s8-1.300 8-3'/%3E%3C/svg%3E"); }
+.role-ade i, .gradio-container #interview_type_select label:has(input[value="ade"]) { --tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v5M7 9l3 3-3 3M17 14v6M14 17h6'/%3E%3C/svg%3E"); }
 .role-custom i, .gradio-container #interview_type_select label:has(input[value="custom"]) { --tile: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 20h9M16.500 3.500a2.100 2.100 0 0 1 3 3L7 19l-4 1 1-4z'/%3E%3C/svg%3E"); }
 
 /* =========== interview session panels =========== */
@@ -1220,7 +1221,7 @@ body[data-focus] #main_tabs#main_tabs#main_tabs > .tabitem { width: 100% !import
 @media (max-width: 640px) { .unfinished { flex-direction: column; align-items: flex-start; } }
 
 /* a call is one to one: nothing to type into, and in an interview the transcript stays out of the way until asked for */
-body[data-voice] #panel_chat :is(#msg, .form:has(#msg), #chat_bar) { display: none !important; }
+body[data-voice]:not([data-typed]) #panel_chat :is(#msg, .form:has(#msg), #chat_bar) { display: none !important; }
 body[data-voice][data-interview]:not([data-script]) #panel_chat #chat { display: none !important; }
 /* without the transcript the stage has the panel to itself; the line for what you said keeps its room, so nothing moves when it is filled */
 body[data-voice][data-interview]:not([data-script]) :is(#voice_host_block, #voice_host_block div:not(.vs-line, .vs-acts)) { display: flex !important; flex-direction: column; flex: 1 1 auto !important; }
@@ -1231,6 +1232,12 @@ body[data-voice][data-interview]:not([data-script]) .vs-said { display: block; b
 .vs-said { margin: 0 !important; font-size: 0.8125rem !important; line-height: 1.5; color: var(--muted) !important; overflow-wrap: anywhere; }
 .vs-script { align-self: center; padding: 0.25rem 0.5rem; border: 0; background: transparent; color: var(--muted); font: 500 0.75rem var(--font); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .vs-script:hover { color: var(--text); } body:not([data-interview]) .vs-script { display: none; }
+/* how the interviewer looks: a row of moving previews, in the chooser and on the Models page */
+.vl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; font-family: var(--font); }
+.vl legend { padding: 0; margin-bottom: 0.375rem; font-size: 0.75rem; font-weight: 600; color: var(--text); }
+.vl-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.25rem; padding: 0.375rem 0.25rem 0.5rem; border: 1px solid var(--line); border-radius: var(--r-in); background: var(--surface-2); color: var(--muted); font: var(--t-tiny); cursor: pointer; transition: border-color var(--fast); }
+.vl-tile:hover { border-color: var(--line-hover); } .vl-tile:has(input:checked) { border-color: var(--accent); color: var(--text); } .vl-tile:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
+.vl-tile input { position: absolute; opacity: 0; width: 1px; height: 1px; } .vl-tile canvas { width: 100%; height: 3.5rem; } .vl-tile span { width: 100%; text-align: center; }
 .vd-lead { margin: -0.5rem 0 1rem !important; font-size: 0.8125rem; color: var(--muted); }
 div.vp-card { cursor: default; } div.vp-card:hover { border-color: var(--line); } div.vp-card:hover:not([data-engine=text]) .vp-art u { animation: vp-bar .9s ease-in-out infinite alternate; }
 
@@ -1539,7 +1546,7 @@ dialog.ask form { display: flex; justify-content: flex-end; flex-wrap: wrap; gap
 }
 .gradio-container .form-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.5rem; margin: 0.75rem 0 0 !important; font: 600 0.875rem/1.25rem var(--font) !important; color: var(--text); } .form-head small { font: var(--t-small); color: var(--muted); }
 #iv_form .block:has(.form-head) { padding: 0 !important; overflow: visible !important; } #iv_cols > .column > .block:first-child .form-head { margin-top: 0 !important; }
-.gradio-container #interview_type_select .wrap { display: grid !important; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 0.75rem !important; }
+.gradio-container #interview_type_select .wrap { display: grid !important; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0.75rem !important; }
 .gradio-container #interview_type_select label { position: relative; display: flex !important; align-items: center; gap: 0.75rem !important; height: 4rem; box-sizing: border-box; margin: 0 !important; padding: 0 0.875rem !important; border: 1px solid var(--line) !important; border-radius: var(--r-card) !important; background: var(--surface-2) !important; box-shadow: none !important; cursor: pointer; }
 .gradio-container #interview_type_select label::before { content: ""; flex: none; width: 1.25rem; height: 1.25rem; background: var(--t); -webkit-mask: var(--tile) center / contain no-repeat; mask: var(--tile) center / contain no-repeat; }
 .gradio-container #interview_type_select label span { margin: 0 !important; padding: 0 !important; font: 600 0.875rem/1.125rem var(--font) !important; color: var(--text) !important; }
@@ -1554,7 +1561,7 @@ dialog.ask form { display: flex; justify-content: flex-end; flex-wrap: wrap; gap
 .gradio-container #iv_bar#iv_bar { position: relative; display: flex;  /* in the flow, after the form: pinned to the window it covered the end of an opened accordion */ flex-wrap: nowrap !important; align-items: center; gap: 1rem !important; margin-top: 0.5rem; padding: 0.75rem 0.75rem 0.75rem 1rem; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface-2); }
 #iv_summary_host { flex: 1 1 0 !important; min-width: 0 !important; padding: 0 !important; } #iv_summary { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 0.875rem/1.25rem var(--font); }
 .gradio-container #start_btn { flex: none !important; width: auto !important; padding: 0 1.25rem !important; white-space: nowrap; }
-@media (max-width: 900px) { #interview_type_select .wrap { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } }
+@media (max-width: 900px) { #interview_type_select .wrap { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } #interview_type_select label:has(input[value="ade"]) { grid-column: 1 / -1; } }
 @media (max-width: 640px) { #interview_type_select label { height: 3.5rem !important; } #iv_summary { white-space: normal; font: var(--t-small); } }
 .gradio-container #interview_type_select label { --t: var(--muted); } .gradio-container #interview_type_select label.selected { --t: var(--accent); } html[data-guest] #restore_tests { display: none !important; }
 #panel_chat#panel_chat #msg textarea:focus { outline: none !important; border-color: var(--accent) !important; box-shadow: none !important; }  /* the whole box shows the focus */
@@ -2026,3 +2033,20 @@ html[data-phone] #grill_level { margin-left: 0; max-width: 100%; } html[data-pho
 .gradio-container #models_page .model-off [data-testid=block-info] { font-weight: 600; font-size: 0.875rem; }
 .gradio-container #models_page .model-off .info-text { margin: 0.125rem 0 0.375rem; color: var(--muted); font-size: 0.75rem; }
 .gradio-container #models_page .muted-note p { color: var(--muted); font-size: 0.875rem; }
+
+/* =========== Build with AI =========== */
+#ade_box { gap: 0.75rem !important; } #iv_form:not(:has(#interview_type_select input[value="ade"]:checked)) #ade_box { display: none !important; }
+#iv_form:has(#interview_type_select input[value="ade"]:checked) :is(#difficulty_select, #topic_select, #ai_written, #iv_more, #grill_box, .block:has(+ #difficulty_select), .block:has(+ #topic_select)) { display: none !important; }
+.gradio-container #ade_box :is(textarea, input:not([type=radio], [type=checkbox])) { border: 1px solid var(--field-line) !important; border-radius: var(--r-in) !important; background: var(--surface) !important; }
+.gradio-container #ade_box .row { padding: 0 !important; border: 0 !important; } #ade_box .block:has(input[type=checkbox]) { padding: 0 !important; }
+@media (max-width: 640px) { #ade_box .row { flex-direction: column; } #ade_box .row > * { width: 100%; min-width: 0 !important; } }
+.ade-about { margin: 0 !important; max-width: 72ch; font: var(--t-small); color: var(--muted); }
+#conduct { padding: 0 !important; } #conduct .wrap { width: max-content; max-width: 100%; margin-top: 0.5rem; }
+/* the build round: the chat is the assistant's, and there is nobody to call */
+#panel_chat:has([aria-label$=" Assistant"]) #chat .bot-row::before { content: "Assistant"; }
+#panel_chat:has([aria-label$=" Assistant"]) #voice_host_block { display: none !important; }
+#full_btn[hidden], html[data-phone] #full_btn { display: none !important; }  /* a phone has no room for it beside the clock */
+html[data-phone] .gradio-container #next_btn.to-build { padding: 0 0.5rem !important; }
+#conduct_note { position: fixed; left: 50%; bottom: 1.5rem; z-index: 60; max-width: min(30rem, calc(100vw - 2rem)); box-sizing: border-box; transform: translateX(-50%); padding: 0.75rem 1rem; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface-2); color: var(--text); font: var(--t-small); } #conduct_note:empty { display: none; }
+#chat .bot-row:first-child .message + .message .prose.prose, #chat .bot-row:first-child .message + .message .prose.prose p { font-size: 0.875rem !important; color: var(--text) !important; }  /* what the interviewer says first, under how the chat works */
+@media (min-width: 1500px) { #feedback:has(table) { max-width: none; columns: 2; column-gap: 3rem; } #feedback :is(table, ol, li) { break-inside: avoid; } #feedback :is(h1, h2, h3) { break-after: avoid; } }

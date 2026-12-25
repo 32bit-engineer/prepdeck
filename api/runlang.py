@@ -78,6 +78,16 @@ def _script_run(code: str, lang: str, mode: str, extra: Dict[str, str]) -> str:
         return out or "(finished with no output)"
 
 
+def run_sql(setups: List[str], queries: List[str]) -> str:
+    """One line of JSON from harness/sql.py: what the first of the queries that works returns, on the tables of the first setup that works. Anything else is a message saying why it did not run."""
+    if reason := unavailable("python"):
+        return reason
+    with tempfile.TemporaryDirectory(prefix="interview-run-") as d:
+        _put(d, {"job.json": json.dumps([setups, queries])})
+        _copy(d, "sql.py")
+        return runner._exec(_py("sql.py"), d, runner.TEST_TIMEOUT * 2)[1]
+
+
 def _syntax(code: str, lang: str) -> str:
     ext = langs.LANGS[lang]["ext"]
     with tempfile.TemporaryDirectory(prefix="interview-run-") as d:

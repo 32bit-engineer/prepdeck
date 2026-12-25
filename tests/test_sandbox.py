@@ -95,6 +95,8 @@ def test_a_runaway_command_is_stopped_at_its_timeout(sandbox, tmp_path):
 def test_endless_output_is_cut_off(sandbox, tmp_path):
     _, out = runner._exec([PY, "-c", "print('x' * 5_000_000)"], str(tmp_path), 20)
     assert len(out) <= server.MAX_OUTPUT + 100
+    status, out = runner._exec([PY, "-c", "while True: print('y' * 9999)"], str(tmp_path), 1)  # never written to disk, so nothing fills up
+    assert status == -1 and out.startswith("yyy") and "Stopped after 1s" in out
 
 
 def test_links_made_by_the_code_are_not_followed_back_to_the_app(sandbox, tmp_path):

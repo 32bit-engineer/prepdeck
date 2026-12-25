@@ -1,0 +1,29 @@
+{
+  "title": "Run the nightly jobs in order",
+  "lang": "java",
+  "level": "Hard",
+  "summary": "Runs the nightly jobs of a company, one after the other.",
+  "ticket": "The sales report went out last night before the numbers were in, because the jobs just run top to bottom. Run things once what they need is done. And if one breaks, don't let it take the whole night down with it.",
+  "from": "Dmitri, finance systems",
+  "targets": ["run", "plan"],
+  "checks": [
+    ["waits", "A job runs after everything it needs, wherever they are in the file"],
+    ["file_order", "Jobs that need nothing keep the order of the file"],
+    ["once", "A job that several others need runs once"],
+    ["others_go_on", "A job that breaks is FAILED and the jobs that do not need it still run"],
+    ["skipped", "Everything that needs a failed job is SKIPPED, also through other jobs"],
+    ["tries", "A job that breaks is started again as often as it allows"],
+    ["gives_up", "It is not started more often than that"],
+    ["not_again", "A job that worked is not started again"],
+    ["circle", "Jobs that wait for each other are refused before anything runs"],
+    ["unknown", "A need that no job has is refused before anything runs"]
+  ],
+  "rubric": [
+    "This is an ordering problem with failures: a strong candidate separates making the plan from running it.",
+    "PlanException says when: circles and misspelled names have to be found before the first job runs.",
+    "Skipping goes through: what needs a skipped job is skipped too.",
+    "`tries` is on the job already, and only counts for jobs that break.",
+    "The order of the file is still a wish of the people who write it, says the comment on run().",
+    "Two jobs with one name, and errors that are not an Exception, are decided nowhere: good things for the notes."
+  ]
+}

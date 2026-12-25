@@ -1,0 +1,30 @@
+{
+  "title": "Tidy up the notifications",
+  "lang": "javascript",
+  "level": "Easy",
+  "summary": "The notifications of a photo site.",
+  "ticket": "My bell says 214 because every single like is its own line. Nobody reads that. Make it short, but I still want to see who it was.",
+  "from": "Femi, community",
+  "targets": ["lines"],
+  "checks": [
+    ["one_line", "Several likes of one photo are one line"],
+    ["kept_apart", "Another photo, or a comment instead of a like, is a line of its own"],
+    ["names", "The line names the newest people first and counts the others"],
+    ["same_person", "Somebody who did it twice is named and counted once"],
+    ["follows", "New followers are put together too"],
+    ["own", "What you did yourself is not shown and not counted"],
+    ["newest_first", "The line with the newest event comes first"],
+    ["unread", "A line is unread as long as one event in it is"],
+    ["badge", "The number on the bell is the number of unread lines"],
+    ["list_untouched", "The shared list of events is not changed"]
+  ],
+  "rubric": [
+    "What belongs together: the same kind of thing on the same photo. Follows have no photo and still belong together.",
+    "'214' is the number on the bell: badge() has to count lines too, or the complaint stays.",
+    "words.js already writes the names. It expects them newest first.",
+    "One person can like, unlike and like again: names once, not per event.",
+    "Your own likes are no news: a comment in bell.js.",
+    "The list has no order and is shared: sort a copy.",
+    "Whether read and unread events share a line is an open question; either way it belongs in the notes."
+  ]
+}

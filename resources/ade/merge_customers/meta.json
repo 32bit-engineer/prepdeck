@@ -1,0 +1,30 @@
+{
+  "title": "Merge duplicate customers",
+  "lang": "python",
+  "level": "Medium",
+  "summary": "The customer records of a shop.",
+  "ticket": "We have the same person in here two or three times, with different email addresses. Let support put them together. Last time someone did it by hand and the orders were gone.",
+  "from": "Ruben, head of support",
+  "targets": ["merge"],
+  "checks": [
+    ["one_left", "One record is left, and it is the one support picked"],
+    ["orders", "The orders of both belong to it, and nobody else's do"],
+    ["gaps", "A detail that was missing is filled in from the other record"],
+    ["own_data", "What the kept record already had is not overwritten"],
+    ["points", "The loyalty points are added up"],
+    ["unsubscribed", "Someone who unsubscribed on either record gets no mail"],
+    ["old_id", "The old id still leads to the customer"],
+    ["three", "A third record can be merged in afterwards, and every old id still works"],
+    ["itself", "Merging a record with itself, or the same two again, is refused and changes nothing"],
+    ["unknown", "An unknown id is refused and changes nothing"]
+  ],
+  "rubric": [
+    "'The orders were gone' is the visible part. Points and the unsubscribe flag can get lost just as silently.",
+    "Unsubscribed on either record means unsubscribed: the comment about the fine says why.",
+    "Old ids have to keep working. The directory already has `moved`, and change_id shows how it is used.",
+    "Which record wins: the one support picked, with gaps filled from the other. A strong candidate writes that down.",
+    "The same button pressed twice: the second id now leads to the first record, so points must not double.",
+    "Check first, change afterwards: a refused merge may not leave half of it behind.",
+    "The second email address is dropped by this model: worth a line in the notes."
+  ]
+}

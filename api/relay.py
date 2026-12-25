@@ -58,7 +58,8 @@ class Realtime:
 
     def setup(self) -> List[dict]:
         pcm = {"type": "audio/pcm", "rate": RATE}
-        turns = {"type": "server_vad", "silence_duration_ms": 900}  # candidates pause to think
+        # Candidates pause to think. OpenAI can judge by the words whether they are done; the others only know silence.
+        turns = {"type": "semantic_vad", "eagerness": "low"} if self.t["provider"] == "openai" else {"type": "server_vad", "silence_duration_ms": voice.PATIENCE}
         tool = {"type": "function", "name": "review_work", "description": voice.REVIEW_TOOL, "parameters": {"type": "object", "properties": {}}}
         if self.t["provider"] == "xai":
             session = {"voice": voice.VOICES["xai"], "turn_detection": turns, "audio": {"input": {"format": pcm}, "output": {"format": pcm}}}
@@ -112,7 +113,7 @@ class Gemini:
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice.VOICES["gemini"]}}}},
             "systemInstruction": {"parts": [{"text": self.t["rules"]}]},
             "tools": [{"functionDeclarations": [{"name": "review_work", "description": voice.REVIEW_TOOL}]}],
-            "realtimeInputConfig": {"automaticActivityDetection": {"silenceDurationMs": 900}},
+            "realtimeInputConfig": {"automaticActivityDetection": {"endOfSpeechSensitivity": "END_SENSITIVITY_LOW", "silenceDurationMs": voice.PATIENCE}},
             "inputAudioTranscription": {}, "outputAudioTranscription": {},
             # Every turn is billed for all the audio still remembered (25 tokens a second), so without a limit a long call costs several times more.
             # The rules always stay; of the talk, the last 5 minutes or more.

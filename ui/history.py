@@ -93,7 +93,8 @@ def continue_label(a) -> str:
 
 
 def attempt_html(a, p, opened: bool) -> str:
-    fence = a["lang"] if p["type"] in ("coding", "lld") else ""
+    building = p["type"] == "ade" and bool(p["starter_code"])  # not its warmup, which has notes only
+    fence = a["lang"] if p["type"] in ("coding", "lld") or building else ""
     subs = db.query("SELECT created_at, code, verdict FROM submissions WHERE attempt_id = ? ORDER BY id", a["id"])
     final = a["code"].strip() or (subs[-1]["code"] if subs else "")
     if a["feedback"]:
@@ -107,7 +108,7 @@ def attempt_html(a, p, opened: bool) -> str:
         rows = "".join(f'<details><summary><span>{verdict_html(x["verdict"])}</span><span class="muted">{when(x["created_at"])}</span></summary>{md(f"```{fence}" + chr(10) + x["code"] + chr(10) + "```")}</details>' for x in reversed(subs))
         code += f'<div class="subs"><div class="muted small">{len(subs)} submission{"s" if len(subs) != 1 else ""}, newest first</div>{rows}</div>'
     bubbles = "".join(
-        f'<div class="bubble {"you" if you else "them"}"><b>{"You" if you else "Teacher" if a["mode"] == "practice" else "Interviewer"}</b>{md(you or them)}</div>' for you, them in chat_of(a["id"]))
+        f'<div class="bubble {"you" if you else "them"}"><b>{"You" if you else "Teacher" if a["mode"] == "practice" else "Assistant" if building else "Interviewer"}</b>{md(you or them)}</div>' for you, them in chat_of(a["id"]))
     chat = bubbles or '<p class="muted">No messages were sent to the interviewer in this attempt.</p>'
     resume = "" if db.ended_interview(a) else f'<a class="secondary" href="/?resume={a["id"]}#interview">{continue_label(a)}</a>'
     kind = badge("Practice" if a["mode"] == "practice" else "Interview", "")

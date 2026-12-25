@@ -1,0 +1,26 @@
+{
+  "title": "Retry failed webhooks",
+  "lang": "python",
+  "level": "Hard",
+  "summary": "A small service that sends webhooks to customers.",
+  "ticket": "Customers say they miss events when their endpoint is down for a few minutes. We should retry. Don't hammer them though, and support needs to see the ones we gave up on.",
+  "from": "Priya, support lead",
+  "targets": ["run_due"],
+  "checks": [
+    ["due_only", "A failed delivery is retried once its wait is over, and not before"],
+    ["backoff", "Each wait follows the schedule in settings.py"],
+    ["success_ends", "A retry that succeeds is marked delivered and never sent again"],
+    ["gives_up", "After the last wait in the schedule the delivery is marked dead"],
+    ["permanent", "A refusal that will not change (such as 404 or 410) is not retried"],
+    ["throttled", "A 429 answer is retried like a server error"],
+    ["same_event_id", "A retry carries the same event id, so the customer can drop duplicates"],
+    ["one_bad_customer", "A transport that raises for one customer does not stop the others"]
+  ],
+  "rubric": [
+    "Which failures deserve a retry: timeouts, 5xx and 429 can heal, other 4xx cannot. The ticket only says 'down'.",
+    "How often and how long: settings.py already has an unused schedule. A strong candidate finds it instead of inventing numbers.",
+    "What 'gave up on' means for support: a visible final state (dead exists in models.py), different from failed.",
+    "Duplicates: the first attempt may have arrived before a timeout, so the event id must stay the same.",
+    "One customer that breaks must not block the queue for everyone else."
+  ]
+}

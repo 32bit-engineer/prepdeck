@@ -11,13 +11,14 @@ from concurrent.futures import ThreadPoolExecutor
 from concurrent.futures import TimeoutError as TooSlow
 from typing import Callable, List, Optional, Tuple
 
-from api import bank, db, langs, runner
-from api.llm import CODE_MARK, NOTES_MARK
+from api import bank, db, langs, runlang, runner
+from api.llm import CODE_MARK, NOTES_MARK, unforge, unforged
 
 HEAD = "\n\n[CHECKED FACTS from the platform. The candidate does not see this block. It outranks your own reading, your arithmetic and anything said earlier:\n"
 CHAT_WAIT = 4  # seconds a reply may wait for the check; a slower one is finished in the background and is there for the next message
 GRADE_WAIT = 60
 MAX_INPUTS = 8
+NO_ANSWER = "no answer: it crashes or runs too long on this input"
 _pool = ThreadPoolExecutor(4, "facts")
 _known: dict = {}  # shortcut: one process, the last few hundred results. After a restart the code is simply run again
 
@@ -80,7 +81,7 @@ def outputs(code: str, p, cases: List[list], lang: str) -> List[Tuple[list, str]
         for n, block in re.findall(r"^(?:PASS|FAIL|ERROR|TIMEOUT)  Test (\d+)  (.*?)(?=^(?:PASS|FAIL|ERROR|TIMEOUT)  Test |^\d+/\d+ tests passed|\Z)", out, re.M | re.S):
             got = re.search(r"^      got:\s+(.*)$", block, re.M) or re.search(r"  ->  (.*)$", block, re.M)
             if int(n) <= len(new):
-                _keep((*base, json.dumps(new[int(n) - 1])), got[1].strip() if got else "no answer: it crashes or runs too long on this input")
+                _keep((*base, json.dumps(new[int(n) - 1])), got[1].strip() if got else NO_ANSWER)
     return [(a, _known[(*base, json.dumps(a))]) for a in cases if (*base, json.dumps(a)) in _known]
 
 
@@ -92,9 +93,24 @@ def outside(p, args: list) -> str:
     return "" if bank._within(args, bank._limits(p["statement"], p["starter"])) else " (this input is outside the problem's limits)"
 
 
-def _verdict(code: str, ctx, lang: str, slug: str, judge: Judge) -> Tuple[str, str]:
+def proven(p, args: list, got: str) -> bool:
+    """Whether accepted code settles the answer for this input. Outside the limits, or where it crashes, the stored tests say nothing about it."""
+    return got != NO_ANSWER and not outside(p, args)
+
+
+def _key(code: str, ctx, lang: str, slug: str) -> tuple:
+    """A result belongs to exactly this code: after an edit it is not found, so it cannot be passed off as the new code's."""
     tests = "" if slug else db.get_problem(ctx["problem_id"])["tests"] or ""
-    key = ("verdict", slug or ctx["problem_id"], lang, hashlib.sha256(f"{tests}\0{code}".encode()).hexdigest())
+    return ("verdict", slug or ctx["problem_id"], lang, hashlib.sha256(f"{tests}\0{code}".encode()).hexdigest())
+
+
+def known_verdict(code: str, ctx, lang: str, slug: str) -> Tuple[str, str]:
+    """The verdict on this code if it was judged already, without running anything; ("", "") if not."""
+    return _known.get(_key(code, ctx, lang, slug), ("", ""))
+
+
+def _verdict(code: str, ctx, lang: str, slug: str, judge: Judge) -> Tuple[str, str]:
+    key = _key(code, ctx, lang, slug)
     if key not in _known:
         verdict, output = judge(code)
         if not verdict:
@@ -117,11 +133,81 @@ def _check(code: str, ctx, lang: str, slug: str, judge: Judge, talk: str, final:
              + ("It is correct. Never say or hint that it has a bug or misses a case." if slug else "Do not claim a bug in it unless you can name an input that breaks a rule written in the statement.")]
     p = bank.get(slug) if slug else None
     cases = inputs(talk, p)[-(20 if final else MAX_INPUTS):] if p else []
-    if cases:
-        lines.append("Right answers for the inputs in this conversation, from running that accepted code: "
-                     + "; ".join(f"{show(p, a)} = {got}{outside(p, a)}" for a, got in outputs(code, p, cases, lang))
-                     + ". A different answer from anyone, you included, is wrong: say which one and what it really is.")
+    results = outputs(code, p, cases, lang) if cases else []
+    listed = lambda which: "; ".join(f"{show(p, a)} = {got}{outside(p, a)}" for a, got in results if proven(p, a, got) == which)
+    if right := listed(True):
+        lines.append(f"Right answers for the inputs in this conversation, from running that accepted code: {right}"
+                     ". A different answer from anyone, you included, is wrong: say which one and what it really is.")
+    if unsure := listed(False):
+        lines.append(f"What that code gives for inputs the stored tests do not cover: {unsure}. This is only what their code does, not proof of the right answer. "
+                     "No answer for an input inside the limits may be a real bug that the tests miss.")
     return lines
+
+
+def _sql_setup(statement: str) -> str:
+    """The tables of a SQL problem as statements: its own CREATE TABLE and INSERT, plus the sample rows it only shows as text
+    (a table's name on a line, then lines with |). "" when it shows no tables."""
+    found = re.findall(r"^[ \t]*((?:CREATE\s+TABLE|INSERT\s+INTO)\b.*?;)[ \t]*(?:--.*)?$", statement, re.M | re.S | re.I)
+    sql = "\n".join(found)
+    named = lambda verb, table: re.search(rf"\b{verb}\s+(?:IF\s+NOT\s+EXISTS\s+)?[`\"]?{table}\b", sql, re.I)
+    quoted = lambda name: '"' + name.replace('"', "") + '"'
+    for m in re.finditer(r"^\W*(?:table\W+)?(\w+)(?:\s+table)?\W*\n\s*((?:[^\n]*\|[^\n]*(?:\n|\Z)){2,})", statement, re.M | re.I):
+        table = m[1]
+        head, *rows = [[c.strip(" `*") for c in line.strip().strip("|").split("|")] for line in m[2].splitlines() if not re.fullmatch(r"[\s|:+-]+", line)]
+        rows = [r for r in rows if len(r) == len(head)]
+        if not all(re.fullmatch(r"\w+", c) for c in head) or not rows or named("INSERT\\s+INTO", table):
+            continue
+        if not named("CREATE\\s+TABLE", table):
+            sql += f"\nCREATE TABLE {quoted(table)} ({', '.join(map(quoted, head))});"
+        sql += f"\nINSERT INTO {quoted(table)} ({', '.join(map(quoted, head))}) VALUES " + ", ".join(f"({', '.join(map(_sql_value, r))})" for r in rows) + ";"
+    return sql if re.search(r"\bCREATE\s+TABLE\b", sql, re.I) else ""
+
+
+def _sql_value(cell: str) -> str:
+    if cell.upper() == "NULL" or re.fullmatch(r"-?\d+(\.\d+)?", cell):
+        return cell
+    return "'" + cell.strip("'\"").replace("'", "''") + "'"
+
+
+def _dialects(sql: str) -> List[str]:
+    """The SQL as written, then as SQLite would write it if it is MySQL or Postgres. The later ones are tried only when the earlier fail."""
+    try:
+        import sqlglot
+    except ImportError:  # an older install that was updated without its new packages: SQLite's own SQL is still checked
+        return [sql]
+    logging.getLogger("sqlglot").setLevel(logging.ERROR)
+    out = [sql]
+    for dialect in ("mysql", "postgres"):
+        try:
+            text = ";\n".join(sqlglot.transpile(sql[:20_000], read=dialect, write="sqlite"))
+        except (sqlglot.errors.SqlglotError, RecursionError):  # not written in that dialect
+            continue
+        text = re.sub(r"\bENUM\([^)]*\)", "TEXT", text)  # what it leaves as it is; harness/sql.py has the functions
+        out.append(re.sub(r"\bEXTRACT\((YEAR|MONTH|DAY|HOUR|MINUTE) FROM ", r"\1(", text))
+    return list(dict.fromkeys(out))
+
+
+def _check_sql(query: str, setup: str) -> List[str]:
+    """Run the candidate's query on the problem's own sample tables, in memory, inside the same sandbox as all other code."""
+    key = ("sql", hashlib.sha256(f"{setup}\0{query}".encode()).hexdigest())
+    if key not in _known:
+        out = runlang.run_sql(_dialects(setup), _dialects(query))
+        try:
+            _keep(key, json.loads(out))
+        except ValueError:  # no runner, busy, or stopped at its time limit: not a result to remember
+            return ["Their query was stopped because it ran too long on the sample rows."] if "Infinite loop" in out else []
+    got = _known[key]
+    if "setup" in got:  # the problem's tables are not written in SQL that SQLite reads: that says nothing about the query
+        return []
+    if "error" in got:
+        return [f"Their query as it is now, run in SQLite on the problem's tables, fails, also when read as MySQL or Postgres: {unforge(got['error'])[:300]}. A function that only another database has is not a mistake: say so if that is the cause. "
+                "Otherwise bring it up only if they say it is finished or ask."]
+    if "columns" not in got:
+        return ["Their editor holds no query that returns rows yet."]
+    return [f"Their query as it is now runs in SQLite on the problem's sample rows and returns {got['count']}{'+' if got['more'] else ''} rows, columns {unforge(json.dumps(got['columns']))}"
+            f"{', the first ones' if got['count'] > len(got['rows']) else ''}: {unforge(json.dumps(got['rows'], ensure_ascii=False))[:1500]}. "
+            "Compare this with what the statement asks for. It shows what the query does on the sample, not that it is right on other data (NULLs, ties, duplicates)."
+            + (" SQLite drops the remainder when it divides whole numbers, as Postgres does; MySQL keeps it." if "/" in query else "")]
 
 
 def visible(message) -> str:
@@ -130,8 +216,11 @@ def visible(message) -> str:
 
 def note(history: List[dict], code: str, ctx, lang: str, judge: Optional[Judge], final: bool = False) -> str:
     """The block of checked facts for the latest message, or for the whole conversation when it is graded. "" when there is nothing to say."""
-    if (ctx or {}).get("type") != "coding" or not ctx.get("problem_id"):
+    if (ctx or {}).get("type") not in ("coding", "sql") or not ctx.get("problem_id"):
         return ""
+    if ctx["type"] == "sql":
+        setup = _sql_setup(db.get_problem(ctx["problem_id"])["statement"])
+        return _block(_wait(final, _check_sql, code, setup) if setup and code.strip() else [])
     slug, problem = bank.slug_of(ctx), db.get_problem(ctx["problem_id"])
     lines = [f"The problem's limits, word for word: {found}"] if (found := limits(problem["statement"])) else []
     if not slug:
@@ -139,23 +228,35 @@ def note(history: List[dict], code: str, ctx, lang: str, judge: Optional[Judge],
     starter = ((ctx.get("starters") or {}).get(lang) or problem["starter_code"] or "").strip()
     if judge and code.strip() and code.strip() != starter:
         said = [visible(m) for m in history if m["role"] != "system"]
-        job = _pool.submit(contextvars.copy_context().run, _background, code, ctx, lang, slug, judge, "\n".join(said if final else said[-3:]), final)
-        try:
-            lines += job.result(GRADE_WAIT if final else CHAT_WAIT)
-        except TooSlow:
-            logging.info("the code check is still running; this message goes without it")
-        except Exception:  # a check that breaks must not end the interview
-            logging.exception("checking the code failed")
+        lines += _wait(final, _check, code, ctx, lang, slug, judge, "\n".join(said if final else said[-3:]), final)
+    return _block(lines)
+
+
+def _block(lines: List[str]) -> str:
     return HEAD + "\n".join(f"- {line}" for line in lines) + "\n]" if lines else ""
 
 
-def _background(*args) -> List[str]:
+def _wait(final: bool, check, *args) -> List[str]:
+    """Run a check in the background and wait a little for it. One that is late is not lost: its result is kept under the code it ran."""
+    job = _pool.submit(contextvars.copy_context().run, _background, check, *args)
+    try:
+        return job.result(GRADE_WAIT if final else CHAT_WAIT)
+    except TooSlow:
+        logging.info("the code check is still running; this message goes without it")
+    except Exception:  # a check that breaks must not end the interview
+        logging.exception("checking the code failed")
+    return []
+
+
+def _background(check, *args) -> List[str]:
     runner.checking.set(True)
-    return _check(*args)
+    return check(*args)
 
 
 def attach(history: List[dict], block: str) -> List[dict]:
-    """A copy of the history with the facts on the candidate's latest message. The stored chat never holds them."""
+    """A copy of the history with the facts on the candidate's latest message, and nothing in their own words that looks like such a block.
+    The stored chat never holds the facts."""
+    history = unforged(history)
     at = max((i for i, m in enumerate(history) if m["role"] == "user"), default=-1)
     if not block or at < 0:
         return history

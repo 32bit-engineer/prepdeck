@@ -134,7 +134,7 @@ def test_only_the_storage_modules_know_a_database():
     for path in [*(ROOT / "api").rglob("*.py"), *(ROOT / "ui").rglob("*.py"), *(ROOT / "utils").rglob("*.py"), ROOT / "app.py"]:
         used = {name.name.split(".")[0] for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.Import) for name in node.names}
         used |= {(node.module or "").split(".")[0] for node in ast.walk(ast.parse(path.read_text())) if isinstance(node, ast.ImportFrom)}
-        assert not used & drivers or path.relative_to(ROOT).as_posix() in ("api/stores.py", "api/servers.py", "api/migrate.py", "api/bank.py"), path  # the problem bank is a file of its own
+        assert not used & drivers or path.relative_to(ROOT).as_posix() in ("api/stores.py", "api/servers.py", "api/migrate.py", "api/bank.py", "api/harness/sql.py"), path  # the problem bank is a file of its own; the harness runs candidates' queries in memory, in the sandbox
 
 
 # ---- the migration switch ----

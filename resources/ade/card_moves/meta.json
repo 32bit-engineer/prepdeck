@@ -1,0 +1,29 @@
+{
+  "title": "Drag cards on the board",
+  "lang": "javascript",
+  "level": "Medium",
+  "summary": "The task board of a team.",
+  "ticket": "Let us drag cards around. Right now people delete a card and type it again in the next column. Oh, and the team agreed on limits, so please don't let them cheat.",
+  "from": "Sofia, team lead",
+  "targets": ["moveCard"],
+  "checks": [
+    ["other_column", "A card moves to its place in another column and keeps its data"],
+    ["down", "A card moves down in its column to the place where it was dropped"],
+    ["up", "A card moves up in its column"],
+    ["bottom", "Dropped below the last card, it becomes the last"],
+    ["limit", "A column at its limit takes no more cards, and nothing changes"],
+    ["full_column", "Cards can still be sorted inside a full column"],
+    ["finished", "A card gets its finishing time when it is done, and sorting does not change it"],
+    ["reopened", "A card that leaves the finished column is not finished any more"],
+    ["log", "The log gets one entry for each change of column, and none for sorting"],
+    ["gone", "An unknown card or column is refused, and nothing changes"]
+  ],
+  "rubric": [
+    "'Don't let them cheat': the limit counts for moves too. isFull is there; the trap is sorting inside a full column.",
+    "index is the final place, says the comment: take the card out first, then put it in.",
+    "doneAt drives the weekly report: set it on the way in, clear it on the way out, leave it alone when sorting.",
+    "The log is only for changes of column.",
+    "Check everything before changing anything: a refused move sends the card back to where it was.",
+    "9999 is below the last card, and no holes may appear in the list."
+  ]
+}

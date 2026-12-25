@@ -7,8 +7,10 @@ BANK_AUTO_DOWNLOAD=0 to turn that off and run `python -m api.bank --download` (o
 candidate's method by a small Java reflection harness, so trees, lists and large inputs need no code generation."""
 
 import ast
+import hashlib
 import json
 import os
+import random
 import re
 import sqlite3
 import shutil
@@ -164,8 +166,18 @@ def _within(args, limits) -> bool:
     return True
 
 
+# Cases whose stored answer is wrong or whose input the problem forbids: {slug: [mark of the case]}. Each one was checked against solutions by
+# different authors or against the rules in its own statement. Most stored answers here are Python error messages.
+WRONG = json.loads((ROOT / "resources" / "wrong_cases.json").read_text())
+
+
+def _mark(args, expected) -> str:
+    return hashlib.sha256(json.dumps([args, expected], separators=(",", ":")).encode()).hexdigest()[:16]
+
+
 MIN_CASES = 10
-CHECKED = 2  # PRAGMA user_version of a bank whose cases went through settle()
+MIN_REVIEWED = 6  # enough for a problem whose cases were checked one by one (WRONG)
+CHECKED = 5  # PRAGMA user_version of a bank whose cases went through settle()
 
 
 def settle(con) -> None:
@@ -179,8 +191,9 @@ def settle(con) -> None:
         limits, one = _limits(statement, starter), ONE_ANSWER.get(slug)
         cases = json.loads(zlib.decompress(blob))
         bits = 63 if "long" in starter else 31
-        kept = [c for c in cases if _holds(c, bits)]  # a number the solution's own types cannot hold fails every answer
-        if len(kept) < MIN_CASES:
+        wrong = set(WRONG.get(slug, ()))
+        kept = [c for c in cases if _holds(c, bits) and not (wrong and _mark(*c) in wrong)]  # a number the solution's own types cannot hold fails every answer
+        if len(kept) < (MIN_REVIEWED if wrong else MIN_CASES):
             con.execute("DELETE FROM bank WHERE slug = ?", (slug,))
             continue
         for fine in (one, lambda args, _: _within(args, limits)):
@@ -707,7 +720,47 @@ def submit(code: str, slug: str, lang: str = "java") -> str:
     p = get(slug)
     if not p:
         return "This problem is no longer in the problem bank."
-    return _run(code, p, _cases_of(p), quiet=True, lang=lang)
+    cases = _cases_of(p)
+    out = _run(code, p, cases, quiet=True, lang=lang)
+    return out if not _all_passed(out, len(cases)) or _honest(code, p, cases, lang) else UNSURE
+
+
+UNSURE = "Your code passed every test, but a second run to confirm it gave a different result, so nothing was saved. Submit again. If it keeps happening, look for random values, time limits it only just meets, or results that depend on an earlier call."
+
+
+def _all_passed(output: str, n: int) -> bool:
+    return re.findall(r"^(\d+/\d+) tests passed", output, re.M)[-1:] == [f"{n}/{n}"]
+
+
+def _plain(value):
+    """A value without what the judge may ignore: order, and None or [] for an empty tree or list."""
+    return sorted((_plain(v) for v in value), key=json.dumps) if isinstance(value, list) else [] if value is None else value
+
+
+def _decoy(cases: list, at: int):
+    """A wrong answer for this case that looks like a right one: another case's answer, or its own a little changed."""
+    right = cases[at][1]
+    other = [e for _, e in cases if type(e) is type(right) and _plain(e) != _plain(right) and not (isinstance(e, float) and abs(e - right) < 0.01)]
+    if other:
+        return random.choice(other)
+    if isinstance(right, bool):
+        return not right
+    if isinstance(right, (int, float)):
+        return right + 1
+    return right + "x" if isinstance(right, str) else [*right, right[-1]] if right else None
+
+
+def _honest(code: str, p, cases: list, lang: str) -> bool:
+    """The code runs in the same process as the judge, so it could print a perfect score itself, or read the expected answers from their file.
+    So a perfect score is run again with a few answers secretly wrong: only code that works out its own results fails exactly those."""
+    changed = list(cases)
+    wrong = {}
+    for at in random.sample(range(len(cases)), len(cases)):
+        if len(wrong) < min(3, len(cases)) and (decoy := _decoy(cases, at)) is not None:  # 3: a quiet run names no more failures than that
+            wrong[at + 1] = changed[at] = (cases[at][0], decoy)
+    out = _run(code, p, changed, quiet=True, lang=lang)
+    return ({int(n) for n in re.findall(r"^FAIL  Test (\d+)  ", out, re.M)} == set(wrong)
+            and re.findall(r"^(\d+)/\d+ tests passed", out, re.M)[-1:] == [str(len(cases) - len(wrong))])
 
 
 if __name__ == "__main__":

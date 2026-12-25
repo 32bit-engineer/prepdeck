@@ -1,0 +1,140 @@
+{
+  "late_fees": [
+    ["on_time", "max(late - FREE_DAYS, 0)", "(late - FREE_DAYS)"],
+    ["free_days", "late - FREE_DAYS", "late"],
+    ["per_day", "* FEE_PER_DAY", "and FEE_PER_DAY"],
+    ["still_out", "end = loan.returned or today", "end = loan.returned or loan.due"],
+    ["stops", "end = loan.returned or today", "end = today"],
+    ["closed_days", " if day.weekday() not in CLOSED_WEEKDAYS", ""],
+    ["junior", "if loan.member.junior:", "if False:"],
+    ["book_price", ", loan.book.price_cents)", ", 10**9)"]
+  ],
+  "ticket_search": [
+    ["subject", "{ticket.subject} ", ""],
+    ["anywhere", "{ticket.customer_name} ", ""],
+    ["any_order", "words = fold(typed_text).split()", "words = [' '.join(fold(typed_text).split())]"],
+    ["every_word", "if all(", "if not words or any("],
+    ["case_and_accents", "text = fold(", "text = str("],
+    ["private", "in self.list_for(agent)", "in sorted(self._tickets, key=lambda t: -t.created)"],
+    ["newest_first", "in self.list_for(agent)", "in self.list_for(agent)[::-1]"],
+    ["nothing_typed", "words = fold(typed_text).split()", "words = fold(typed_text).split(' ') if typed_text.strip() else ['?none']"]
+  ],
+  "merge_customers": [
+    ["one_left", "    del directory.customers[other.id]\n", ""],
+    ["orders", "        order.customer_id = keep.id", "        directory.orders.remove(order)"],
+    ["gaps", "keep.phone_number or other.phone_number", "keep.phone_number"],
+    ["own_data", "keep.full_name or other.full_name", "other.full_name or keep.full_name"],
+    ["points", "    keep.loyalty_points += other.loyalty_points\n", ""],
+    ["unsubscribed", "keep.wants_mail and other.wants_mail", "keep.wants_mail"],
+    ["old_id", "    directory.moved[other.id] = keep.id\n", ""],
+    ["three", "directory.moved[other.id] = keep.id", "directory.moved = {other.id: keep.id}"],
+    ["itself", "if keep.id == other.id:", "if keep_id == other_id:"],
+    ["unknown", "keep, other = directory.get(keep_id), directory.get(other_id)", "keep = directory.get(keep_id)\n    keep.loyalty_points += 0 if other_id in directory.customers or other_id in directory.moved else 1\n    other = directory.get(other_id)"]
+  ],
+  "stock_holds": [
+    ["held", "    def hold(self, cart_id: str, items: Dict[str, int]) -> None:\n        self._require(cart_id, items)", "    def hold(self, cart_id: str, items: Dict[str, int]) -> None:"],
+    ["expires", " and now < until", ""],
+    ["changed_cart", "n > self._left_for(cart_id, p)", "n > self._left_for(None, p)"],
+    ["failed_change", "    def hold(self, cart_id: str, items: Dict[str, int]) -> None:\n", "    def hold(self, cart_id: str, items: Dict[str, int]) -> None:\n        self.release(cart_id)\n"],
+    ["all_or_nothing", "        self._require(cart_id, items)\n        self._holds", "        self._holds[cart_id] = (self.clock() + HOLD_SECONDS, dict(items))\n        self._require(cart_id, items)\n        self._holds"],
+    ["release", "self._holds.pop(cart_id, None)", "self._holds.pop(cart_id)"],
+    ["sold", "        self.release(cart_id)\n        self._paid", "        self._paid"],
+    ["paid_twice", "        self._paid.add(cart_id)\n", ""],
+    ["late_payment", "        self._require(cart_id, items)\n        for", "        if self._holds[cart_id][0] <= self.clock():\n            raise OutOfStock(list(items))\n        for"],
+    ["not_theirs", "        self._require(cart_id, items)\n        for", "        for"]
+  ],
+  "opening_hours": [
+    ["in_hours", "!time.isBefore(slot.from()) && (over", "(over"],
+    ["edges", "!time.isBefore(slot.from())", "time.isAfter(slot.from())"],
+    ["lunch", "if (!time.isBefore(slot.from()) && (overnight(slot) || time.isBefore(slot.until()))) return true;", "if (time.getHour() >= 9 && time.getHour() < 18 || overnight(slot) && time.getHour() >= 18) return true;"],
+    ["day_off", "        return false;\n    }\n\n    private", "        return now.getHour() == 10;\n    }\n\n    private"],
+    ["evening", "(overnight(slot) || time", "(time"],
+    ["after_midnight", "minusDays(1)", "minusDays(0)"],
+    ["right_night", "hours.startingOn(now.toLocalDate().minusDays(1))", "java.util.List.of(Slot.of(\"18:00\", \"02:00\"))"],
+    ["holiday", "hours.startingOn(now.toLocalDate()))", "hours.startingOn(now.toLocalDate().plusDays(7)))"],
+    ["night_before_holiday", "        LocalTime time = now.toLocalTime();", "        LocalTime time = now.toLocalTime();\n        if (hours.startingOn(now.toLocalDate()).isEmpty()) return false;"]
+  ],
+  "vouchers": [
+    ["percent", "base * voucher.percent() / 100", "voucher.percent()"],
+    ["amount", ": voucher.cents()", ": 0"],
+    ["typed", ".trim().toUpperCase(Locale.ROOT)", ""],
+    ["not_below_zero", "return Math.min(base, ", "return Math.min(1L << 40, "],
+    ["last_day", "today.isAfter(voucher.lastDay())", "!today.isBefore(voucher.lastDay())"],
+    ["minimum", "total(cart) < voucher", "total(cart) <= voucher"],
+    ["unknown", "if (voucher == null) throw new VoucherException(\"We do not know this code.\");", "if (voucher == null) return 0;"],
+    ["used", "book.usedBy(customerId, voucher.code())", "book.usedBy(customerId, typed)"],
+    ["asking_is_free", "        long base =", "        book.markUsed(customerId, voucher.code());\n        long base ="],
+    ["gift_card", ".filter(item -> !item.giftCard())", ""]
+  ],
+  "login_lock": [
+    ["shuts", ">= Settings.MAX_WRONG", "> Settings.MAX_WRONG"],
+    ["right_password_too", "if (blocked(who)) return", "if (blocked(who) && !accounts.matches(email, password)) return"],
+    ["in_a_row", "            wrong.remove(who);\n            return LoginResult.OK;", "            return LoginResult.OK;"],
+    ["opens_again", " && clock.instant().isBefore(until)", ""],
+    ["not_longer", "if (blocked(who)) return LoginResult.LOCKED;", "if (blocked(who)) { shutUntil.put(who, clock.instant().plus(Settings.SHUT_FOR)); return LoginResult.LOCKED; }"],
+    ["fresh_count", "plus(Settings.SHUT_FOR));\n            wrong.remove(who);", "plus(Settings.SHUT_FOR));"],
+    ["only_this_one", "String who = Accounts.key(email);", "String who = \"all\";"],
+    ["same_account", "String who = Accounts.key(email);", "String who = email;"],
+    ["nobody", "if (wrong.merge(who", "if (!who.startsWith(\"nobody\") && wrong.merge(who"]
+  ],
+  "nightly_jobs": [
+    ["waits", "for (Job job : plan(jobs))", "plan(jobs);\n        for (Job job : jobs)"],
+    ["file_order", "List<Job> left = new ArrayList<>(jobs)", "List<Job> left = new ArrayList<>(jobs.stream().sorted(java.util.Comparator.comparing(Job::name)).toList())"],
+    ["once", "            order.add(next);", "            for (String need : next.needs()) jobs.stream().filter(j -> j.name().equals(need) && next.needs().size() == 1).forEach(order::add);\n            order.add(next);"],
+    ["others_go_on", "        return Result.FAILED;", "        throw new RuntimeException(job.name());"],
+    ["skipped", "results.get(need) == Result.DONE", "results.get(need) != Result.FAILED"],
+    ["tries", "i < Math.max(1, job.tries())", "i < 1"],
+    ["gives_up", "i < Math.max(1, job.tries())", "i <= job.tries()"],
+    ["not_again", "                return Result.DONE;", "                if (i == job.tries() - 1) return Result.DONE;"],
+    ["circle", ".orElseThrow(() -> new PlanException(\"These jobs wait for each other: \" + left.stream().map(Job::name).toList()));", ".orElse(left.get(0));"],
+    ["unknown", "throw new PlanException(job.name() + \" needs \" + need + \", which does not exist.\");", "return new ArrayList<>(jobs);"]
+  ],
+  "delivery_date": [
+    ["morning", "? 0 : 1", "? 1 : 2"],
+    ["van_gone", "< VAN_LEAVES", "<= VAN_LEAVES"],
+    ["over_weekend", "![0, 6].includes(date.getUTCDay())", "date.getUTCDay() !== 0"],
+    ["friday_late", "addWorkdays(now, wait + product.packDays + road)", "addWorkdays(addDays(now, wait), product.packDays + road)"],
+    ["weekend_order", "isWorkday(now) && now", "now"],
+    ["holiday", " && !HOLIDAYS.includes(iso(date))", ""],
+    ["packing", "product.packDays + ", ""],
+    ["island", "(island ? ISLAND_EXTRA : 0)", "0"],
+    ["no_stock", "product.stock < 1 || ", ""],
+    ["no_service", " || !(service in DAYS)", " || false"]
+  ],
+  "grouped_bell": [
+    ["one_line", "JSON.stringify([e.kind, e.photoTitle])", "JSON.stringify([e.kind, e.photoTitle, e.id])"],
+    ["kept_apart", "JSON.stringify([e.kind, e.photoTitle])", "String(e.photoTitle)"],
+    ["names", "b.at - a.at", "a.at - b.at"],
+    ["same_person", "[...new Set(group.map((e) => e.userName))]", "group.map((e) => e.userName)"],
+    ["follows", "JSON.stringify([e.kind, e.photoTitle])", "JSON.stringify([e.kind, e.photoTitle || e.id])"],
+    ["own", "    if (e.userName === me) continue;\n", ""],
+    ["newest_first", "[...groups.values()].map", "[...groups.values()].reverse().map"],
+    ["unread", "group.some(", "group.every("],
+    ["badge", "lines(events, me).filter((line) => line.unread).length", "events.filter((e) => !e.wasSeen && e.userName !== me).length"],
+    ["list_untouched", "[...events].sort", "events.sort"]
+  ],
+  "card_moves": [
+    ["other_column", "to.cards.splice(index, 0, card)", "to.cards.push(card)"],
+    ["down", "  to.cards.splice(index, 0, card);", "  to.cards.splice(from === to && index > 1 ? index - 1 : index, 0, card);"],
+    ["up", "  to.cards.splice(index, 0, card);", "  to.cards.splice(from === to && index === 1 ? 2 : index, 0, card);"],
+    ["bottom", "  to.cards.splice(index, 0, card);", "  if (index > to.cards.length) to.cards[index] = card;\n  else to.cards.splice(index, 0, card);"],
+    ["limit", "  if (from !== to && isFull(to)) throw new BoardError(`${to.title} is full.`);\n", ""],
+    ["full_column", "from !== to && isFull(to)", "isFull(to)"],
+    ["finished", "  if (from === to) return;\n  if (!to.isDone)", "  if (from === to) { if (to.isDone) card.doneAt = now; return; }\n  if (!to.isDone)"],
+    ["reopened", "if (!to.isDone) card.doneAt = null;", "if (!to.isDone) card.doneAt = card.doneAt;"],
+    ["log", "  if (from === to) return;\n", ""],
+    ["gone", "  const from = board.whereIs(cardId), to = board.column(toColumnId);", "  const from = board.whereIs(cardId);\n  board.log.push({ at: 0 });\n  const to = board.column(toColumnId);\n  board.log.pop();"]
+  ],
+  "offline_notes": [
+    ["kept", "if (e instanceof Offline) return;", "if (e instanceof Offline) throw e;"],
+    ["sent_later", "id; id = next()", "id; id = null"],
+    ["last_text", "    this.localNotes[id] = { text, version: this.localNotes[id]?.version ?? 0, unsent: true };", "    while (this.localNotes[id]?.unsent) id += \"+\";\n    this.localNotes[id] = { text, version: this.localNotes[id]?.version ?? 0, unsent: true };"],
+    ["app_closed", "unsent: true };\n    this.keepOnDisk();", "unsent: true };"],
+    ["not_sent_again", "unsent: this.localNotes[id].text !== text };", "unsent: this.localNotes[id].text !== text };\n        return;"],
+    ["still_away", "if (e instanceof Offline) return;", "if (e instanceof Offline) { this.localNotes[id].unsent = false; return; }"],
+    ["two_at_once", "    return (this.running ??= this.sendAll().finally(() => { this.running = null; }));", "    return this.sendAll();"],
+    ["typing_meanwhile", "unsent: this.localNotes[id].text !== text", "unsent: false"],
+    ["both_texts", "        this.localNotes[`${id}-copy`] = { text: this.localNotes[id].text, version: 0, unsent: true };\n", ""],
+    ["others_still_go", "unsent: false };\n      }", "unsent: false };\n        this.keepOnDisk();\n        return;\n      }"]
+  ]
+}

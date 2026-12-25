@@ -11,7 +11,7 @@ from utils.ui import FAILED
 
 ALL = "All"
 FILTERS = [(ALL, ALL), ("Coding", "coding"), ("Low-level design", "lld"), ("System design", "system_design")]
-NAMES = {**{key: label for label, key in FILTERS}, "concepts": "Concepts", "sql": "SQL", "resume": "Resume", "custom": "Custom"}
+NAMES = {**{key: label for label, key in FILTERS}, "concepts": "Concepts", "sql": "SQL", "resume": "Resume", "custom": "Custom", "ade": "Build with AI"}
 TONES = {"Not started": "", "Collecting": "blue", "Weak": "red", "Okay": "amber", "Strong": "green"}
 e = html.escape
 

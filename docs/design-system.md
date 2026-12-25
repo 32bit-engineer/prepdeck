@@ -51,6 +51,7 @@ Use these before writing a new rule. They are under "shared parts" in `style.css
 | Nothing to show | `empty(title, text, action)` in `utils/ui.py`. `FAILED` there is what a page holds until its first answer |
 | A question first | `window.ask({ title, text, yes, danger })` in [ask.js](../ui/assets/ask.js), or `data-confirm` on a button, with `data-ask` for the question itself |
 | Something to read | `slot()` and `page()` in [ui/reader.py](../ui/reader.py). [reader.js](../ui/assets/reader.js) opens it over the list it belongs to, at an address of its own such as `#saved/12`. Text from another site goes through `article()` in [api/reading.py](../api/reading.py) first, and nowhere else |
+| The voice call | [voice-look.js](../ui/assets/voice-look.js) draws the stage and the previews. A new look is one function that gets the state and the sound level, added to `LOOKS` and `DRAW`; it must tell all eight states apart with the clock standing still |
 | A conversation | Live: `#chat`. Saved: `<div class="bubble them">` or `"bubble you"`, starting with `<b>name</b>`. A reply is plain text under a name; what the user said is a card on the right |
 | More about a control | `tip(id, selector, html)` in `utils/ui.py`: shown while the control is pointed at, focused or tapped |
 | A message | `gr.Info`, `gr.Warning`, `gr.Error` |

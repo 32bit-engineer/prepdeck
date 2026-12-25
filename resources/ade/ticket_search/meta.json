@@ -1,0 +1,26 @@
+{
+  "title": "Search the support inbox",
+  "lang": "python",
+  "level": "Easy",
+  "summary": "The shared inbox of a support team.",
+  "ticket": "I can't find anything in the inbox any more. Give us a search box. I type the way I type, so don't make it picky.",
+  "from": "Nadia, support",
+  "targets": ["search"],
+  "checks": [
+    ["subject", "A word from the subject finds the ticket"],
+    ["anywhere", "The text and the customer's name are searched too, also when the words are in different places"],
+    ["any_order", "The words may be typed in any order"],
+    ["every_word", "A ticket has to contain every word that was typed"],
+    ["case_and_accents", "Capitals and accents make no difference"],
+    ["private", "A private ticket of another team never shows up"],
+    ["newest_first", "The newest ticket comes first"],
+    ["nothing_typed", "An empty search shows the normal list, and extra spaces do no harm"]
+  ],
+  "rubric": [
+    "'Not picky' has to be turned into rules: any order, any case, parts of words. text.py already folds case and accents, and a strong candidate finds it.",
+    "Private tickets: a search over all tickets leaks them. list_for already knows who may see what, and also sorts.",
+    "Several words narrow the search down: all of them have to be there, but not next to each other.",
+    "Which fields count is not in the ticket: subject, text and customer are the sensible reading, and the choice belongs in the notes.",
+    "What an empty search does is in the docstring."
+  ]
+}

@@ -1,4 +1,4 @@
-// Countdown for timed interviews. The server writes the deadline (epoch seconds) into #deadline; at zero we press Finish.
+// Countdown for timed interviews. The server writes the deadline (epoch seconds) into #deadline; at zero we press Finish, or in a warmup the button to the build round.
 (() => {
   let fired = "";
   setInterval(() => {
@@ -13,7 +13,7 @@
     if (el.textContent !== text) el.textContent = text;
     el.dataset.tone = left <= 60 ? "bad" : left <= 300 ? "warn" : "ok";
     if (!left && fired !== value) {
-      const b = document.getElementById("end_btn");
+      const b = document.querySelector("#next_btn.to-build:not(.hidden)") || document.getElementById("end_btn");
       if (b && !b.disabled) { fired = value; b.click(); }
     }
   }, 500);

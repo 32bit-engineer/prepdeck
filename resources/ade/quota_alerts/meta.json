@@ -1,0 +1,27 @@
+{
+  "title": "Warn customers about their quota",
+  "lang": "python",
+  "level": "Medium",
+  "summary": "Counts API calls per customer and month.",
+  "ticket": "Customers get cut off at their API limit with no warning and then call us. Mail them before it happens. Not a hundred times please.",
+  "from": "Tomas, customer success",
+  "targets": ["_warn", "warn_if_needed"],
+  "checks": [
+    ["at_threshold", "A mail goes out when usage reaches a level in settings.py, not one call earlier"],
+    ["once", "Each level is mailed once in a month, however many calls follow"],
+    ["both_levels", "The second level gets a mail of its own"],
+    ["jump", "One big batch that passes both levels sends one mail, for the higher level"],
+    ["new_month", "Warnings start again in a new month"],
+    ["unlimited", "A plan without a limit is counted and never warned"],
+    ["billing_contact", "The mail goes to the billing contact when there is one"],
+    ["mail_down", "A mail server that fails does not stop the API call from being counted, and the mail is tried again on the next call"]
+  ],
+  "rubric": [
+    "When to warn: settings.py already has unused levels. A strong candidate uses them instead of inventing a number.",
+    "'Not a hundred times': once per level and per month, and it has to start again when the month changes.",
+    "One batch can jump past several levels: one useful mail, not two.",
+    "Some plans have no limit (limit is None).",
+    "Who gets the mail: customers have an owner and an optional billing contact.",
+    "Sending mail can fail and sits in the path of every API call: the call must still be counted."
+  ]
+}

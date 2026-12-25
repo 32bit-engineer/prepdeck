@@ -169,10 +169,11 @@
     grill?.toggleAttribute("hidden", !fits);
     const grillOn = fits && grill?.querySelector("#grill input")?.checked;
     const text = [kind, level === "Random" ? "any difficulty" : level, topics.length > 2 ? `${topics.length} topics` : topics.join(" and ") || "any topic", document.querySelector("#timed input")?.checked && `${document.querySelector("#minutes input[type=number]")?.value || 45} minutes`, grillOn && `${pick("grill_level").split(" ")[0]} grilling`].filter(Boolean).join(", ");
-    if (out.textContent !== text) out.textContent = text;
+    const said = kind === "Build with AI" ? [kind, document.querySelector("#ade_role textarea, #ade_role input")?.value.trim() || "Software Engineer", "warmup and build round"].join(", ") : text;
+    if (out.textContent !== said) out.textContent = said;
     document.querySelectorAll(".tip[data-for]").forEach((t) => document.querySelector(`${t.dataset.for} input`)?.setAttribute("aria-describedby", t.id));
     const resume = document.getElementById("iv_resume"), head = resume?.querySelector("button.label-wrap");
-    resume?.toggleAttribute("hidden", kind !== "Resume");
+    resume?.toggleAttribute("hidden", !["Resume", "Build with AI"].includes(kind));
     if (kind !== type) { type = kind; if (kind === "Resume" && head && !head.classList.contains("open")) head.click(); }
   }, 250);
   // typing in a list that filters replaces the chosen value instead of adding to it

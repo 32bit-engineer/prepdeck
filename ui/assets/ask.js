@@ -28,7 +28,10 @@
       return value("session_mode") === "practice" ? "The conversation is deleted and your teacher forgets it. Your code stays."
         : "The conversation is deleted, the interviewer forgets it, and it is not graded. Your code stays, and any clock keeps running."; } },
     end_btn: { title: "End the interview?", text: "It is graded now, with what you have written so far. You cannot continue it afterwards.", yes: "End and grade" },
-    next_btn: { title: "Go to the next problem?", text: "You cannot come back to this one. Your work on it is saved and graded at the end.", yes: "Next problem" },
+    get next_btn() {
+      return document.querySelector("#next_btn.to-build") ? { title: "Go to the build round?", text: "The interviewer leaves and you cannot come back to this conversation. Your code opens, and a new clock starts.", yes: "Start building" }
+        : { title: "Go to the next problem?", text: "You cannot come back to this one. Your work on it is saved and graded at the end.", yes: "Next problem" };
+    },
     server_remove: { title: "Remove your server?", text: "Its address, key and headers are deleted. You would have to enter them again.", yes: "Remove server", danger: true },
     delete_post: { title: "Delete your post?", text: "It disappears for everyone. This cannot be undone.", yes: "Delete post", danger: true },
   };

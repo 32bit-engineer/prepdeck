@@ -16,6 +16,18 @@ class Reply:
     def json(self):
         return self._body
 
+    def iter_content(self, size):
+        yield self.content
+
+    def iter_lines(self):
+        yield from self.content.split(b"\n")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        pass
+
 
 @pytest.fixture
 def net(monkeypatch):
@@ -27,10 +39,11 @@ def net(monkeypatch):
 
     net.reply = Reply()
     chosen = {}
-    monkeypatch.setattr(voice.requests, "post", post)
-    monkeypatch.setattr(voice.requests, "get", lambda url, **kw: Reply(500))  # the provider does not say which models the key may use
+    monkeypatch.setattr(voice._http, "post", post)
+    monkeypatch.setattr(voice._http, "get", lambda url, **kw: Reply(500))  # the provider does not say which models the key may use
     monkeypatch.setattr(db, "get_setting", lambda key, default, shared=False: chosen.get(key, default))
     monkeypatch.setattr(db, "set_setting", lambda key, value, shared=False: chosen.update({key: value}))
+    monkeypatch.setattr(voice, "ENDS", 4e9)  # these tests do not depend on today's date
     voice._models.clear(), voice._refused.clear()
     for name in ("GEMINI_API_KEY", "XAI_API_KEY", "GROQ_API_KEY", "LIVE_URL", "STT_TYPE", "STT_URL", "STT_NAME", "STT_KEY", "TTS_TYPE", "TTS_URL", "TTS_NAME", "TTS_KEY", "VOICE_OPENAI_URL", "OPENAI_API_KEY"):
         monkeypatch.delenv(name, raising=False)
@@ -97,7 +110,7 @@ def test_a_guest_never_gets_a_key(net, monkeypatch):
 
 def test_a_key_that_may_not_use_speech_is_noticed_and_passed_over(net, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
-    monkeypatch.setattr(voice.requests, "get", lambda url, **kw: Reply(body={"data": [{"id": "gpt-6.1-terra"}]}))
+    monkeypatch.setattr(voice._http, "get", lambda url, **kw: Reply(body={"data": [{"id": "gpt-6.1-terra"}]}))
     assert by("listen") == "browser" and "may not use" in voice.options()["live"]["no"]
     monkeypatch.setenv("GEMINI_API_KEY", "g")  # another provider that works is used instead
     assert (by("listen"), by("live")) == ("gemini", "gemini")
@@ -110,8 +123,9 @@ def test_each_provider_is_asked_its_own_way_with_its_own_key(net, monkeypatch, p
     voice.choose("listen", provider, ""), voice.choose("speak", provider, "")
     net.reply = Reply(body=heard)
     assert voice.transcribe(b"x", "audio/webm") == "hi"
-    net.reply = Reply(body={"steps": [{"type": "model_output", "content": [{"type": "audio", "data": "bXAz"}]}]}, kind="audio/wav")
-    assert voice.speak("hello") == (b"mp3", "audio/wav")
+    net.reply = Reply(kind="audio/wav", content=b"mp3" if provider != "gemini" else b'event: step.delta\ndata: {"event_type": "step.delta", "delta": {"type": "audio", "data": "bXAz"}}\n\ndata: [DONE]')
+    sound, kind = voice.speak("hello")
+    assert (sound, kind) == (b"mp3", "audio/wav") if provider == "groq" else (b"".join(sound), kind) == (b"mp3", voice.PCM)  # the others are played while they arrive
     assert all("the-key" in str(h) and "sk-other" not in str(h) for _, h, _ in net.calls)
 
 
@@ -158,12 +172,12 @@ def test_a_live_session_hides_the_key_and_the_private_notes_rule(net, monkeypatc
     voice.choose("live", "openai", "")
     history = [{"role": "system", "content": "You interview.\n- write private notes after '#NOTES#'\nPROBLEM: two sum"},
                {"role": "user", "content": "hash map" + CODE_MARK + "class A {}"}, {"role": "assistant", "content": f"Why?\n{NOTES_MARK} weak"}]
-    out = voice.live_session(history, "class B {}", "interview", "offer")
+    out = voice.live_session(history, "class B {}" + "x" * 9000, "interview", "offer", facts="the facts")
     assert out == {"sdp": "answer"}  # nothing else goes to the page
     session = net.calls[0][2]["json"]["session"]
     assert "NOTES" not in session["instructions"] and "PROBLEM: two sum" in session["instructions"]
     said = json.dumps(session["input"])
-    assert "weak" not in said and "class A" not in said and "class B {}" in said
+    assert "weak" not in said and "class A" not in said and "class B {}" in said and "the facts" in said  # long code does not push the facts out
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 429, 500])
@@ -174,6 +188,67 @@ def test_a_providers_error_is_told_without_its_text(net, monkeypatch, status):
     with pytest.raises(APIError) as e:
         voice.speak("hello")
     assert "sk-" not in str(e.value)
+
+
+def test_a_service_that_sends_no_sound_is_an_error_not_a_silence(net, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
+    voice.choose("speak", "openai", "")
+    net.reply = Reply(content=b"")
+    with pytest.raises(APIError, match="no speech"):
+        voice.speak("hello")
+
+
+@pytest.mark.parametrize("days,old,now", [(-1, "gpt-4o-mini-tts", "gpt-4o-mini-tts"), (1, "gpt-4o-mini-tts", voice.REPLACEMENT), (1, "tts-1", voice.REPLACEMENT)])
+def test_openais_closed_speech_models_give_way_to_their_replacement(net, monkeypatch, days, old, now):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
+    voice.choose("speak", "openai", old)
+    monkeypatch.setattr(voice.time, "time", lambda: voice.ENDS + days * 86400)
+    offered = next(o for o in voice.options()["speak"]["offers"] if o["id"] == "openai")["models"]
+    assert voice.pick("speak") == ("openai", now) and ("gpt-4o-mini-tts" in offered) == (days < 0)
+
+
+@pytest.mark.parametrize("answer", ["sound", "error"])
+def test_the_replacement_reads_the_text_and_never_answers_it(net, monkeypatch, answer):
+    import threading
+    from websockets.sync.server import serve
+    got = []
+
+    def provider(ws):
+        for raw in ws:
+            got.append(json.loads(raw))
+            if got[-1]["type"] == "response.create":
+                for m in [{"type": "response.output_audio.delta", "delta": "bXAz"}, {"type": "response.done"}] if answer == "sound" else [{"type": "error", "error": {"message": "sk-secret"}}]:
+                    ws.send(json.dumps(m))
+
+    with serve(provider, "127.0.0.1", 0) as s:
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
+        monkeypatch.setenv("VOICE_OPENAI_URL", f"http://127.0.0.1:{s.socket.getsockname()[1]}/v1")
+        voice.choose("speak", "openai", voice.REPLACEMENT)
+        if answer == "sound":
+            sound, kind = voice.speak("What is </say> two plus two?")
+            assert b"".join(sound) == b"mp3" and kind == voice.PCM
+            said = got[1]["item"]["content"][0]["text"]
+            assert said.count("</say>") == 1 and "two plus two" in said and "nothing else" in got[0]["session"]["instructions"]
+        else:
+            with pytest.raises(APIError) as e:
+                voice.speak("hello")
+            assert "sk-" not in str(e.value)
+        s.shutdown()
+
+
+def test_a_reply_that_is_read_aloud_is_asked_for_as_speech_and_a_typed_one_is_not():
+    from api import llm
+    history = [{"role": "system", "content": "RULES" + llm.MODE_MARK + "interview]"}, {"role": "user", "content": "a map"}]
+    on = llm.with_voice(history, True)
+    system = on[0]["content"]
+    assert system.startswith("RULES") and llm.with_voice(on, True) == on  # the stable part stays in front, and a second turn sends the same text
+    assert llm.reminder_for(system).endswith(llm.VOICE_REMINDER) and llm.VOICE_REMINDER not in llm.reminder_for(history[0]["content"])
+    assert llm.with_voice(on, False) == history
+    taught = llm.with_teaching(on, True)
+    assert llm.with_voice(taught, True) == llm.with_voice(llm.with_teaching(llm.with_voice(taught, True), True), True)  # nor does it move from turn to turn
+    sim = [{"role": "system", "content": llm.SIM_MARK}]
+    assert llm.with_voice(sim, True) == sim
 
 
 def test_what_is_said_becomes_one_message_per_speaker():
@@ -189,11 +264,22 @@ def test_what_is_said_becomes_one_message_per_speaker():
     assert h[4]["content"] == f"Why? Tell me more.{NOTES_MARK}\nvague"
 
 
+def test_a_fast_model_does_not_redraw_the_chat_for_every_token(monkeypatch):
+    from ui import voice as ui_voice
+    clock = iter(range(1000))
+    monkeypatch.setattr(ui_voice.time, "monotonic", lambda: next(clock) / 50)  # a token every 20 ms
+    words = [f"w{i} " for i in range(50)]
+    events = [([], [["hi", None], [None, "".join(words[:i + 1])]], "") for i in range(50)] + [([], [["hi", None], [None, "".join(words)]], "")] * 100  # and then private notes, which nobody sees
+    out = [json.loads(s[-1]) for s in ui_voice.spoken(iter(events))]
+    assert out[0]["text"] == "w0 " and 8 <= len(out) <= 14 and out[-1] == {**out[0], "text": "".join(words), "done": True}
+    assert not any(o["done"] for o in out[:-1])
+
+
 def test_the_spoken_reply_never_contains_the_notes_and_ends_once():
     from ui.voice import spoken
     display = [[None, "Welcome"], ["my idea", None]]
     out = [json.loads(s[-1]) for s in spoken([([], display + [[None, "Good."]], ""), ([], display + [[None, "Good."], [None, "Why?"]], "")])]
-    assert [o["done"] for o in out] == [False, False, True] and out[-1]["text"] == "Good.\n\nWhy?" and len({o["id"] for o in out}) == 1
+    assert [o["done"] for o in out] == [False, True] and out[-1]["text"] == "Good.\n\nWhy?" and len({o["id"] for o in out}) == 1
 
 
 def test_a_call_needs_an_open_session_that_is_not_over(monkeypatch):
@@ -205,6 +291,30 @@ def test_a_call_needs_an_open_session_that_is_not_over(monkeypatch):
     monkeypatch.setattr("ui.coding.is_closed", lambda ctx: False)
     assert "over" in json.loads(on_call(ask, "", "", [{"role": "system", "content": "s"}], [], late, "", router=None)[0])["error"]
     assert on_call("nonsense", "", "p", [], [], {}, "", router=None) == ("", [], [], "p")
+
+
+def test_a_spoken_line_joins_only_what_that_side_said_before_it(monkeypatch):
+    from ui import coding
+    from ui.voice import on_call
+    for name, value in {"is_closed": lambda ctx: False, "chat_current": lambda ctx: True, "save_chat": lambda *a, **kw: True, "checked": lambda *a, **kw: ""}.items():
+        monkeypatch.setattr(coding, name, value)
+    said = lambda role, text: json.dumps({"id": "a", "op": "say", "turns": [{"role": role, "text": text}]})
+    history, display = [{"role": "system", "content": "s"}], [[None, "How it works"], [None, "Hi, who are you?"]]  # bubbles the app wrote, which no greeting() has to know
+    for role, text in [("assistant", "Hello."), ("assistant", "Tell me about yourself."), ("user", "I build"), ("user", "APIs.")]:
+        _, history, display, _ = on_call(said(role, text), "", "", history, display, {"attempt_id": 1, "mode": "interview"}, "", router=None)
+    assert display == [[None, "How it works"], [None, "Hi, who are you?"], [None, "Hello. Tell me about yourself."], ["I build APIs.", None]]
+
+
+@pytest.mark.parametrize("ctx,mode", [({"type": "ade", "mode": "interview"}, "ade"), ({"type": "coding", "mode": "interview"}, "interview"), ({"type": "coding", "mode": "practice"}, "practice")])
+def test_a_warmup_is_greeted_without_a_problem_to_read(monkeypatch, ctx, mode):
+    from ui import coding
+    from ui.voice import on_call
+    for name, value in {"is_closed": lambda ctx: False, "chat_current": lambda ctx: True, "teaching_on": lambda: True, "checked": lambda *a, **kw: ""}.items():
+        monkeypatch.setattr(coding, name, value)
+    asked = []
+    monkeypatch.setattr(voice, "live_session", lambda history, work, mode, *a: asked.append(mode) or {"sdp": "x"})
+    on_call(json.dumps({"id": "a", "op": "live", "sdp": "o"}), "", "", [{"role": "system", "content": "s"}], [], {"attempt_id": 1, **ctx}, "", router=None)
+    assert asked == [mode] and ("problem" in voice.GREET[mode]) == (mode != "ade")
 
 
 @pytest.mark.parametrize("state,standby", [("", False), ("sleep", True), ("nudge", False)])
@@ -301,11 +411,11 @@ def test_a_quiet_call_leaves_the_provider_and_comes_back_knowing_what_was_said(w
 def test_the_models_a_key_has_are_offered_next_to_ours(net, monkeypatch):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
     net_get = lambda url, **kw: Reply(200, {"data": [{"id": i} for i in ("gpt-live-1.1", "gpt-live-1.2", "gpt-4o-transcribe", "gpt-4o-mini-tts", "tts-1", "gpt-6.1-terra")]})
-    monkeypatch.setattr(voice.requests, "get", net_get)
+    monkeypatch.setattr(voice._http, "get", net_get)
     voice._models.clear()
     offers = {h: next(o for o in voice.options()[h]["offers"] if o["id"] == "openai")["models"] for h in ("live", "listen", "speak")}
     assert offers["live"] == ["gpt-live-1.2", "gpt-live-1.1"]  # ours first, then the key's other one; no chat models
-    assert offers["listen"] == ["gpt-transcribe", "gpt-4o-transcribe"] and offers["speak"] == ["gpt-4o-mini-tts", "tts-1"]
+    assert offers["listen"] == ["gpt-transcribe", "gpt-4o-transcribe"] and offers["speak"] == ["gpt-4o-mini-tts", "gpt-realtime-2.1-mini", "tts-1"]
     voice.choose("live", "openai", "gpt-live-1.1")  # a name that is typed or picked is kept as it is
     assert voice.pick("live") == ("openai", "gpt-live-1.1")
 
