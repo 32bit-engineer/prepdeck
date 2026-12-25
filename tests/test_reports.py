@@ -32,6 +32,18 @@ def test_the_best_reports_for_the_company_asked_for_come_first_and_only_three():
     assert reports.pick("make it hard") == [] and reports.pick("") == [] and reports.pick("Zomato") == []
 
 
+TOOLS = ("We are a payments company in Pune. " * 8) + "You will use Java, Kafka, {} and PostgreSQL every day. "
+
+
+def test_a_product_or_a_tool_in_a_job_description_is_not_the_company():
+    fill()
+    for text in ("Amazon S3 and Lambda", "a role with Google Cloud", TOOLS.format("Amazon S3"), TOOLS.format("Amazon Web Services"), TOOLS.format("Google Cloud"), TOOLS.format("Amazon or Google tools")):
+        assert reports.pick(text) == [], text
+    for text in ("Amazon", "Amazon SDE 2", "Google style, medium", "Amazon: " + TOOLS.format("Redis"), "Join Google as an engineer. " + TOOLS.format("Amazon S3"), TOOLS.format("Redis") + "Amazon is hiring for this team."):
+        assert reports.pick(text), text
+    assert all("Google" in r["title"] for r in reports.pick("Join Google as an engineer. " + TOOLS.format("Amazon S3")))
+
+
 def test_the_writer_is_told_and_the_candidate_is_shown(monkeypatch):
     fill()
     note, line = reports.note(reports.pick("Google")), reports.sources(reports.pick("Google"))
