@@ -11,6 +11,7 @@ import hashlib
 import http.cookiejar
 import itertools
 import json
+import logging
 import os
 import re
 import time
@@ -269,7 +270,18 @@ def refusal(provider: str, status: int, key: str = "", model: str = "") -> str:
         _refused[_mark(key), model] = time.time()  # the next try goes another way
         return f"Your {who} key is not allowed to use {model}, or that model does not exist. Allow it in your {who} account, or pick another one."
     return {400: f"{who} did not accept the request. Check the model name, and that the API key is right.", 401: f"{who} refused the API key. Check it on the Models page.",
-            429: f"{who} says the key is out of credit or over its rate limit."}.get(status, f"{who} answered with an error ({status}).")
+            429: f"{who} says the key is out of credit or over its rate limit. Check the billing in your {who} account, wait a little, or pick another provider."}.get(status, f"{who} answered with an error ({status}).")
+
+
+def _reason(r) -> str:
+    """The provider's own short codes for a refusal, for the log. Never its message, which can quote part of the key."""
+    try:
+        body = r.json()
+        error = (body[0] if isinstance(body, list) else body)["error"]
+        found = [str(error.get(k) or "") for k in ("status", "type", "code")]
+    except (ValueError, LookupError, TypeError, AttributeError, requests.RequestException):
+        return ""
+    return " ".join(x for x in found if re.fullmatch(r"[A-Za-z_]{1,60}", x))
 
 
 def _send(provider: str, url: str, key: str, model: str = "", **kw):
@@ -280,6 +292,7 @@ def _send(provider: str, url: str, key: str, model: str = "", **kw):
         raise APIError(f"{name(provider)} could not be reached. Check your connection and try again.")
     if r.status_code in (200, 201):
         return r
+    logging.warning("voice: %s answered %s for %s %s", provider, r.status_code, model or "its model", _reason(r))
     raise APIError(refusal(provider, r.status_code, key, model if provider != SERVER else ""))
 
 

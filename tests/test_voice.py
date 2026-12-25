@@ -207,13 +207,13 @@ def test_a_live_session_hides_the_key_and_the_private_notes_rule(net, monkeypatc
 
 
 @pytest.mark.parametrize("status", [401, 403, 404, 429, 500])
-def test_a_providers_error_is_told_without_its_text(net, monkeypatch, status):
+def test_a_providers_error_is_told_and_logged_without_its_text(net, monkeypatch, caplog, status):
     monkeypatch.setenv("OPENAI_API_KEY", "sk-secret")
     voice.choose("speak", "openai", "")
-    net.reply = Reply(status, {"error": {"message": "Incorrect API key provided: sk-sec***ret"}})
+    net.reply = Reply(status, {"error": {"message": "Incorrect API key provided: sk-sec***ret", "type": "some_type", "code": "sk-secret"}})
     with pytest.raises(APIError) as e:
         voice.speak("hello")
-    assert "sk-" not in str(e.value)
+    assert "sk-" not in str(e.value) + caplog.text and f"{status} for gpt-4o-mini-tts some_type" in caplog.text
 
 
 def test_a_service_that_sends_no_sound_is_an_error_not_a_silence(net, monkeypatch):
