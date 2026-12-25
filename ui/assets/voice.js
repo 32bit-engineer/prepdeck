@@ -100,7 +100,7 @@
   };
 
   // ---------- the call ----------
-  let call = null, rejoin = false, met = "", audio = null;  // met: the interview whose introduction was just had
+  let call = null, rejoin = false, met = "", audio = null;  // rejoin: the voice to go on with after the move; met: the interview whose introduction was just had
   const context = () => { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); return audio; };
   const analyser = (stream) => { const a = context().createAnalyser(); a.fftSize = 512; a.smoothingTimeConstant = 0.6; if (stream) context().createMediaStreamSource(stream).connect(a); return a; };
   const samples = new Float32Array(512);
@@ -118,6 +118,7 @@
     document.body.setAttribute("data-typed", ""); document.body.setAttribute("data-script", "");
   };
   async function start(engine, mic, left) {  // left: what a call that failed had not said yet (speaker.left)
+    rejoin = false;
     if (call) return;
     const c = call = { engine, left, turns: [], heard: 0, spoken: 0, began: Date.now(), quiet: Date.now(), stops: [], state: "connecting", said: { user: "", assistant: "" }, at: { user: 0, assistant: 0 }, floor: 0.004, note: "" };
     document.body.dataset.voice = engine;
@@ -888,6 +889,7 @@
   const building = () => !!document.querySelector('#panel_chat [aria-label$=" Assistant"]');  // as in style.css: the interviewer has left, whichever way the round began
   setInterval(async () => {
     if (building()) { rejoin = false; if (call) stop(); }
+    if (location.hash !== "#session") rejoin = false;  // the move failed and the interview was left: another one does not start with a call
     const pick = $("voice_pick"), looks = $("voice_looks");
     if (looks && !looks.firstChild) looks.innerHTML = voiceLook.tiles("page");
     voiceLook.preview();
@@ -899,7 +901,7 @@
     if (val("session_state") !== "active") { if (call) stop(); else drawStage(); return; }
     if (!options) await load();
     if (!val("attempt_ref")) { was = ""; return; }
-    if (rejoin) { const engine = rejoin; rejoin = false; start(engine); }
+    if (rejoin) start(rejoin);
     else if (!call) drawStage();
   }, 300);
   addEventListener("pagehide", () => call && stop());
