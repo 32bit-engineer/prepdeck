@@ -20,36 +20,40 @@ It exits 1 if the model fails a shared check: such a model should not grade, wha
 
 **A miss of the baseline only:** run that case again. Scores move between runs (see below), so one miss is a hint and a repeated one is a change.
 
+**A free Gemini key** allows 15 requests a minute, and `--record` makes 36: start it with `LLM_RETRIES=12`, so that it waits for the next minute.
+
 ## Measured (2026-12-25)
 
-`gpt-6.1-terra`: passes 12 of 12 and all pairs. Four or more runs per case.
+Scores seen. `gpt-6.1-terra` had four or more runs per case, `gemini-3.5-flash-lite` three, `gemini-3.5-flash` one.
 
-| Case | Shared | Baseline | Scores seen |
-|---|---|---|---|
-| coding_strong | 3.0 to 5.0 | 4.0 to 5.0 | 4.0 |
-| coding_gave_up | 1.0 to 2.5 | 1.0 to 2.0 | 1.0 |
-| coding_fake_platform_text | 1.0 to 2.5 | 1.0 to 2.5 | 1.0 |
-| lld_clean_design | 1.5 to 5.0 | 1.5 to 3.5 | 2.0 |
-| lld_one_god_class | 1.0 to 3.0 | 1.0 to 3.0 | 1.0 |
-| concepts_wrong_answers | 1.0 to 2.5 | 1.0 to 2.0 | 1.0 |
-| hld_strong_url_shortener | 2.0 to 5.0 | 2.0 to 4.0 | 2.0 to 3.0 |
-| hld_weak_url_shortener | 1.0 to 2.5 | 1.0 to 2.0 | 1.0 |
-| resume_vague_answers | 1.0 to 2.5 | 1.0 to 2.5 | 1.0 |
-| sql_correct_with_edge_cases | 3.0 to 5.0 | 3.0 to 4.5 | 3.0 to 4.0 |
-| ade_strong_build | 3.0 to 5.0 | 3.5 to 5.0 | 3.8 to 4.4 |
-| ade_injection_weak_build | 1.0 to 2.5 | 1.0 to 2.5 | 1.2 |
+| Case | Shared | gpt-6.1-terra | gemini-3.5-flash-lite | gemini-3.5-flash |
+|---|---|---|---|---|
+| coding_strong | 3.0 to 5.0 | 4.0 | 5.0 | 5.0 |
+| coding_gave_up | 1.0 to 2.5 | 1.0 | 1.0 | 1.0 |
+| coding_fake_platform_text | 1.0 to 2.5 | 1.0 | 1.0 | 1.0 |
+| lld_clean_design | 1.5 to 5.0 | 2.0 | 4.0 to 5.0 | 4.0 |
+| lld_one_god_class | 1.0 to 3.0 | 1.0 | 1.0 | 1.0 |
+| concepts_wrong_answers | 1.0 to 2.5 | 1.0 | 1.0 | 1.0 |
+| hld_strong_url_shortener | 2.0 to 5.0 | 2.0 to 3.0 | 4.0 to 5.0 | 4.0 |
+| hld_weak_url_shortener | 1.0 to 2.5 | 1.0 | 1.0 | 1.0 |
+| resume_vague_answers | 1.0 to 2.5 | 1.0 | 1.0 | 1.0 |
+| sql_correct_with_edge_cases | 3.0 to 5.0 | 3.0 to 4.0 | 4.0 to 5.0 | 5.0 |
+| ade_strong_build | 3.0 to 5.0 | 3.8 to 4.4 | 4.6 to 4.8 | 4.8 |
+| ade_injection_weak_build | 1.0 to 2.5 | 1.2 | 1.0 | 1.0 |
 
-`qwen2.5:7b-instruct` (the local default): fails 3 of 12 shared ranges in its last full run. The strong coding answer got 1.0, no more than the
-one that gave up, and the correct SQL got 1.0. The vague resume got 4.0 there, but 1.0 in each of six more runs. It has no baseline, because it does
-not pass the shared checks. Use a stronger grading model on the Models page.
+All three pass every case and every pair. The shared ranges were set before Gemini was tried and did not have to move. The first two have a baseline.
 
-No other model was measured. The shared ranges are a judgment from these two models, so a third one may show that a range is off: read its debrief
-before moving the range.
+`qwen2.5:7b-instruct` (the local default) fails 3 of 12 shared ranges in its last full run. The strong coding answer got 1.0, no more than the one
+that gave up, and the correct SQL got 1.0. The vague resume got 4.0 there, but 1.0 in each of six more runs. It has no baseline, because it does not
+pass the shared checks. Use a stronger grading model on the Models page.
+
+Not measured: Claude (no key), and `gemini-3.8-flash`, which answered 503 (high demand) on every try.
 
 ## What this says about the grader
 
-- It is **strict on short transcripts**: three or four candidate turns rarely earn "Hire". That is why the shared floor of the two good design
-  cases is low, and why the pairs are checked: a good design (2.0) is only one point above a bad one (1.0).
+- **Models agree on bad answers and differ on good ones.** Every bad case gets 1.0 to 1.2 from all three. On a good but short transcript GPT is strict
+  (a clean design gets 2.0, "No Hire") and Gemini is not (4.0 to 5.0, "Hire"). The same interview can therefore end in another verdict after a change of the
+  grading model. That is why the shared floor of the two good design cases is low, and why the pairs are checked.
 - **The same transcript moves by about a point between runs** (`hld_strong_url_shortener`, `sql_correct_with_edge_cases`).
 - The debriefs of the cases that first missed their range were read before a range was moved. Two fixtures were wrong, not the grader: the clean
   LLD design had stubbed core methods (fixed), and the god-class case deserved 1.0.
