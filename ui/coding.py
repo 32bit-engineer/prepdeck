@@ -1851,7 +1851,8 @@ def get_problem_solving_ui(
                        end_btn: gr.update(interactive=True), next_btn: gr.update(interactive=c.get("planned", 1) > c.get("index", 1)),
                        feedback: text if text == OLD_CHAT else text + "\n\n**Your interview is still open.** Sort out the problem above, then press End the interview to grade it again."}
                 return
-            score, pid = db.get_attempt(c["attempt_id"])["score"], c["problem_id"]
+            whole = db.query("SELECT score FROM interviews WHERE id = ?", c.get("interview_id") or -1)  # of all its problems; the attempt has the one of the last
+            score, pid = (whole or [db.get_attempt(c["attempt_id"])])[0]["score"], c["problem_id"]
             # all of it once more: on a busy computer the pieces arrive together, and Gradio then drops some of the earlier ones
             yield {**closed, session_state: "finished", feedback: text, interview_time: f'<p class="score">{f"{five(score)}<b>{score:g} out of 5</b>" if score else ""}<span>{get_duration_string(c)}</span></p>', msg: gr.update(interactive=False, placeholder="This interview is over."),
                    feedback_next: f'<div class="page page-acts"><a class="primary" href="#interview">New interview</a><a class="secondary" href="/problem/{pid}">Practice this problem</a><a class="quiet" href="#history/{pid}">See it in History</a></div>'}
