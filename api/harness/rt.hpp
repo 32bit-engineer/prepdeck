@@ -214,7 +214,7 @@ inline int run_isolated(function<string()> fn, string& out, int seconds = 3) {
     if (WIFSIGNALED(status)) {
         int sig = WTERMSIG(status);
         if (sig == SIGALRM) return 2;
-        out = sig == SIGSEGV || sig == SIGBUS ? "segmentation fault (a bad pointer, or recursion that never ends)" : sig == SIGABRT ? "aborted (an uncaught exception, a failed assert or a bad free)" : sig == SIGFPE ? "arithmetic error (division by zero?)" : "killed by signal " + to_string(sig);
+        out = sig == SIGKILL ? "used too much memory" : sig == SIGSEGV || sig == SIGBUS ? "segmentation fault (a bad pointer, or recursion that never ends)" : sig == SIGABRT ? "aborted (an uncaught exception, a failed assert or a bad free)" : sig == SIGFPE ? "arithmetic error (division by zero?)" : "killed by signal " + to_string(sig);
         return 3;
     }
     if (data.empty()) { out = "no result"; return 3; }

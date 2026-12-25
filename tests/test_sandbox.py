@@ -266,3 +266,8 @@ def test_no_code_runs_unprotected_unless_the_owner_says_so(monkeypatch):
     assert "no sandbox" in runner.unavailable_exposed()
     monkeypatch.setenv("ALLOW_CODE_RUN", "1")
     assert runner.unavailable_exposed() == ""
+
+
+def test_a_run_the_system_killed_says_why(sandbox):
+    out = runlang.run_tests("class Solution:\n    def f(self):\n        import os, signal\n        os.kill(os.getpid(), signal.SIGKILL)", "f() => 1", "python")
+    assert "too much memory" in out and "no output" not in out

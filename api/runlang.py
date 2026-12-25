@@ -224,7 +224,7 @@ def _run_c(d: str) -> str:
     """The output of the built program, and why it ended when it crashed: nothing else says so."""
     status, out = runner._exec(["./run"], d, RUN_TIMEOUT)
     out = _clean(out)
-    if status < -1:  # -1 is ours: too long, or no runner; the output says which
+    if status < -1 and status != -signal.SIGKILL:  # for a kill, and for -1 (too long, or no runner), the output already says which
         return f"{out}\n\nThe program crashed: {CRASH.get(-status, f'killed by signal {-status}')}".strip()
     return out or "(finished with no output)"
 
