@@ -15,7 +15,7 @@ from typing import Callable, List, Dict, Generator, Optional, Tuple, Any
 from functools import partial
 
 from resources.data import fixed_messages, topic_lists, interview_types
-from utils.ui import Chat, add_candidate_message, add_interviewer_message, fence_code, five, tip, visible_if, box
+from utils.ui import Chat, Prose, add_candidate_message, add_interviewer_message, fence_code, five, tip, visible_if, box
 from api import ade, bank, design, facts, integrity, jobs, langs, memory, reference, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
 from api import agent, coder, debrief, warmup
@@ -1420,7 +1420,7 @@ def get_problem_solving_ui(
             with gr.Column(elem_classes=["off"], elem_id="feedback_box") as feedback_acc:
                 with gr.Accordion("Feedback", open=True):
                     interview_time = gr.HTML()
-                    feedback = gr.Markdown(elem_id=f"feedback", line_breaks=True)
+                    feedback = Prose(elem_id=f"feedback", line_breaks=True)
                     feedback_next = gr.HTML(elem_id="feedback_next")
 
             with gr.Column(elem_classes=["off"], elem_id="post_editor") as post_editor:
@@ -1444,7 +1444,7 @@ def get_problem_solving_ui(
                     with gr.Tabs(elem_id="problem_tabs", overflow_behavior="wrap") as problem_tabset:
                         with gr.Tab("Description", id="description"):
                             problem_meta = gr.HTML(elem_id="problem_meta")
-                            description = gr.Markdown(elem_id=f"problem_description", line_breaks=True)
+                            description = Prose(elem_id=f"problem_description", line_breaks=True)
                             problem_extra = gr.HTML(elem_id="problem_extra")
                             with gr.Row(elem_id="problem_actions") as problem_actions:
                                 save_problem_btn = gr.Button("Save problem", size="sm", elem_id="save_problem_btn", scale=0, min_width=130)

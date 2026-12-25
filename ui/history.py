@@ -17,7 +17,8 @@ from api.jobs import grading_now
 from api.llm import CODE_MARK, NOTES_MARK
 from resources.data import interview_types
 from ui.progress import NAMES
-from utils.ui import empty, visible_if
+from utils.maths import readable
+from utils.ui import Prose, empty, visible_if
 
 
 def when(ts: float) -> str:
@@ -49,7 +50,7 @@ ATTEMPTS_PER_PAGE = 5
 
 
 def md(text: str) -> str:
-    return MD.render(text or "")
+    return MD.render(readable(text or ""))
 
 
 def chat_of(attempt_id) -> list:
@@ -229,7 +230,7 @@ def get_history_ui() -> None:
                 attempts_info = gr.Markdown(elem_id="attempts_page")
                 attempts_next = gr.Button("Next", size="sm", scale=0, min_width=120)
             with gr.Accordion("The problem", open=False):
-                statement = gr.Markdown(line_breaks=True)
+                statement = Prose(line_breaks=True)
                 save_problem = gr.Button("Save problem", size="sm", scale=0, min_width=130)
             problem = gr.Number(value=0, precision=0, show_label=False, container=False, elem_id="history_problem", elem_classes=["offscreen"])
             go = gr.Button(elem_id="history_go", elem_classes=["offscreen"])

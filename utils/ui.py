@@ -4,6 +4,8 @@ import textwrap
 
 import gradio as gr
 
+from utils.maths import readable
+
 
 def box(on=False) -> dict:
     """Show or hide a Column or Group. Gradio 6 ignores visible="hidden" on a Column, and visible=False takes its contents out of the page."""
@@ -41,7 +43,17 @@ class Chat(gr.Chatbot):
 
     def postprocess(self, value):
         sides = [(role, text) for pair in value or [] for role, text in zip(("user", "assistant"), pair) if text is not None]
-        return super().postprocess([{"role": role, "content": text} for role, text in sides])
+        return super().postprocess([{"role": role, "content": readable(text) if role == "assistant" else text} for role, text in sides])
+
+
+class Prose(gr.Markdown):
+    """Markdown a model may have written: its formulas are shown as plain text."""
+
+    def get_block_name(self) -> str:
+        return "markdown"
+
+    def postprocess(self, value):
+        return super().postprocess(readable(value))
 
 
 def add_interviewer_message(message):
