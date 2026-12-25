@@ -5,6 +5,7 @@ import re
 from types import SimpleNamespace as NS
 
 import pytest
+from openai.types.chat import ChatCompletionMessageToolCall
 
 from api import ade, agent, coder, db, debrief, runlang, runner
 from tests.test_ade import SOLUTIONS, Model, about, build, own_db, say  # noqa: F401 (own_db is used by every test)
@@ -39,7 +40,7 @@ class Agent(Model):
         def create(**kw):
             self.asked.append(kw)
             text, calls = self.turns.pop(0) if self.turns else ("Done.", [])
-            return NS(choices=[NS(message=NS(content=text, tool_calls=[NS(id=c.id, function=NS(name=c.name, arguments=json.dumps(c.input))) for c in calls]))])
+            return NS(choices=[NS(message=NS(content=text, tool_calls=[ChatCompletionMessageToolCall.model_validate({"id": c.id, "type": "function", "function": {"name": c.name, "arguments": json.dumps(c.input)}}) for c in calls]))])
 
         llm.client = NS(messages=NS(stream=stream), chat=NS(completions=NS(create=create)))
         return llm

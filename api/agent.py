@@ -86,7 +86,7 @@ def _openai(llm, messages, tools: Tools, max_tokens: int, rounds: int = MAX_ROUN
         if not msg.tool_calls:
             return
         kw["messages"] = kw["messages"] + [{"role": "assistant", "content": msg.content or "", "tool_calls": [
-            {"id": c.id, "type": "function", "function": {"name": c.function.name, "arguments": c.function.arguments}} for c in msg.tool_calls]}]
+            c.model_dump(exclude_none=True) for c in msg.tool_calls]}]  # whole: Gemini puts a thought signature in there and refuses the call without it
         for c in msg.tool_calls:
             try:
                 args = json.loads(c.function.arguments or "{}")
