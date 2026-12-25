@@ -231,6 +231,9 @@ INTERVIEW_NOTE = (
     "say whether the whole solution is correct: ask them to dry-run a case instead. Once CHECKED FACTS or a submission says it is accepted, take it as correct: go on to its complexity or to what is left, "
     "then tell them they can end the interview.]"
 )
+LAST = "tell them they can end the interview"  # in both notes above and below; not true while more problems follow
+MORE_PROBLEMS = (" [This is problem {index} of {planned} in this interview. When it is done, tell them to press \"Next problem\". Never tell them to end the interview here: "
+                 "that ends all of it, and the problems they have not seen count as failed.]")
 PRACTICE_NOTE = (
     MODE_MARK + "practice] This is practice, not an evaluation: you are a patient coach whose job is to help the candidate reach a working solution themselves. "
     "These rules replace the earlier ones about when to help and how long to reply. " + READ_CODE + " " + FACTS_RULE + "Actually help: say specifically what is wrong or missing and where "

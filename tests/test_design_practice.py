@@ -15,7 +15,9 @@ def test_every_design_topic_opens_as_a_problem_once():
         assert questions.topics(kind)
     a = design.open_problem("lld", "Parking Lot")
     assert design.open_problem("lld", "Parking Lot") == a
-    assert db.get_problem(a)["type"] == "lld"
+    assert db.get_problem(a)["type"] == "lld" and db.get_problem(a)["difficulty"] == "Medium"
+    assert design.open_problem("lld", "Parking Lot", "Hard") == a and db.get_problem(a)["difficulty"] == "Hard"
+    assert design.open_problem("lld", "Parking Lot") == a and db.get_problem(a)["difficulty"] == "Hard"  # nothing was asked for: it stays
     with pytest.raises(ValueError):
         design.open_problem("lld", "No Such Topic")
 

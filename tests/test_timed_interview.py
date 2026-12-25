@@ -59,3 +59,26 @@ def test_history_badges_escape_and_colour():
     assert "green" in history.score_badge(4.5) and "red" in history.score_badge(1) and "amber" in history.score_badge(3)
     assert "<script>" not in history.verdict_html("<script>") 
     assert 'class="ok"' in history.verdict_html("Accepted 3/3")
+
+
+def test_the_grader_knows_what_the_limited_assistant_is_for():
+    ctx = {"deadline": time.time() + 60, "minutes": 30}
+    assert "costs nothing" in coding.timing_note({**ctx, "type": "lld"}) and "costs nothing" not in coding.timing_note({**ctx, "type": "coding"})
+
+
+@pytest.mark.parametrize("index, last", [(1, False), (2, True)])
+def test_only_the_last_problem_ends_the_interview(index, last):
+    ctx = {"type": "coding", "mode": "interview", "planned": 2, "index": index, "grill": 50}
+    rules = coding.session_rules(ctx, "Problem", _llm, "java", False)[0]["content"]
+    assert (L.LAST in rules) == last and ("This is problem 1 of 2" in rules) != last
+
+
+def test_an_interview_is_taken_up_again_while_the_model_is_down(monkeypatch):
+    monkeypatch.setattr(coding.models, "has_ai", lambda: True)
+    def down(*a):
+        raise coding.APIError("The model does not answer.")
+    monkeypatch.setattr(coding, "connect", down)
+    ctx = {"type": "coding", "topic": "x", "difficulty": "Easy", "mode": "interview", "model": "m", "chat_model": "m", "problem_id": db.add_problem("coding", "x", "Easy", "## P", "", "m")}
+    assert list(coding.generate_problem({**ctx, "resume": 1}, "", None, router))[-1][0] == "## P"
+    with pytest.raises(coding.gr.Error):
+        list(coding.generate_problem(ctx, "", None, router))

@@ -1,7 +1,7 @@
 // One question before anything that cannot be taken back. window.ask({ title, text, yes, danger }) resolves to true or false.
 // Buttons in ASK are asked about when a person presses them; a script pressing one (the clock running out) is not.
 (() => {
-  let box = null;
+  let box = null, opened = 0;
   window.ask = ({ title, text, yes, no = "Cancel", danger = false }) => new Promise((done) => {
     if (!box) {
       box = document.createElement("dialog");
@@ -9,6 +9,8 @@
       box.setAttribute("aria-labelledby", "ask_title");
       box.innerHTML = '<h3 id="ask_title"></h3><p></p><form method="dialog"><button value="" autofocus></button><button value="yes"></button></form>';
       box.addEventListener("click", (e) => { if (e.target === box) box.close(""); });
+      // the second click of a double click lands on the question it opened, and would answer it unread
+      box.addEventListener("click", (e) => { if (Date.now() - opened < 400) { e.stopImmediatePropagation(); e.preventDefault(); } }, true);
       document.body.appendChild(box);
     }
     const [n, y] = box.querySelectorAll("button");
@@ -19,6 +21,7 @@
     box.returnValue = "";
     box.onclose = () => done(box.returnValue === "yes");
     box.showModal();
+    opened = Date.now();
   });
   // press a button for the person who just said yes: busy.js and the guards take it as their own click
   window.press = (b) => { window.sure = b; b.click(); window.sure = null; };
@@ -45,6 +48,7 @@
   };
   window.addEventListener("click", async (e) => {  // on window, so it comes before every other listener
     const b = e.target.closest?.("button, a[data-guard]"), q = b && (ASK[b.id] || ofData(b));
+    if (e.detail > 1 && b?.closest("#accept_btn, #decline_btn")) { e.stopImmediatePropagation(); e.preventDefault(); return; }  // a double click answers one proposal, not the next one too
     if (!q || !e.isTrusted || b.disabled || (b.tagName === "A" && (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey))) return;
     e.stopImmediatePropagation();
     e.preventDefault();

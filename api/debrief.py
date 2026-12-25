@@ -140,7 +140,7 @@ def evidence(ctx) -> Tuple[str, Dict[str, Any]]:
     about, had = ctx.get("ade") or ade.brief(*[None] * 7), rounds(ctx["interview_id"])
     happened = {name: lines(a) for name, a in had.items()}
     spoke = lambda name: any(line["who"] == "candidate" and line["kind"] == "said" for line in happened.get(name, []))
-    found: Dict[str, Any] = {"base": None, "works": None, "feature": 1, "agent": ade.with_agent(ctx), "asked": spoke("build"), "touched": False, "warmup": spoke("warmup"), "habits": "", "skills": [],
+    found: Dict[str, Any] = {"base": None, "works": None, "feature": 1, "agent": ade.with_agent(ctx), "asked": spoke("build"), "touched": False, "warmup": spoke("warmup"), "review": spoke("review"), "habits": "", "skills": [],
                              "lines": {line["id"]: {**line, "round": name} for name, rows in happened.items() for line in rows}}
     plan, marks = (warmup.plan_of(had["warmup"]["id"]), warmup.marks(had["warmup"]["id"])) if "warmup" in had else ([], {})
     if marks:  # a model that does not keep track of it says nothing about what was left out

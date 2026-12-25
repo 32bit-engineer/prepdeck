@@ -16,10 +16,10 @@ from functools import partial
 
 from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import Chat, Prose, add_candidate_message, add_interviewer_message, fence_code, five, tip, visible_if, box
-from api import ade, bank, design, facts, integrity, jobs, langs, memory, reference, runlang, db, lists, models, runner, saved
+from api import ade, bank, design, facts, integrity, jobs, keys, langs, memory, reference, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
 from api import agent, coder, debrief, warmup
-from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, CUT_MARK, with_teaching, with_voice
+from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, LAST, MODE_MARK, MORE_PROBLEMS, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, CUT_MARK, with_teaching, with_voice
 from api.jobs import being_graded
 from api.models import Router
 from utils.errors import APIError
@@ -400,7 +400,7 @@ def generate_problem(ctx, requirements, resume_file, router: Router):
     known = stored_statement(ctx)
     yield known, gr.update()
     try:
-        if not known or (models.has_ai() and ctx.get("mode") != "practice" and ade.round_of(ctx) not in ("build", "review")):  # an interview that has begun goes on without a model if it has to; a stored problem opens for practice without waiting for any model
+        if not known or (models.has_ai() and not ctx.get("resume") and ctx.get("mode") != "practice" and ade.round_of(ctx) not in ("build", "review")):  # an interview that has begun goes on without a model if it has to; a stored problem opens for practice without waiting for any model
             connect(ctx, router)
         for text in problem_text(ctx, requirements, resume_file, router):
             yield text, gr.update()
@@ -506,6 +506,8 @@ def session_rules(ctx, description, llm, lang: str, limited) -> list:
         rules[0] = {**rules[0], "content": rules[0]["content"] + known}
     if (slug := bank.slug_of(ctx)) and (found := bank.get(slug)) and (guide := reference.note(mode, json.loads(found["tags"] or "[]"), limited)):
         rules[0] = {**rules[0], "content": rules[0]["content"] + guide}
+    if mode == "interview" and not limited and rules and ctx.get("planned", 1) > ctx.get("index", 1):
+        rules[0] = {**rules[0], "content": rules[0]["content"].replace(LAST, 'tell them to press "Next problem"') + MORE_PROBLEMS.format(**ctx)}
     return rules
 
 
@@ -808,9 +810,17 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
             save_chat(ctx, chat_history, reply=True)
 
 
+SIM_GRADING = (" In a timed low-level design problem the candidate sat next to a limited assistant instead of an interviewer. It is there to explain the problem and the language, "
+               "so a question about syntax or a library costs nothing. Judge the design and the code.")
+
+
 def timing_note(ctx) -> str:
     if not ctx.get("deadline"):
         return ""
+    return _timing(ctx) + (SIM_GRADING if ctx.get("type") == "lld" else "")
+
+
+def _timing(ctx) -> str:
     used = (ctx.get("ended", time.time()) - ctx["deadline"]) / 60 + ctx["minutes"]
     if used >= ctx["minutes"]:
         return f"\n\nThis was a timed interview of {ctx['minutes']} minutes and the candidate ran out of time. Grade what was finished; unfinished work is a failure."
@@ -829,7 +839,7 @@ def resume_for(path) -> str:
     """The resume text; says so on screen when it was too long and the end was left out."""
     text = load_resume_text(path)
     if CUT_MARK in text:
-        gr.Warning("Your resume is longer than the limit, so the interviewer only read the first part. Shorten it, or set RESUME_MAX_CHARS higher.", duration=8)
+        gr.Warning("Your resume is longer than the limit, so the interviewer only read the first part. Shorten it" + (", or set RESUME_MAX_CHARS higher in .env." if keys.self_host() else "."), duration=8)
     return text
 
 
@@ -983,7 +993,7 @@ def grade_interview(description, code, chat_history, ctx, router: Router):
     group, ai_round = ctx.get("planned", 1) > 1, ctx["type"] == "ade" and ctx.get("interview_id")
     if ai_round:
         sections, found = debrief.evidence(ctx)
-        graded = found["warmup"] or found["asked"] or found["touched"]
+        graded = found["warmup"] or found["asked"] or found["touched"] or found["review"]
     elif group:
         sections, attempted, types, results = interview_sections(ctx, code, chat_history)
         graded = True
@@ -1401,7 +1411,8 @@ def get_problem_solving_ui(
                     with gr.Accordion("Your resume (PDF, MD or TXT)", open=False, elem_id="iv_resume"):
                         resume_file = gr.File(label="Resume file", show_label=False, file_types=[".pdf", ".md", ".txt"], type="filepath")
                     with gr.Accordion("More options: notes, timed simulation", open=False, elem_id="iv_more"):
-                        requirements = gr.Textbox(label="Notes for the interviewer", placeholder="Extra requirements, a target company, or paste a job description.", lines=4, elem_id="requirements")
+                        requirements = gr.Textbox(label="Notes for the interviewer", placeholder="Extra requirements, a target company, or paste a job description.", lines=4, elem_id="requirements",
+                                                  info="Used when a problem is written for you. Coding, Low-level design and System design use ready problems, unless you tick \"Surprise me with a problem never seen before\".")
                         timed = gr.Checkbox(label="Timed simulation", value=False, elem_id="timed", container=False, info="One clock for every problem. Time up means it is graded.")
                         with gr.Row(equal_height=True, elem_id="timer_row"):
                             minutes = gr.Slider(5, 180, value=45, step=5, label="Minutes", visible="hidden", elem_id="minutes", min_width=240)
