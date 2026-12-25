@@ -36,7 +36,8 @@
     }
     // The code never gets narrower than its toolbar, whatever was dragged or saved on a wider screen.
     const w = ide.clientWidth, least = w < 1100 ? 200 : 240, middle = 360, text = w > 920 && w < 1100 ? 356 : least;  // 356: the four tabs of the problem side by side
-    let c1 = Math.max(text, (state.c1 * w) / 100), c2 = Math.max(least, (state.c2 * w) / 100);
+    const first = ide.querySelector(".handed-in") ? Math.max(state.c1, 48) : state.c1;  // a review is about the changes in the first column, not about notes
+    let c1 = Math.max(text, (first * w) / 100), c2 = Math.max(least, (state.c2 * w) / 100);
     const over = c1 + c2 + 12 + middle - w;
     if (over > 0 && w) { const a = c1 - text, d = c2 - least; if (a + d) { c1 -= (over * a) / (a + d); c2 -= (over * d) / (a + d); } }
     for (const [k, v] of [["--c1", c1 + "px"], ["--c2", c2 + "px"], ["--r1", state.r1 + "%"]]) if (w && ide.style.getPropertyValue(k) !== v) ide.style.setProperty(k, v);

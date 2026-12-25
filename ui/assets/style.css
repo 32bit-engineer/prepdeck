@@ -282,12 +282,9 @@ details.extra > :not(summary) { margin: 0 0.75rem 0.75rem !important; }
 #chat > .wrapper, #chat .bubble-wrap { height: 100% !important; max-height: none !important; }
 #chat .bubble-wrap { overflow-y: auto !important; }
 #chat .message { line-height: 1.55; font-size: 0.8125rem; }
-#panel_chat#panel_chat #msg textarea { border-style: solid !important; border-width: 1px 1px 0 !important; border-color: var(--field-line) !important; border-radius: 8px 8px 0 0 !important; resize: none !important; min-height: 4.5rem; max-height: 40vh !important; overflow-y: auto !important; }
-/* the field and its buttons are one box: the field is its top, the bar its foot */
-#panel_chat#panel_chat #chat_bar { justify-content: space-between !important; gap: 0.5rem !important; flex-wrap: nowrap !important; margin-top: calc(-1 * var(--chat-gap, 0.5rem)) !important; padding: 0 0.5rem 0.5rem !important; border-style: solid !important; border-width: 0 1px 1px !important; border-color: var(--field-line) !important; border-radius: 0 0 8px 8px !important; background: var(--surface) !important; }
-#chat_bar button { flex: none !important; min-width: fit-content !important; padding: 0 0.75rem !important; white-space: nowrap; }
+#panel_chat#panel_chat #msg textarea { border: 1px solid var(--field-line) !important; resize: none !important; min-height: 4.5rem; max-height: 40vh !important; overflow-y: auto !important; }
+#panel_chat#panel_chat #chat_bar { padding: 0 !important; gap: 0.5rem !important; flex-wrap: nowrap !important; } #chat_bar #send_btn { margin-left: auto !important; }  /* on the right, also when it is alone */
 #chat_bar #clear_chat { border: 0 !important; background: transparent !important; box-shadow: none !important; color: var(--muted) !important; } #chat_bar #clear_chat:not(:disabled):hover { background: var(--hover) !important; color: var(--text) !important; }
-#panel_chat#panel_chat:has(#msg textarea:focus) #chat_bar { border-color: var(--accent) !important; }
 #end_btn { flex: 0 0 auto !important; width: auto !important; min-width: 0 !important; height: 2rem; padding: 0 1rem !important; white-space: nowrap; }
 /* A wide code line must scroll inside its bubble. Gradio sizes a right-aligned message to its content, so without a cap the bubble
    grows past the chat panel and the left of the code is clipped with nothing to scroll. */
@@ -1200,7 +1197,7 @@ body[data-practice] #panel_chat #chat .bot-row::before { content: "Teacher" !imp
 #chat .bot-row:first-child .prose, #chat .bot-row:first-child .prose p { font-size: 0.8125rem !important; color: var(--muted) !important; }
 #chat .bot-row:first-child:not(:last-child) { padding-bottom: 1rem !important; border-bottom: 1px solid var(--line) !important; }
 #iv_resume .label-wrap { text-align: left; } #iv_resume .label-wrap > span:first-child { flex: 1; text-align: left; }
-#run_bar button { flex: none !important; width: auto !important; font-size: 0.8125rem !important; min-height: 0 !important; height: 2rem !important; white-space: nowrap; padding: 0 0.875rem !important; }
+#run_bar button, #chat_bar button { flex: none !important; width: auto !important; font-size: 0.8125rem !important; min-height: 0 !important; height: 2rem !important; white-space: nowrap; padding: 0 0.875rem !important; }
 #code_bar .block, #lang_select { border: 0 !important; background: transparent !important; }
 #chat .message-row { background: transparent !important; padding: 0 !important; }
 #panel_chat #msg, #panel_chat .form:has(#msg) { border: 0 !important; background: transparent !important; padding: 0 !important; }
@@ -1564,7 +1561,7 @@ dialog.ask form { display: flex; justify-content: flex-end; flex-wrap: wrap; gap
 @media (max-width: 900px) { #interview_type_select .wrap { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; } #interview_type_select label:has(input[value="ade"]) { grid-column: 1 / -1; } }
 @media (max-width: 640px) { #interview_type_select label { height: 3.5rem !important; } #iv_summary { white-space: normal; font: var(--t-small); } }
 .gradio-container #interview_type_select label { --t: var(--muted); } .gradio-container #interview_type_select label.selected { --t: var(--accent); } html[data-guest] #restore_tests { display: none !important; }
-#panel_chat#panel_chat #msg textarea:focus { outline: none !important; border-color: var(--accent) !important; box-shadow: none !important; }  /* the whole box shows the focus */
+#panel_chat#panel_chat #msg textarea:focus-visible { outline-offset: -2px !important; }  /* inside the field: gradio's block cuts off what is outside it */
 .gradio-container #feedback_next .page-acts { flex-wrap: wrap; }
 
 /* ---- History: a logbook, or one problem in its place ---- */
@@ -1638,7 +1635,8 @@ body[data-view=session] #session_bar button:not(.icon-btn) { flex: none !importa
 #cases_foot { align-items: center !important; justify-content: flex-start; gap: 0.25rem !important; padding: 0 !important; } #cases_foot#cases_foot button { height: 2rem !important; min-height: 0 !important; padding: 0 0.75rem !important; border: 0; background: none !important; box-shadow: none !important; color: var(--muted) !important; font: var(--t-small) !important; white-space: nowrap; cursor: pointer; border-radius: var(--r-btn); } #cases_foot#cases_foot button:hover { background: var(--surface-3) !important; color: var(--text) !important; } #cases_foot > * { flex: none !important; width: auto !important; min-width: 0 !important; padding: 0 !important; }
 #drawio { position: relative; background: var(--surface); border-radius: var(--r-in); } #drawio:not([data-ready]) iframe { visibility: hidden; }
 #drawio .draw-note { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0.75rem; padding: 1.5rem; margin: 0; text-align: center; color: var(--muted); font: var(--t-body); }
-:is(#feedback, .attempt-body) table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; } .gradio-container :is(#feedback, .attempt-body) :is(table, thead, tbody, tr) { border: 0 !important; } .gradio-container :is(#feedback, .attempt-body) :is(th, td) { padding: 0.5rem 0.75rem !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; text-align: left; } .gradio-container :is(#feedback, .attempt-body) hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
+:is(#feedback, .attempt-body) table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; } :is(#feedback, .attempt-body) :is(th, td):nth-child(2) { min-width: 4.5rem; } :is(#feedback, .attempt-body) :is(th, td):first-child { min-width: 6.25rem; }  /* no breaks inside "4/5" or a word */
+ .gradio-container :is(#feedback, .attempt-body) :is(table, thead, tbody, tr) { border: 0 !important; } .gradio-container :is(#feedback, .attempt-body) :is(th, td) { padding: 0.5rem 0.75rem !important; border: 0 !important; border-bottom: 1px solid var(--line) !important; text-align: left; } .gradio-container :is(#feedback, .attempt-body) hr { border: 0; border-top: 1px solid var(--line); margin: 1rem 0; }
 /* the review: a card of its own between the bar and the panels */
 #feedback_box { margin-bottom: 0.5rem; } #feedback_box > .block { padding: 1rem 1.25rem !important; border: 1px solid var(--line) !important; border-radius: var(--r-card) !important; background: var(--surface-2) !important; }
 #feedback_box button.label-wrap { margin-bottom: 0; } #feedback_box button.label-wrap > span:first-child { font: var(--t-h2); } .gradio-container #feedback :is(h1, h2, h3) { margin: 1rem 0 0.25rem; font: var(--t-h2) !important; } #feedback_box .block .block { padding: 0 !important; } #feedback { max-width: 90ch; }
@@ -1659,7 +1657,7 @@ body[data-over] :is(#next_btn, #end_btn):not([data-busy]) { display: none !impor
   #ide#ide[data-show=code]:not([data-noconsole]) > #panel_console { display: flex !important; flex: none !important; padding: 0.5rem 0.75rem !important; } #ide[data-show=code] > #panel_console > :not(#run_bar) { display: none !important; }
   #ide .gutter, #ide > :not(#panel_chat) .panel-head { display: none !important; } #ide > #panel_chat .panel-head :is(.expand, i) { display: none; }
   #ide > :not(#panel_chat) > .block:has(.panel-head) { display: none !important; } #ide > #panel_problem, #ide > #panel_console { padding-top: 0 !important; } #ide > #panel_console { padding-top: 0.75rem !important; } #ide .tab-wrapper { top: 0; } #ide #problem_tabs { margin-top: 0; }
-  #ide#ide > #panel_code { padding-top: 0.5rem !important; } #run_bar { flex-wrap: nowrap !important; } #run_bar button { flex: 1 1 0 !important; min-width: 0 !important; height: 2.5rem !important; } #ide[data-show=code] #compile_btn { display: none; }
+  #ide#ide > #panel_code { padding-top: 0.5rem !important; } #run_bar { flex-wrap: nowrap !important; } #run_bar button { flex: 1 1 0 !important; min-width: 0 !important; height: 2.5rem !important; } #chat_bar button { height: 2.75rem !important; } #ide[data-show=code] #compile_btn { display: none; }
 }
 @media (max-width: 640px) {  /* the files above the code, which needs the whole width; the list says which is open, so no tabs */
   #ide_shell { flex-direction: column; } #ide_shell #ide_files { width: auto; max-height: 8rem; border-right: 0; border-bottom: 1px solid var(--line); } #ide_shell #ide_files { max-width: none; } #ide_shell :is(#ide_tabbar, #ide_size) { display: none !important; } #ide_shell #ide_main { min-height: 0; }
@@ -2046,7 +2044,18 @@ html[data-phone] #grill_level { margin-left: 0; max-width: 100%; } html[data-pho
 #panel_chat:has([aria-label$=" Assistant"]) #chat .bot-row::before { content: "Assistant"; }
 #panel_chat:has([aria-label$=" Assistant"]) #voice_host_block { display: none !important; }
 #full_btn[hidden], html[data-phone] #full_btn { display: none !important; }  /* a phone has no room for it beside the clock */
-html[data-phone] .gradio-container #next_btn.to-build { padding: 0 0.5rem !important; }
+html[data-phone] .gradio-container #next_btn:is(.to-build, .to-review) { padding: 0 0.5rem !important; }
 #conduct_note { position: fixed; left: 50%; bottom: 1.5rem; z-index: 60; max-width: min(30rem, calc(100vw - 2rem)); box-sizing: border-box; transform: translateX(-50%); padding: 0.75rem 1rem; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface-2); color: var(--text); font: var(--t-small); } #conduct_note:empty { display: none; }
 #chat .bot-row:first-child .message + .message .prose.prose, #chat .bot-row:first-child .message + .message .prose.prose p { font-size: 0.875rem !important; color: var(--text) !important; }  /* what the interviewer says first, under how the chat works */
 @media (min-width: 1500px) { #feedback:has(table) { max-width: none; columns: 2; column-gap: 3rem; } #feedback :is(table, ol, li) { break-inside: avoid; } #feedback :is(h1, h2, h3) { break-after: avoid; } }
+/* the coding agent: what it did, and the change it proposes, between the chat and the message box */
+#panel_chat #agent_box { flex: 0 1 auto; min-height: 0; max-height: 55%; overflow: hidden; } #agent_box .did { margin: 0 !important; font: var(--t-small); color: var(--muted); }
+.change { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.5rem; padding: 0.625rem 0.75rem; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface-2); }
+.change header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 0.75rem; } .change header b { font: 600 0.8125rem/1.25rem var(--mono); overflow-wrap: anywhere; } .change header span { font: var(--t-tiny); color: var(--muted); }
+.change p { margin: 0 !important; font: var(--t-small); color: var(--text); }
+.changed-lines { max-height: min(38vh, 20rem); overflow: auto; padding: 0.375rem 0; border: 1px solid var(--line); border-radius: var(--r-in); background: var(--surface); font: 400 0.75rem/1.25rem var(--mono); }
+.handed-in { display: flex; flex-direction: column; gap: 0.375rem; margin-top: 1rem; } .handed-in :is(h3, h4, p) { margin: 0 !important; } .handed-in h4 { margin-top: 0.5rem !important; font: 600 0.8125rem/1.25rem var(--mono); overflow-wrap: anywhere; } .handed-in .changed-lines { max-height: none; }
+.changed-lines:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.changed-lines > span { display: block; width: max-content; min-width: 100%; box-sizing: border-box; padding: 0 0.75rem 0 0.25rem; white-space: pre; color: var(--text); } .changed-lines i { display: inline-block; width: 1.25rem; text-align: center; font-style: normal; color: var(--muted); user-select: none; }
+.changed-lines .add { background: rgb(var(--green-tint) / .16); } .changed-lines .del { background: rgb(var(--red-tint) / .16); } .changed-lines .add i { color: var(--ok-text); } .changed-lines .del i { color: var(--bad-text); } .changed-lines .gap { color: var(--muted); padding-left: 1.5rem; }
+#change_bar { flex: none !important; gap: 0.5rem !important; }

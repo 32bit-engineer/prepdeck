@@ -102,6 +102,7 @@ REVIEW_TOOL = ("Reads all of the candidate's current code or design, runs their 
 GREET = {
     "interview": "Greet the candidate now in one sentence as their interviewer for this session, then ask them to take a moment with the problem and tell you in their own words what it asks for. Then stop and listen.",
     "ade": "Introduce yourself now in one short sentence as their AI interviewer for a few minutes of talk about their work, then ask them to introduce themselves. Then stop and listen.",
+    "review": "Say in one short sentence that you are back and have read their changes, then ask them to walk you through what they built and what they decided. Then stop and listen.",
     "practice": "Greet the learner now in one sentence as their teacher for this problem, and ask what they have understood or tried so far. Then stop and listen.",
     "sleep": "The candidate is working quietly. Say nothing now and do not greet them again. When they speak, answer what they say and carry on from where the conversation stopped.",
     "nudge": "The candidate has been silent and has not typed for a while. Check in now with one short, courteous sentence, then wait.",

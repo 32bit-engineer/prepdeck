@@ -60,7 +60,9 @@ fixed_messages = {
     "start_practice": "Read the problem and give it a try. Ask the AI teacher how to approach it, why a choice works, or what goes wrong with another. Your code in the editor is sent with each message.",
     "start_ade": "Talk or type. Answer in your own words, one question at a time. When you are both done, press Go to the build round.",
     "intro_ade": "Hi, and thanks for coming. I am the AI interviewer for the first part. We will talk for a few minutes about your work and the ideas behind it, then you build something small without me. To start: who are you, and what have you worked on lately?",
-    "start_build": "The interviewer has left. I am a limited assistant: I explain syntax, APIs and error messages, and tell you where things are in the code. I do not design or write the feature, and I can be wrong, so check what I say.",
+    "start_build": "The interviewer has left and comes back for the review. I am a limited assistant: I explain syntax, APIs and error messages, and tell you where things are in the code. I do not design or write the feature, and I can be wrong, so check what I say.",
+    "start_review": "I am back, and I have your changes in front of me. We have a few minutes. To start: what did you build, and which decision along the way was the hardest?",
+    "start_build_agent": "The interviewer has left and comes back for the review. I am your coding agent. I can read your files, run the checks and propose changes, and nothing changes until you accept it. I can be wrong, so read what I propose. What should I do first?",
     "end": "Interview over. Your scored debrief is coming up.",
     "error": "An error occurred. Please try again.",
 }

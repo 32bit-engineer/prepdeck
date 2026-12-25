@@ -46,10 +46,10 @@ An interview is a group of one or more attempts. Both have a status in [db.py](.
 
 | Event | Today | Gap |
 |---|---|---|
-| Page reload | Code and chat come from the server. The interview reopens, or a banner offers it | A reload during grading lost the grade. [FIXED]: grading goes on in the background, and is not started twice |
+| Page reload | Code and chat come from the server. The interview reopens, or a banner offers it | A reload during grading lost the grade. [FIXED]: grading goes on in the background, is not started twice, and is taken up again after a restart ([jobs.py](../api/jobs.py)) |
 | Second tab, same browser | The first tab closes the problem and says so ([routing.js](../ui/assets/routing.js)) | A stale tab could overwrite a newer chat. [FIXED] |
 | Second browser or device | Practice refuses the older page's code | In an interview the last code write wins. Give it the same check (S) |
-| Server restart or crash | Saved code and chat survive. The browser puts back unsaved typing ([draft.js](../ui/assets/draft.js)) | A grade, reply or download in progress is lost |
+| Server restart or crash | Saved code and chat survive. The browser puts back unsaved typing ([draft.js](../ui/assets/draft.js)) | A reply or download in progress is lost. A grade is written after the restart, within about a minute |
 | Model fails on "Next problem" | The previous problem stays open, so nothing is lost | It used to be closed first. [FIXED] |
 | Model fails at the start | An error is shown | An empty "active" interview stayed behind. [FIXED] |
 | Idle interview | Marked expired the next time a page checks | There is no scheduler. Fine for users, but counts can be out of date |
@@ -81,6 +81,7 @@ There is one shared database, one database per user and one per guest. All are S
 | `problems`, `attempts`, `interviews` | Keep | This is the product: history, scores, progress | Life of the account |
 | Feedback and scores | Keep | Small, and the most valuable thing here | Life of the account |
 | `messages` | Keep, trim | Useful for review, but grows with every interview. The whole chat is rewritten each turn | Full text 12 months, then feedback only |
+| `attempt_events` | Keep | What was said, run, proposed and accepted in a Build with AI interview, line by line, for the grade. At most 2,000 lines an attempt | Life of the account |
 | `submissions`, judged | Keep | Drives solved counts, streaks and rank | Life of the account |
 | `submissions`, no verdict | Keep, trim | A full copy of the code each time it changes between messages. No limit | Last 5 per attempt, once graded |
 | `attempts.drafts` and `code` | Keep | Needed to reopen a problem | Latest only, as now |
@@ -103,6 +104,7 @@ There is one shared database, one database per user and one per guest. All are S
 | `profile_views` | Keep, trim | One row per visitor per day, forever | 90 days, then a daily count |
 | `feed_items`, `feed_seen`, `feed_pages` | Keep, trim | Cache, already limited to 2,000 items a kind ([feed.py](../api/feed.py)) | As now |
 | `bank_solutions`, `problem_bank.db` | Keep, no backup for the bank | The bank can be rebuilt | As now |
+| `grading_jobs` | Keep short | Grades still to be written: whose, which interview, and the last error. The row goes once the grade is there | As now |
 | `llm_usage` | **Do not store** | Nothing uses it since the daily limit was removed | Drop the table |
 | `refresh_tokens.used` | **Do not store** | Unused column | Drop, or use it when tokens are replaced on use |
 
@@ -145,7 +147,7 @@ A search of the code, docs and deploy scripts found **no backup of any kind**. T
 | Model switches | | Two tabs changing "turned off" models could lose one change. [FIXED] | |
 | Links between tables | Declared | I found nothing that turns enforcement on, so orphan rows are possible | M |
 | Migrations | New tables and columns are added on first open | No version number, no way back, and a file only changes when its owner returns | M |
-| Background jobs | Threads in the app | A restart loses them, a grade being written included: press End again. A saved post is now fetched again when opened | M |
+| Background jobs | Threads in the app. Grades are also a row in the shared database, so they survive a restart and are tried three times | Other jobs are lost in a restart. A saved post is fetched again when opened | S |
 | Model calls | Limits on time, retries and parallel calls (6 by default) | One slow provider can use all 6 slots for everyone. Add a limit per user | S |
 | Code runs | Isolated container, no network, read-only, limits on memory and processes ([docker-compose.yml](../docker-compose.yml)) | One run at a time for the whole site by default. Raise it on a bigger server | S |
 | Abuse limits | Sign-in, sign-up, codes, 40 code runs a minute, guest allowlist | Held in memory, so a restart clears them. I found no general limit on chat, uploads or saved pages | M |
@@ -163,7 +165,6 @@ These break if you run a second copy of the app. The [deployment guide](deployme
 - One-time tickets for live voice ([relay.py](../api/relay.py))
 - Code-run limits ([runner.py](../api/runner.py)) and model-call slots ([llm.py](../api/llm.py))
 - Saved-post downloads and the feed refresh lock
-- Which interviews are being graded ([coding.py](../ui/coding.py))
 
 A restart only costs a short interruption. A second copy would give wrong limits and failed voice calls.
 
@@ -257,7 +258,7 @@ With users bringing their own keys, your costs are the server, storage and email
 | Account deletion and data export | M |
 | Change password and email, sign out everywhere, longer sign-in | M |
 | Numbered migrations that update every user file at deploy | M |
-| A jobs table for saved posts, grading and daily clean-up, so work survives a restart | M |
+| A saved job, as grading has, for saved posts and daily clean-up | S |
 | Retention rules from section 3, storage limit per user | M |
 | Lasting audit record | S |
 | Limits on chat, uploads and saved pages | S |

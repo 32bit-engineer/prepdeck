@@ -1,4 +1,4 @@
-"""The Build with AI interview: the codebases, the two rounds and the wall between them, the limited assistant, and the debrief."""
+"""The Build with AI interview: the codebases, the warmup and the build round with the wall between them, the limited assistant, and the grade. The review and what a grade rests on: test_debrief.py."""
 
 import json
 import re
@@ -9,7 +9,7 @@ from pathlib import Path
 import gradio as gr
 import pytest
 
-from api import ade, db, integrity, runlang, runner
+from api import ade, db, integrity, llm, runlang, runner
 from api.llm import ADE_BUILD, ADE_WARMUP, SIM_MARK, LLMManager, PromptManager, reminder_for
 from resources.prompts import prompts
 from ui import coding, history
@@ -201,8 +201,8 @@ def test_without_a_runner_there_is_no_mark(monkeypatch):
 def test_the_profile_is_checked_and_cut():
     said = ade.brief("x" * 500, "Emperor", "cobol", "a\nb", "y" * 9000, "z" * 90000, "yes")
     assert (len(said["role"]), said["level"], said["lang"], said["focus"]) == (80, "Mid-level", "python", "a b")
-    assert len(said["background"]) == 1500 and len(said["resume"]) == 6000 and said["more_time"] is True
-    assert ade.minutes(said, True) == round(ade.BUILD * 1.5)
+    assert len(said["background"]) == 1500 and len(said["resume"]) == llm.resume_limit() and said["more_time"] is True
+    assert ade.minutes(said, "build") == round(ade.BUILD * 1.5)
 
 
 def test_the_warmup_knows_the_person_with_and_without_a_resume():
@@ -219,7 +219,7 @@ def test_the_page_escapes_the_role():
     assert "<img" not in history.md(text) and "href" not in history.md(text)
 
 
-# ---- the two rounds
+# ---- the warmup and the build round
 
 def test_the_warmup_ends_for_good():
     r = Model()
@@ -234,8 +234,6 @@ def test_the_warmup_ends_for_good():
     with pytest.raises(gr.Error):  # a second press, or another tab
         open_session(after, r)
     assert db.query("SELECT COUNT(*) AS n FROM attempts")[0]["n"] == 2
-    with pytest.raises(gr.Error):
-        coding.prepare_next(second, [], "", "", "", r)
 
 
 def test_the_build_round_has_its_own_clock_on_the_server():
@@ -255,7 +253,7 @@ def test_a_reload_comes_back_to_the_same_round(building):
     again, chat, code, _ = open_session(back, r)
     assert ade.building(again) == building and again["mode"] == "interview" and again["deadline"] == ctx["deadline"]
     assert (SIM_MARK in chat[0]["content"]) == building and ("Zephyr" in chat[0]["content"]) != building
-    assert again["minutes"] == ade.minutes(about(), building) and again["lang"] == ctx["lang"]
+    assert again["minutes"] == ade.minutes(about(), "build" if building else "warmup") and again["lang"] == ctx["lang"]
     assert runner.has_files(code) == building
 
 
@@ -273,6 +271,17 @@ def test_the_build_round_opens_when_the_model_is_down():
     assert [t for t, _ in coding.generate_problem(after, "", None, r)][-1].startswith("## ")
     second, chat, code, previous = open_session(after, r)
     assert say("what does sorted do?", second, chat, code, previous, r) == "down"
+
+
+def test_the_coding_agent_is_hidden_until_it_is_switched_on(monkeypatch):
+    """Off is the default, on the server too: a request or a saved form that asks for the agent gets the limited assistant."""
+    monkeypatch.delenv("CODING_AGENT", raising=False)
+    first, (ctx, *_) = build(Model(), agent=True)
+    text = lambda c: db.get_problem(c["problem_id"])["statement"]
+    assert not ade.with_agent(ctx) and not coding.with_coder(ctx) and ctx["chat_model"] == coding.models.assigned("lld_sim")
+    assert "limited assistant" in text(first) and ade.LIMITED in text(ctx)
+    monkeypatch.setenv("CODING_AGENT", "true")
+    assert about(agent=True)["agent"] and not about()["agent"] and not about(agent="agent")["agent"]
 
 
 def test_without_a_model_it_is_practice_on_a_codebase(monkeypatch):
@@ -331,6 +340,21 @@ def test_most_pieces_of_a_real_solution_are_held_back(key):
     assert len(leaked) <= len(pieces) * 0.25, leaked
 
 
+@pytest.mark.parametrize("key", BASES)
+def test_the_feature_cannot_be_had_in_slices_over_a_round(key):
+    """A model that was talked into it hands out the reference solution a line or a few at a time. The lines that make it this feature never come through."""
+    base = ade.bases()[key]
+    new = ade.code_lines("```\n" + "\n".join(p.read_text() for p in (SOLUTIONS / key).iterdir()) + "\n```", base["starter"])
+    for size in (1, 2, 4, 8):
+        before, out = [], 0
+        for i in range(0, len(new), size):
+            reply = "```\n" + "\n".join(new[i:i + size]) + "\n```"
+            if ade.guard(reply, base, base["starter"], before) == reply:
+                before.append({"role": "assistant", "content": reply})
+                out += len(new[i:i + size])
+        assert out <= len(new) * 0.65, (size, before)
+
+
 def test_the_words_of_a_project_are_its_own():
     names = {key: ade.own_names(base["starter"]) for key, base in ade.bases().items()}
     assert {"WARN_LEVELS", "monthly_limit", "Customer"} <= names["quota_alerts"] and {"PAGE_SIZE", "newestFirst"} <= names["feed_paging"] and {"paidCents", "PaymentGateway"} <= names["partial_refunds"]
@@ -384,7 +408,8 @@ def test_messages_to_the_assistant_are_bounded():
 
 
 def test_reminders_fit_the_round():
-    assert "ONE question" in reminder_for(prompts["ade_interviewer_prompt"])
+    assert "their work" not in reminder_for(prompts["ade_interviewer_prompt"]) and "ONE question" in reminder_for(prompts["ade_interviewer_prompt"])
+    assert "how they checked it" in reminder_for(prompts["ade_review_prompt"])
 
 
 # ---- the debrief
@@ -410,7 +435,7 @@ def test_the_whole_interview_with_a_computed_result():
     assert [row["score"] for row in rows] == [3.8, 3.8] and {row["status"] for row in rows} == {"finished"}
     assert "left the interview window once" in out
     asked = r.sent[-1][-1]["content"]
-    assert "I built a billing service." in asked and "WORKS: " in asked and base["rubric"][0] in asked and "They pressed Run 1 time" in asked
+    assert "I built a billing service." in asked and "WORKS: " in asked and base["rubric"][0] in asked and "Candidate ran the checks: " in asked
     assert "30 second" not in asked and "Session notes" not in asked  # the grader is not told
     assert db.parse_dimensions(rows[1]["feedback"])["Finished feature"] == 5
 

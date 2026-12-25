@@ -9,7 +9,7 @@ import urllib.request
 from types import SimpleNamespace
 from typing import Dict, List, Tuple
 
-from api import db, keys, netguard, users
+from api import agent, db, keys, netguard, users
 from api.llm import LLMManager, PromptManager
 from resources.prompts import prompts
 from utils.config import reach_host
@@ -257,6 +257,10 @@ class Router:
     def maybe(self, spec: str) -> LLMManager:
         """get(), except that a user without a key gets the offline stand-in instead of an error."""
         return self.get(spec) if has_ai() else Offline()
+
+    def has_tools(self, spec: str) -> bool:
+        """Whether this model comes from a provider whose models work well with tools."""
+        return (self.default.provider if spec == ENV_DEFAULT else spec.partition(":")[0]) in agent.PROVIDERS
 
     def get(self, spec: str, retest: bool = False) -> LLMManager:
         """The model behind this spec. retest: ask it something now, even if it answered before."""
