@@ -140,7 +140,7 @@ def open_warmup(about: Dict[str, Any]) -> int:
     plain = lambda text: re.sub(r"([\\`*_\[\]<>#|])", r"\\\1", text)  # typed by the candidate, shown as markdown
     build, review = minutes(about, "build"), minutes(about, "review")
     statement = (f"## Build with AI: {plain(about['role'])}\n\n{about['level']}, {LANGS[about['lang']]}\n\n"
-                 f"### 1. Warmup, up to {minutes(about, 'warmup')} minutes\n\nIntroduce yourself, then answer questions about your work and the things your role should know. Talk or type.\n\n"
+                 f"### 1. Warmup, up to {minutes(about, 'warmup')} minutes\n\nAnswer questions about your work and the things your role should know. Talk or type.\n\n"
                  f"### 2. Build, up to {build} minutes\n\nPress **Go to the build round** when the interviewer says so, or earlier if you like. The interviewer leaves. "
                  f"You get a small codebase, a short ticket and a {'coding agent that works for you' if about.get('agent') else 'limited assistant'}.\n\n"
                  f"### 3. Review, up to {review} minutes\n\nThe interviewer comes back and asks about what you built and how you checked it.\n\n"

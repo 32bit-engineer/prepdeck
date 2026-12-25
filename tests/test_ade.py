@@ -214,6 +214,12 @@ def test_the_warmup_knows_the_person_with_and_without_a_resume():
     assert "RESUME: none given" in warmup(Model())[1][0]["content"]
 
 
+def test_the_plan_does_not_ask_for_an_introduction_again():
+    """It is on screen after the introduction round, which already asked for that."""
+    text = db.get_problem(ade.open_warmup(about()))["statement"]
+    assert "ntroduce yourself" not in text and "questions about your work and the things your role should know" in text
+
+
 def test_the_page_escapes_the_role():
     text = db.get_problem(ade.open_warmup(about(role='<img src=x onerror=alert(1)> [a](javascript:1)')))["statement"]
     assert "<img" not in history.md(text) and "href" not in history.md(text)
