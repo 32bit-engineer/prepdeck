@@ -4,6 +4,7 @@ import html
 import re
 
 from api import articles, bank, db, models, search
+from api.llm import growing
 from ui.history import highlight, md, verdict_html, when
 from utils.errors import APIError
 
@@ -100,7 +101,9 @@ def solutions(ctx, lang: str, router, starter: str = "", judge=None):
     for attempt in range(1, ATTEMPTS + 1):
         yield _note("Writing the solutions..." if attempt == 1 else f"The optimal solution failed the tests. Trying again ({attempt} of {ATTEMPTS})...")
         try:
-            body = "".join(router.get(models.grader_for(ctx["model"])).get_text(messages, stream=True, max_tokens=3000))
+            body = ""
+            for body in growing(router.get(models.grader_for(ctx["model"])), messages, stream=True, max_tokens=3000):
+                pass
         except Exception as e:  # any provider failure: say so, and keep nothing half-written
             yield _note(f"Could not write the solutions: {e if isinstance(e, APIError) else type(e).__name__}. Press the button to try again.")
             return

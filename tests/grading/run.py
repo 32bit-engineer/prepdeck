@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from api.db import parse_score
-from api.llm import CODE_MARK, LLMManager
+from api.llm import CODE_MARK, LLMManager, growing
 from resources.prompts import prompts
 from utils.config import Config
 
@@ -74,7 +74,7 @@ def grade(llm: LLMManager, case: dict) -> str:
     if case["type"] == "ade":
         return grade_ade(llm, case)
     messages = llm.end_interview_prepare_messages(case["problem"], history(case), case["type"], case["code"])
-    return "".join(llm.get_text(messages, max_tokens=llm.max_tokens_feedback))
+    return [*growing(llm, messages, max_tokens=llm.max_tokens_feedback)][-1]
 
 
 def misordered(scores: dict) -> list:

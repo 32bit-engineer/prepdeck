@@ -5,6 +5,7 @@ import html
 import gradio as gr
 
 from api import db, models
+from api.llm import growing
 from api.models import Router
 from utils.errors import APIError
 from utils.ui import FAILED
@@ -73,11 +74,8 @@ def coach(router: Router):
         {"role": "system", "content": "You are a blunt interview coach for an SDE-2 candidate. From their recent graded mock interviews, give: 1) the 3 mistakes that repeat most, with evidence, 2) a concrete 7-day practice plan, 3) one habit to change in how they interview. Be specific and brief. Do not give solutions to the problems. No emojis. Markdown."},
         {"role": "user", "content": notes},
     ]
-    text = ""
     try:
-        for chunk in router.get(models.assigned("coding")).get_text(messages, max_tokens=900):
-            text += chunk
-            yield text
+        yield from growing(router.get(models.assigned("coding")), messages, max_tokens=900)
     except APIError as err:
         yield f"Could not get coaching: {err}"
 

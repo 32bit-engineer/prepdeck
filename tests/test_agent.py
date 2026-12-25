@@ -85,7 +85,7 @@ def test_a_failing_tool_is_reported_to_the_model_not_raised():
 def completion(content="", calls=()):
     msg = NS(content=content, tool_calls=[ChatCompletionMessageToolCall.model_validate(
         {"id": i, "type": "function", "function": {"name": n, "arguments": json.dumps(a)}, "extra_content": {"google": {"thought_signature": "s-" + i}}}) for i, n, a in calls] or None)
-    return NS(choices=[NS(message=msg)])
+    return NS(choices=[NS(message=msg, finish_reason="tool_calls" if calls else "stop")])
 
 
 def test_openai_style_loop():

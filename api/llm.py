@@ -64,6 +64,18 @@ REFUSED = {
 }
 
 
+class BrokeOff(APIError):
+    """A reply that began well and stopped before its end."""
+
+    def __init__(self):
+        super().__init__("The model's answer broke off. Try again.")
+
+
+TRIES = 3  # for a reply that breaks off: Gemini did so in 3 of 26 debriefs, all within a minute
+# finish reasons of a reply that was stopped from outside: a filter, a fault (OpenRouter), no capacity (DeepSeek)
+STOPPED = ("content_filter", "error", "insufficient_system_resource")
+
+
 def bounded(make):
     """Run a model call (make() returns a generator of text) inside the shared limits: wait a little for a free slot, give the slot
     back however the call ends (done, failed, or the browser went away mid-answer), stop it after LLM_MAX_SECONDS, and turn every
@@ -84,10 +96,24 @@ def bounded(make):
         code = getattr(e, "status_code", None)
         logging.error("model call failed (%s): %s", code, type(e).__name__)  # not the provider's text: it can quote part of the key
         if code is None:
-            raise APIError("The model could not be reached. Check your connection and try again." if "Connect" in type(e).__name__ else "The model's answer broke off. Try again.")
+            raise APIError("The model could not be reached. Check your connection and try again.") if "Connect" in type(e).__name__ else BrokeOff()
         raise APIError(REFUSED.get(code, f"The model's provider answered with an error ({code}). Try again in a moment, or pick another model on the Models page."), code)
     finally:
         LLM_SLOTS.release()
+
+
+def growing(llm, messages: List[Dict[str, str]], **limits) -> Generator[str, None, None]:
+    """The whole reply so far, longer each time. One that breaks off is asked for again and starts over, so keep only the latest."""
+    for left in reversed(range(TRIES)):
+        text = ""
+        try:
+            for piece in llm.get_text(messages, **limits):
+                text += piece
+                yield text
+            return
+        except BrokeOff:
+            if not left:
+                raise
 
 
 THINK_RE = re.compile(r"<think>.*?</think>\s*", re.S)
@@ -458,6 +484,8 @@ class LLMManager:
     - Gemini OpenAI-compat: reasoning_effort "none" is not supported; "minimal"/"low" is the lowest.
     """
 
+    says_end = True  # this provider says how each reply ended
+
     def __init__(self, config: Any, prompts: Dict[str, str]):
         self.config = config
         self.test_timeout = None  # set only while the start-up connection test runs
@@ -470,6 +498,7 @@ class LLMManager:
         self.sessions_dir = os.getenv("SESSIONS_DIR", os.path.join(os.path.dirname(os.path.dirname(__file__)), "sessions"))
         self.model = config.llm.name or ""
         self.provider = self._detect_provider(self.llm_type, config.llm.url or "", self.model)
+        self.says_end = self.provider != "openai_compat"  # somebody's own server may leave it out; ended() finds out
         self.effort = self._resolve_effort()
         self.send_temperature = self._resolve_send_temperature()
         logging.info(f"LLM provider={self.provider} model={self.model} effort={self.effort or '-'} temperature={'on' if self.send_temperature else 'off'}")
@@ -554,10 +583,10 @@ class LLMManager:
         if self.provider in ("openai", "ollama", "deepseek", "gemini", "openrouter"):
             if self.effort:
                 return self.effort not in ("none", "off", "disabled")
-            # nothing sent -> provider default; assume reasoning for OpenAI reasoning models / DeepSeek
+            # nothing sent -> provider default; assume reasoning for OpenAI reasoning models / DeepSeek / Gemini, whose thinking counts against the cap
             if self.provider == "openai":
                 return bool(re.match(r"(gpt-[56]|o\d)", self.model.lower()))
-            return self.provider == "deepseek"
+            return self.provider in ("deepseek", "gemini")
         return False
 
     def reasoning_budget(self) -> int:
@@ -604,18 +633,32 @@ class LLMManager:
         options = getattr(self.client, "with_options", None)
         return options(timeout=_timeout(self.test_timeout or LLM_WHOLE_REPLY_TIMEOUT, self.llm_type == "ANTHROPIC_API")) if options else self.client
 
+    def ended(self, reason: Optional[str]) -> None:
+        """Every streamed reply is over at some point, and this is the provider's reason for it. A reply that stopped early raises nothing by itself:
+        without this check the piece that came would be shown, and a debrief graded, as if it were whole."""
+        if reason and not reason.startswith(STOPPED):
+            self.says_end = True
+            if reason in ("length", "max_tokens"):  # kept: a second try would run into the same limit
+                logging.warning("a reply of %s reached its length limit and was cut there", self.model)
+        elif reason or self.says_end:
+            logging.error("a reply of %s broke off (finish reason: %s)", self.model, reason)
+            raise BrokeOff()
+
     def _get_text_openai(self, messages, stream, max_tokens):
         kw = self.build_openai_kwargs(messages, max_tokens)
         if not stream:
             r = self._patient().chat.completions.create(**kw)
             msg = r.choices[0].message
+            if r.choices[0].finish_reason:  # all of it is here, so a missing reason means nothing
+                self.ended(r.choices[0].finish_reason)
             text = strip_think(msg.content or "").strip()
             if not text and getattr(msg, "reasoning", None):
                 logging.warning("Empty reply but reasoning present: the cap was likely spent on thinking")
             yield text
         else:
-            f = ThinkFilter()
+            f, reason = ThinkFilter(), None
             for chunk in self.client.chat.completions.create(stream=True, **kw):
+                reason = chunk.choices and chunk.choices[0].finish_reason or reason
                 if chunk.choices and chunk.choices[0].delta.content:
                     piece = f.feed(chunk.choices[0].delta.content)
                     if piece:
@@ -623,6 +666,7 @@ class LLMManager:
             rest = f.flush()
             if rest:
                 yield rest
+            self.ended(reason)
 
     def build_anthropic_kwargs(self, messages, max_tokens: int) -> Dict[str, Any]:
         system, msgs = self._prepare_anthropic_messages(messages)
@@ -657,6 +701,7 @@ class LLMManager:
         else:
             with self.client.messages.stream(**kw) as s:
                 yield from s.text_stream
+                self.ended(s.get_final_message().stop_reason)
 
     @staticmethod
     def _prepare_anthropic_messages(messages) -> Tuple[Optional[str], List[Dict[str, str]]]:
@@ -768,8 +813,7 @@ class LLMManager:
     def get_problem(self, requirements, difficulty, topic, interview_type, resume_file=None) -> Generator[str, None, None]:
         messages = self.get_problem_prepare_messages(requirements, difficulty, topic, interview_type, resume_file)
         problem = ""
-        for text in self.get_text(messages, max_tokens=self.max_tokens_problem):
-            problem += text
+        for problem in growing(self, messages, max_tokens=self.max_tokens_problem):
             yield problem
         if problem and interview_type != "resume" and (drew := reports.sources(reports.pick(requirements))):
             yield problem + drew  # what it was written with in mind, under the problem
@@ -835,8 +879,7 @@ class LLMManager:
             return
         messages = self.end_interview_prepare_messages(problem_description, chat_history, interview_type, code)
         feedback = ""
-        for text in self.get_text(messages, max_tokens=self.max_tokens_feedback):
-            feedback += text
+        for feedback in growing(self, messages, max_tokens=self.max_tokens_feedback):
             yield feedback
         self._save_session(problem_description, chat_history, interview_type, feedback)
 
@@ -848,18 +891,14 @@ class LLMManager:
             {"role": "user", "content": f"PROBLEM:\n{problem_description}\n{verdicts}\nCHAT WITH THE COACH:\n{transcript or '(no messages)'}\n\n"
                                         f"CANDIDATE'S CURRENT CODE/NOTES:\n{clip_code(code) if code.strip() else '(nothing written)'}\n\nWrite the review now."},
         ]
-        review = ""
-        for text in self.get_text(messages, max_tokens=self.max_tokens_feedback):
-            review += text
-            yield review
+        yield from growing(self, messages, max_tokens=self.max_tokens_feedback)
 
     def grade_interview(self, sections: str, interview_type: str, count: int) -> Generator[str, None, None]:
         """One verdict for a multi-problem interview. sections holds every problem with its transcript, judge results and final code."""
         system = self.prompt_manager.get_system_prompt(f"{interview_type}_grading_feedback_prompt") + GROUP_RULES.format(n=count)
         messages = [{"role": "system", "content": system}, {"role": "user", "content": f"{sections}\n\nGrade it now."}]
         feedback = ""
-        for text in self.get_text(messages, max_tokens=self.max_tokens_feedback):
-            feedback += text
+        for feedback in growing(self, messages, max_tokens=self.max_tokens_feedback):
             yield feedback
         self._save_session(f"{count}-problem interview", [], interview_type, feedback)
 

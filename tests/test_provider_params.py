@@ -41,16 +41,19 @@ def make(monkeypatch, llm_type, url, model):
 
 
 def openai_result(text="ok"):
-    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text, reasoning=None))])
+    return SimpleNamespace(choices=[SimpleNamespace(message=SimpleNamespace(content=text, reasoning=None), finish_reason="stop")])
 
 
 def openai_stream(parts):
-    return [SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=p))]) for p in parts]
+    return [SimpleNamespace(choices=[SimpleNamespace(delta=SimpleNamespace(content=p), finish_reason=end)]) for p, end in [*((p, None) for p in parts), (None, "stop")]]
 
 
 class FakeStreamCtx:
     def __init__(self, parts):
         self.text_stream = iter(parts)
+
+    def get_final_message(self):
+        return SimpleNamespace(stop_reason="end_turn")
 
     def __enter__(self):
         return self
@@ -173,10 +176,10 @@ def test_deepseek_thinking_high(monkeypatch):
     assert kw["reasoning_effort"] == "high" and "temperature" not in kw and kw["max_tokens"] == 400 + 4096
 
 
-def test_gemini_default_untouched_and_none_maps_to_minimal(monkeypatch):
+def test_gemini_gets_room_to_think_and_none_maps_to_minimal(monkeypatch):
     m = make(monkeypatch, "OPENAI_API", "https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-3.5-flash-lite")
     kw, _ = run_openai(m)
-    assert "reasoning_effort" not in kw and kw["max_tokens"] == 400
+    assert "reasoning_effort" not in kw and kw["max_tokens"] == 400 + 2048  # its thinking counts against the cap: with 400 a chat reply was cut
     monkeypatch.setenv("LLM_REASONING_EFFORT", "none")
     m = make(monkeypatch, "OPENAI_API", "https://generativelanguage.googleapis.com/v1beta/openai/", "gemini-3.5-flash-lite")
     kw, _ = run_openai(m)

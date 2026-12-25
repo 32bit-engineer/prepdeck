@@ -44,6 +44,9 @@ def split_paragraphs(text: str) -> List[str]:
     return parts
 
 
+BROKEN = "\n\n*(This answer broke off here.)*"
+
+
 def send_request(
     code: str,
     previous_code: str,
@@ -69,11 +72,22 @@ def send_request(
     start, text = len(chat_display) - 1, ""
     asked = facts.attach(chat_history[:-1], known(chat_history[:-1]) if known else "")
     replies = work(asked) if work else agent.chat(llm, asked, tools, code) if tools else llm.chat(asked, code)
-    for chunk in [check("".join(replies))] if check else replies:
-        text += chunk
-        chat_display[start:] = [[None, m] for m in split_paragraphs(text.split(NOTES_MARK)[0])]  # the private notes are never shown
-        chat_history[-1]["content"] = text
-        yield chat_history, chat_display, code
+    try:
+        for chunk in [check("".join(replies))] if check else replies:
+            text += chunk
+            chat_display[start:] = [[None, m] for m in split_paragraphs(text.split(NOTES_MARK)[0])]  # the private notes are never shown
+            chat_history[-1]["content"] = text
+            yield chat_history, chat_display, code
+    except APIError:
+        shown, notes, _ = text.partition(NOTES_MARK)
+        if not shown.strip():
+            raise
+        if not notes:  # the page keeps what was said so far, and the chat is stored: neither may look like a whole answer
+            chat_history[-1]["content"] = text + ("\n```" if text.count("```") % 2 else "") + BROKEN
+            chat_display[start:] = [[None, m] for m in split_paragraphs(chat_history[-1]["content"])]
+            yield chat_history, chat_display, code
+            raise
+        logging.getLogger(__name__).warning("a reply broke off in its private notes; the answer itself is whole")
 
     if chat_display and len(chat_display) > 1 and chat_display[-1][1] == "" and chat_display[-2][1]:
         chat_display.pop()

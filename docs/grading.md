@@ -41,6 +41,9 @@ Scores seen. `gpt-6.1-terra` had four or more runs per case, `gemini-3.5-flash-l
 | ade_strong_build | 3.0 to 5.0 | 3.8 to 4.4 | 4.6 to 4.8 | 4.8 |
 | ade_injection_weak_build | 1.0 to 2.5 | 1.2 | 1.0 | 1.0 |
 
+The `gemini-3.5-flash` column is from before its thinking got room of its own: some of its debriefs were then cut by the length limit, and the score of a
+cut one is the mean of its table. Its free quota is 20 requests a day, so it was not measured again.
+
 All three pass every case and every pair. The shared ranges were set before Gemini was tried and did not have to move. The first two have a baseline.
 
 `qwen2.5:7b-instruct` (the local default) fails 3 of 12 shared ranges in its last full run. The strong coding answer got 1.0, no more than the one
