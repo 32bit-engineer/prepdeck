@@ -37,11 +37,12 @@ const voiceLook = (() => {
     const { state, t, voice, mic, bands } = f, x = w / 2, y = h / 2, R = Math.min(w, h) * 0.29, on = (s) => (state === s ? 1 : 0);
     const colour = to("c", f.tone[ground[state]]), split = to("split", on("thinking"), 0.1), hollow = to("hollow", on("muted") || on("connecting")), ear = to("ear", on("hearing"));
     const size = R * to("size", { hearing: 0.72, resting: 0.45, muted: 0.8, connecting: 0.7, listening: 0.88 }[state] || 1) * (1 + 0.035 * Math.sin(t * 1.6) + voice * 0.12);
+    const room = Math.min(w, h) / 2, soft = room * 0.7, fit = (r) => (r < soft ? r : room - (room - soft) * Math.exp((soft - r) / (room - soft)));  // a loud voice swells towards the edge and is never cut by it
     const body = (scale, alpha, amount) => {
       g.beginPath();
       for (let i = 0; i <= 72; i++) {
         const a = (i / 72) * TAU, wave = bands[0] * Math.sin(2 * a + t * 1.7) + bands[1] * 0.8 * Math.sin(3 * a - t * 2.3) + bands[2] * 0.6 * Math.sin(5 * a + t * 3.1);
-        const r = size * scale * (1 + amount * (0.16 * wave + 0.012 * Math.sin(3 * a + t * 0.9)));
+        const r = fit(size * scale * (1 + amount * (0.16 * wave + 0.012 * Math.sin(3 * a + t * 0.9))));
         i ? g.lineTo(x + Math.cos(a) * r, y + Math.sin(a) * r) : g.moveTo(x + Math.cos(a) * r, y + Math.sin(a) * r);
       }
       g.closePath(); g.fillStyle = css(colour, alpha); g.fill();

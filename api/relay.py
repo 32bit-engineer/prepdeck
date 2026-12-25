@@ -113,7 +113,7 @@ class Gemini:
             "generationConfig": {"responseModalities": ["AUDIO"], "speechConfig": {"voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice.VOICES["gemini"]}}}},
             "systemInstruction": {"parts": [{"text": self.t["rules"]}]},
             "tools": [{"functionDeclarations": [{"name": "review_work", "description": voice.REVIEW_TOOL}]}],
-            "realtimeInputConfig": {"automaticActivityDetection": {"endOfSpeechSensitivity": "END_SENSITIVITY_LOW", "silenceDurationMs": voice.PATIENCE}},
+            "realtimeInputConfig": {"automaticActivityDetection": {"endOfSpeechSensitivity": "END_SENSITIVITY_LOW", "silenceDurationMs": voice.THINKING}},
             "inputAudioTranscription": {}, "outputAudioTranscription": {},
             # Every turn is billed for all the audio still remembered (25 tokens a second), so without a limit a long call costs several times more.
             # The rules always stay; of the talk, the last 5 minutes or more.

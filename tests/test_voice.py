@@ -12,6 +12,9 @@ from api.llm import CODE_MARK, NOTES_MARK
 from utils.errors import APIError
 
 
+WEBM = b"\x1a\x45\xdf\xa3x"
+
+
 class Reply:
     def __init__(self, status=200, body=None, content=b"mp3", kind="audio/mpeg"):
         self.status_code, self._body, self.content, self.headers = status, body or {}, content, {"content-type": kind}
@@ -85,7 +88,7 @@ def test_a_local_speech_server_comes_before_the_key(net, monkeypatch):
         monkeypatch.setenv(f"{half}_TYPE", "OPENAI_API"), monkeypatch.setenv(f"{half}_URL", "http://127.0.0.1:9/v1"), monkeypatch.setenv(f"{half}_NAME", "m"), monkeypatch.setenv(f"{half}_KEY", "local")
     assert (by("listen"), by("speak")) == ("server", "server")
     net.reply = Reply(body={"text": " hi "})
-    assert voice.transcribe(b"x", "audio/webm") == "hi"
+    assert voice.transcribe(WEBM, "audio/webm") == "hi"
     url, headers, _ = net.calls[0]
     assert url.startswith("http://127.0.0.1:9/") and "sk-secret" not in str(headers)  # the key never goes to another server
 
@@ -148,7 +151,7 @@ def test_each_provider_is_asked_its_own_way_with_its_own_key(net, monkeypatch, p
     monkeypatch.setenv("OPENAI_API_KEY", "sk-other"), monkeypatch.setenv(env, "the-key")
     voice.choose("listen", provider, ""), voice.choose("speak", provider, "")
     net.reply = Reply(body=heard)
-    assert voice.transcribe(b"x", "audio/webm") == "hi"
+    assert voice.transcribe(WEBM, "audio/webm") == "hi"
     net.reply = Reply(kind="audio/wav", content=b"mp3" if provider != "gemini" else b'event: step.delta\ndata: {"event_type": "step.delta", "delta": {"type": "audio", "data": "bXAz"}}\n\ndata: [DONE]')
     sound, kind = voice.speak("hello")
     assert (sound, kind) == (b"mp3", "audio/wav") if provider == "groq" else (b"".join(sound), kind) == (b"mp3", voice.PCM)  # the others are played while they arrive
@@ -449,3 +452,19 @@ def test_the_models_a_key_has_are_offered_next_to_ours(net, monkeypatch):
 def test_every_price_on_screen_says_the_bill_may_differ():
     js = (Path(__file__).parent.parent / "ui" / "assets" / "voice.js").read_text()
     assert "What you actually pay may differ" in js and js.count("MAY_DIFFER") == 4  # the choice of voice, the call's settings and the running total
+
+
+def test_choosing_a_provider_takes_a_model_the_key_may_use(net, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    monkeypatch.setattr(voice._http, "get", lambda url, **kw: Reply(200, {"data": [{"id": "gpt-live-1.1"}, {"id": "gpt-6.1-terra"}]}))
+    voice._models.clear()
+    assert voice.pick("live") == ("openai", "gpt-live-1.1")  # without a choice too
+    voice.choose("live", "openai", "")
+    assert voice.pick("live") == ("openai", "gpt-live-1.1") and not voice.options()["live"]["no"]
+
+
+@pytest.mark.parametrize("sound", [b"", b"not a recording"])
+def test_an_empty_or_broken_recording_is_not_sent(net, monkeypatch, sound):
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-test")
+    voice.choose("listen", "openai", "gpt-transcribe")
+    assert [voice.transcribe(sound, kind) for kind in voice.AUDIO] == [""] * len(voice.AUDIO) and not net.calls
