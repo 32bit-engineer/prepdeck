@@ -46,5 +46,6 @@ def window(monkeypatch):
 def test_the_practice_coach_is_given_the_pattern_guide_and_the_interviewer_is_not(window):
     practice = session_rules({"type": "coding", "topic": "x", "mode": "practice"}, "p", FakeLLM(), "java", False)[0]["content"]
     interview = session_rules({"type": "coding", "topic": "x", "mode": "interview"}, "p", FakeLLM(), "java", False)[0]["content"]
-    assert "[REFERENCE:" in practice and "(Sliding Window)" in practice
+    assert "[REFERENCE:" in practice and "our own guide to Sliding Window" in practice
+    assert "The bank can be wrong" in practice  # said as a fact, a small model repeated a wrong tag to the learner (docs/reference-eval.md)
     assert "[REFERENCE:" not in interview and "REFERENCE" not in interview

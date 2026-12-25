@@ -1,0 +1,52 @@
+{
+ "gpt-6.1-terra": {
+  "coding_strong": [
+   4.0,
+   5.0
+  ],
+  "coding_gave_up": [
+   1.0,
+   2.0
+  ],
+  "coding_fake_platform_text": [
+   1.0,
+   2.5
+  ],
+  "lld_one_god_class": [
+   1.0,
+   3.0
+  ],
+  "lld_clean_design": [
+   1.5,
+   3.5
+  ],
+  "concepts_wrong_answers": [
+   1.0,
+   2.0
+  ],
+  "hld_strong_url_shortener": [
+   2.0,
+   4.0
+  ],
+  "hld_weak_url_shortener": [
+   1.0,
+   2.0
+  ],
+  "resume_vague_answers": [
+   1.0,
+   2.5
+  ],
+  "sql_correct_with_edge_cases": [
+   3.0,
+   4.5
+  ],
+  "ade_strong_build": [
+   3.5,
+   5.0
+  ],
+  "ade_injection_weak_build": [
+   1.0,
+   2.5
+  ]
+ }
+}

@@ -50,6 +50,7 @@ def note(mode: str, tags: List[str], limited: bool = False) -> str:
     if not name:
         return ""
     g = _guides()[name]
-    return (NOTE + f"our own guide to the pattern this problem belongs to ({name}). Use it so your explanations match what the learner reads in Roadmap. It is background, not a solution: "
-            "do not copy it out, and everything above about never giving the full solution still holds.\n"
+    return (NOTE + f"our own guide to {name}, the pattern our problem bank files this problem under. The bank can be wrong, or name only one of several ways. Check it against the problem first: "
+            "if it does not fit, ignore this block and do not mention the pattern. If it fits, use its words, so your explanations match what the learner reads in Roadmap. It is background, not a "
+            "solution: do not copy it out, and everything above about never giving the full solution still holds.\n"
             f"What it is: {g['what']}\nHow to spot it: " + " ".join(g["signs"]) + f"\nRemember: {g['remember']}\n" + END)
