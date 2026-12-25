@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from api import db, langs, models, runlang, runner
-from api.llm import CODE_MARK, NOTES_MARK, unforge
+from api.llm import CODE_MARK, NOTES_MARK, resume_limit, unforge
 from resources.prompts import prompts
 
 HERE = Path(__file__).resolve().parent.parent / "resources" / "ade"
@@ -23,7 +23,7 @@ MINUTES = {"warmup": 12, "build": 45, "review": 5}  # the rounds, in this order
 WARMUP, BUILD, REVIEW = MINUTES.values()
 LEVELS = {"Junior": "Easy", "Mid-level": "Medium", "Senior": "Hard", "Staff or above": "Hard"}
 LANGS = {"python": "Python", "java": "Java", "javascript": "JavaScript"}
-LIMITS = {"role": 80, "focus": 200, "background": 1500, "resume": 6000}
+LIMITS = {"role": 80, "focus": 200, "background": 1500}
 WARMUP_TOPIC, REVIEW_TOPIC = "Warmup", "Review"
 
 
@@ -126,7 +126,7 @@ def brief(role, level, lang, focus, background, resume, more_time, agent=False) 
     """What the candidate says about themselves, checked and cut to size."""
     return {"role": _one_line(role)[:LIMITS["role"]] or "Software Engineer", "level": level if level in LEVELS else "Mid-level", "lang": lang if lang in LANGS else "python",
             "focus": _one_line(focus)[:LIMITS["focus"]], "background": str(background or "").strip()[:LIMITS["background"]],
-            "resume": str(resume or "").strip()[:LIMITS["resume"]], "more_time": bool(more_time), "agent": agent is True}
+            "resume": str(resume or "").strip()[:resume_limit()], "more_time": bool(more_time), "agent": agent is True}
 
 
 def open_warmup(about: Dict[str, Any]) -> int:

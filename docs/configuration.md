@@ -65,7 +65,7 @@ Reasoning models spend output tokens before they answer, and those tokens cost m
 | `MAX_TOKENS_CHAT`, `MAX_TOKENS_PROBLEM`, `MAX_TOKENS_FEEDBACK` | 400, 600, 2000 | Output caps (a reasoning budget is added on top when reasoning is on). |
 | `MEMO_MAX_CHARS` | 1500 | Size of the memo of older turns. |
 | `CODE_LIMIT_CHARS` | 24000 | The most of the candidate's code sent with a message. Longer code is cut in the middle, and the model is told. |
-| `RESUME_MAX_CHARS` | 6000 | Resume text is cut to this and sent once per session. |
+| `RESUME_MAX_CHARS` | 6000 on this machine, 12000 for an API model | Resume text is cut to this, between paragraphs, with a note in the prompt and a warning on screen. |
 | `SKIP_LLM_TEST` | 0 | `1` skips the tiny health check at startup. |
 | `DEMO_WORD_LIMIT` | off | For example `60` forces very short replies. |
 

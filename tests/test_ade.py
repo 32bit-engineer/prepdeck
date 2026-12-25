@@ -9,7 +9,7 @@ from pathlib import Path
 import gradio as gr
 import pytest
 
-from api import ade, db, integrity, runlang, runner
+from api import ade, db, integrity, llm, runlang, runner
 from api.llm import ADE_BUILD, ADE_WARMUP, SIM_MARK, LLMManager, PromptManager, reminder_for
 from resources.prompts import prompts
 from ui import coding, history
@@ -201,7 +201,7 @@ def test_without_a_runner_there_is_no_mark(monkeypatch):
 def test_the_profile_is_checked_and_cut():
     said = ade.brief("x" * 500, "Emperor", "cobol", "a\nb", "y" * 9000, "z" * 90000, "yes")
     assert (len(said["role"]), said["level"], said["lang"], said["focus"]) == (80, "Mid-level", "python", "a b")
-    assert len(said["background"]) == 1500 and len(said["resume"]) == 6000 and said["more_time"] is True
+    assert len(said["background"]) == 1500 and len(said["resume"]) == llm.resume_limit() and said["more_time"] is True
     assert ade.minutes(said, "build") == round(ade.BUILD * 1.5)
 
 

@@ -376,6 +376,30 @@ def hide_long_code(text: str) -> str:
     return re.sub(r"```[^\n]*\n(.*?)(?:```|\Z)", check, text, flags=re.S)
 
 
+CUT_MARK = "\n[The rest of the resume was cut here: it is longer than the limit.]"
+LOCAL_HOSTS = ("localhost", "127.0.0.1", "host.docker.internal")
+
+
+def resume_limit() -> int:
+    """RESUME_MAX_CHARS if set. Otherwise 6000 for a model on this machine (small context) and 12000 for an API model.
+    shortcut: judged from LLM_URL, not from the model picked for each interview type; set RESUME_MAX_CHARS to override."""
+    if os.getenv("RESUME_MAX_CHARS"):
+        return _env_int("RESUME_MAX_CHARS", 6000)
+    return 6000 if keys.self_host() and any(h in os.getenv("LLM_URL", "") for h in LOCAL_HOSTS) else 12000
+
+
+def cut_resume(text: str, limit: int) -> str:
+    """The text within the limit, cut between paragraphs (else lines) so no job is split mid-way, and ending with a note that says it was cut."""
+    if len(text) <= limit:
+        return text
+    room = limit - len(CUT_MARK)
+    for sep in ("\n\n", "\n"):
+        head = text[:room].rsplit(sep, 1)[0]
+        if len(head) >= room // 2:  # not so early that most of the resume would be lost
+            return head + CUT_MARK
+    return text[:room] + CUT_MARK
+
+
 def load_resume_text(path: Optional[str] = None) -> str:
     """Read resume text from an uploaded file or, when self-hosting, RESUME_PATH or the first file in ./resume/: those are the owner's, not other users'."""
     candidates = []
@@ -388,8 +412,7 @@ def load_resume_text(path: Optional[str] = None) -> str:
     for p in candidates:
         if not p or not os.path.isfile(p):
             continue
-        limit = _env_int("RESUME_MAX_CHARS", 6000)  # ~1.5k tokens max, sent once per session
-        return _resume_text(p, os.stat(p).st_mtime_ns, limit)
+        return _resume_text(p, os.stat(p).st_mtime_ns, resume_limit())  # sent once per session (every turn in Build with AI)
     return ""
 
 
@@ -404,8 +427,8 @@ def _resume_text(path: str, modified: int, limit: int) -> str:
         with open(path, encoding="utf-8", errors="ignore") as fh:
             text = fh.read()
     text = re.sub(r"[ \t]+", " ", text)
-    text = re.sub(r"\n\s*\n+", "\n", text).strip()
-    return text[:limit]
+    text = re.sub(r"\n\s*\n+", "\n\n", text).strip()  # keep paragraph breaks: they are where cut_resume cuts
+    return cut_resume(text, limit)
 
 
 class PromptManager:

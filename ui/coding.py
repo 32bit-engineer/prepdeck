@@ -19,7 +19,7 @@ from utils.ui import Chat, add_candidate_message, add_interviewer_message, fence
 from api import ade, bank, design, facts, integrity, jobs, langs, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
 from api import agent, coder, debrief, warmup
-from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, with_teaching, with_voice
+from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, CUT_MARK, with_teaching, with_voice
 from api.jobs import being_graded
 from api.models import Router
 from utils.errors import APIError
@@ -801,6 +801,14 @@ def grill_grading(ctx) -> str:
     if not level or alone and (ctx["type"] not in GRILL_TYPES or ctx.get("minutes") and ctx["type"] == "lld"):
         return ""
     return GRILL_GRADING.format(level=level)
+
+
+def resume_for(path) -> str:
+    """The resume text; says so on screen when it was too long and the end was left out."""
+    text = load_resume_text(path)
+    if CUT_MARK in text:
+        gr.Warning("Your resume is longer than the limit, so the interviewer only read the first part. Shorten it, or set RESUME_MAX_CHARS higher.", duration=8)
+    return text
 
 
 def clip(text: str, size: int = 6000) -> str:
@@ -1655,12 +1663,12 @@ def get_problem_solving_ui(
             watched = {"watch": watch == "on"}
             if type_ == "ade":
                 role, focus, level, lang, background, more_time, helper = about
-                said = ade.brief(role, level, lang, focus, background, load_resume_text(resume_path), more_time, helper == "agent")
+                said = ade.brief(role, level, lang, focus, background, resume_for(resume_path), more_time, helper == "agent")
                 if said["agent"] and models.has_ai() and not router.has_tools(models.assigned("ade")):
                     raise gr.Error(NO_AGENT, duration=None)
                 db.set_setting("ade.form", json.dumps([*(said[k] for k in ("role", "focus", "level", "lang", "background", "more_time")), "agent" if said["agent"] else "limited"]))
                 return {**prepare_ade(said, router), **watched}
-            if type_ == "resume" and not load_resume_text(resume_path):
+            if type_ == "resume" and not resume_for(resume_path):
                 raise gr.Error("Attach your resume first: a PDF, MD or TXT file under \"Your resume\".", duration=None)
             return {**prepare_interview(type_, difficulty, topic, None, is_timed, mins, router, count=count, stored=not ai_written, grill=grill_level if grill else 0), **watched}
 
