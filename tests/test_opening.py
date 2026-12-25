@@ -231,6 +231,54 @@ def test_an_older_page_cannot_change_leave_or_end_an_interview(page):
     assert coding.autosave("A3", "", a) == str(aid)  # ended, not "newer"
 
 
+def test_when_time_is_up_two_out_of_date_pages_do_not_keep_an_interview_from_its_grade(page, monkeypatch):
+    """One browser has the newer chat, the other the newer code: neither may end it, so what is stored is graded."""
+    pid = db.add_problem("coding", "Arrays", "Easy", "## Two Sum\n\ntext", "class Solution {}", "m")
+    iid, past = db.add_interview(45, 1), coding.time.time() - 1
+    db.set_deadline(iid, past)
+    aid = db.add_attempt(pid, "m", interview_id=iid)
+    base = {"type": "coding", "problem_id": pid, "attempt_id": aid, "mode": "interview", "model": "m", "lang": "java", "interview_id": iid, "planned": 1, "minutes": 45, "deadline": past, "chat_rev": 0, "base": db.get_attempt(aid)["code"]}
+    a, b, seen, booked = {**base, "page": "a"}, {**base, "page": "b"}, {}, []
+
+    class Grader:
+        def end_interview(self, description, history, *_, code, **__):
+            seen.update(code=code, said=[m["content"] for m in history if m["role"] == "user"])
+            yield "OVERALL: 4/5"
+    router = types.SimpleNamespace(get=lambda *_: Grader(), maybe=lambda *_: None)
+    monkeypatch.setattr(coding.jobs, "book", lambda i, when: booked.append(i))
+    assert coding.save_chat(a, [{"role": "user", "content": "from A"}]) and coding.save_code(b, "code of B")
+    for ctx in (a, b):
+        assert "Time is up" in list(coding.finish_interview("text", "older", "", [], ctx, router=router))[-1]
+    assert booked == [aid, aid] and db.is_open(aid)
+    coding.grade_stored(aid, router)
+    assert seen["code"] == "code of B" and seen["said"][0] == "from A" and "code of B" in seen["said"][1] and db.get_attempt(aid)["score"] == 4
+    for code, score in (("typed, never sent", 4), ("", None)):  # only code, and nothing at all
+        aid2 = db.add_attempt(pid, "m", interview_id=iid)
+        db.touch(aid2, code, "java", "")
+        coding.grade_stored(aid2, router)
+        assert db.get_attempt(aid2)["score"] == score and db.get_attempt(aid2)["feedback"]
+    a["deadline"] = coding.time.time() + 600
+    assert coding.out_of_date(a, coding.OLD_CHAT) == coding.OLD_CHAT and len(booked) == 2
+
+
+def test_an_older_page_goes_to_the_next_round_only_when_the_other_does_not(page, monkeypatch):
+    pid = db.add_problem("ade", "Orders", "Medium", "text", "", "m")
+    monkeypatch.setattr(coding.ade, "round_of", lambda ctx: "warmup")
+    monkeypatch.setattr(coding, "prepare_build", lambda ctx: "build")
+    for other_goes_on in (False, True):
+        iid = db.add_interview(45, 3)
+        aid = db.add_attempt(pid, "m", interview_id=iid)
+        old = {"type": "ade", "problem_id": pid, "attempt_id": aid, "mode": "interview", "model": "m", "interview_id": iid, "index": 1, "planned": 3, "deadline": coding.time.time() - 1, "chat_rev": 0, "base": "", "page": "old"}
+        assert db.save_messages(aid, [{"role": "user", "content": "newer"}], "new")
+        monkeypatch.setattr(coding.time, "sleep", lambda s: db.close_attempt(aid) if other_goes_on else None)
+        if other_goes_on:
+            with pytest.raises(gr.Error, match="another browser"):
+                coding.prepare_next(old, [], "", "", "", None)
+        else:
+            assert coding.prepare_next(old, [], "", "", "", None) == "build"
+        assert [m["content"] for m in db.query("SELECT content FROM messages WHERE attempt_id = ?", aid)] == ["newer"]
+
+
 def test_nothing_changes_an_interview_after_it_was_ended(page):
     pid = db.add_problem("coding", "Arrays", "Easy", "## Two Sum\n\ntext", "class Solution {}", "m")
     ctx = {"type": "coding", "problem_id": pid, "attempt_id": db.add_attempt(pid, "m"), "model": "m", "lang": "java", "mode": "interview"}
