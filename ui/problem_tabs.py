@@ -45,6 +45,8 @@ def submissions_html(ctx) -> str:
     rows = db.query("""SELECT s.created_at, s.code, s.verdict, s.lang, a.lang AS attempt_lang, a.mode FROM submissions s
                        JOIN attempts a ON a.id = s.attempt_id WHERE a.problem_id = ? AND s.verdict != '' ORDER BY s.id DESC""", pid)
     if not rows:
+        if ctx.get("type") == "ade":  # it has no Submit button, and only a graded round keeps its runs
+            return _note("No runs yet. Press Run, and the result of its checks is kept here." if ctx.get("mode") == "interview" else "Runs are listed here in a graded interview. In practice they are not kept.")
         return _note("No submissions yet. Press Submit and every result is kept here.")
     items = "".join(
         f'<details class="extra sub"><summary><span class="title-line"><b>{verdict_html(r["verdict"])}</b><small>{html.escape(r["lang"] or r["attempt_lang"])}'

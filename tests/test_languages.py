@@ -89,6 +89,19 @@ def test_debug_and_empty_messages():
     assert runlang.run_project("  ", "python") == "The editor is empty."
 
 
+@pytest.mark.parametrize("lang", ["c", "cpp"])
+def test_a_crash_is_said(lang):
+    if runlang.unavailable(lang):
+        pytest.skip("no compiler")
+    bad = "volatile int *q = 0; *q = 1;"
+    assert "The program crashed: segmentation fault" in runlang.debug("int x;", bad, lang)
+    out = runlang.run_project('int main(void) { puts("before"); fflush(stdout); abort(); }', lang)
+    assert out.startswith("before") and "The program crashed: aborted" in out
+    files = f"// File: main.{lang}\nint main(void) {{ {bad} return 0; }}\n// File: other.{lang}\nint y;\n"
+    assert runlang.project_files(files, lang) and "The program crashed" in runlang.run_project(files, lang)
+    assert runlang.run_project("int main(void) { return 3; }", lang) == "(finished with no output)"  # not a crash
+
+
 def test_java_still_goes_to_the_java_runner(monkeypatch):
     monkeypatch.setattr(runlang.runner, "run_project", lambda code: "java ran")
     assert runlang.run_project("class A {}", "java") == "java ran" and runlang.run_project("class A {}") == "java ran"

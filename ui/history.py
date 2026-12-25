@@ -17,7 +17,8 @@ from api.jobs import grading_now
 from api.llm import CODE_MARK, NOTES_MARK
 from resources.data import interview_types
 from ui.progress import NAMES
-from utils.ui import empty, visible_if
+from utils.maths import readable
+from utils.ui import Prose, empty, visible_if
 
 
 def when(ts: float) -> str:
@@ -49,7 +50,7 @@ ATTEMPTS_PER_PAGE = 5
 
 
 def md(text: str) -> str:
-    return MD.render(text or "")
+    return MD.render(readable(text or ""))
 
 
 def chat_of(attempt_id) -> list:
@@ -229,7 +230,7 @@ def get_history_ui() -> None:
                 attempts_info = gr.Markdown(elem_id="attempts_page")
                 attempts_next = gr.Button("Next", size="sm", scale=0, min_width=120)
             with gr.Accordion("The problem", open=False):
-                statement = gr.Markdown(line_breaks=True)
+                statement = Prose(line_breaks=True)
                 save_problem = gr.Button("Save problem", size="sm", scale=0, min_width=130)
             problem = gr.Number(value=0, precision=0, show_label=False, container=False, elem_id="history_problem", elem_classes=["offscreen"])
             go = gr.Button(elem_id="history_go", elem_classes=["offscreen"])
@@ -254,7 +255,7 @@ def get_history_ui() -> None:
             p = db.get_problem(problem_id) if problem_id else None
             if not p:
                 raise gr.Error("That problem is not in your history.", duration=None)
-            return problem_head(p), p["statement"], *attempts_view(problem_id, 0), gr.update(visible=visible_if(given_up(problem_id)))
+            return problem_id, problem_head(p), p["statement"], *attempts_view(problem_id, 0), gr.update(visible=visible_if(given_up(problem_id)))
 
         def grade_again(problem_id):
             """Its owner asks for the grade that was given up."""
@@ -264,7 +265,7 @@ def get_history_ui() -> None:
             return *attempts_view(problem_id, 0), gr.update(visible="hidden")
 
         view = [attempts, attempts_info, attempt_page, attempts_prev, attempts_next]
-        go.click(open_problem, inputs=[problem], outputs=[head, statement, *view, regrade], trigger_mode="always_last", show_progress="hidden").failure(fn=None, js="() => { location.hash = 'history'; }")
+        go.click(open_problem, js="() => [+document.body.dataset.history]", inputs=[problem], outputs=[problem, head, statement, *view, regrade], trigger_mode="always_last", show_progress="hidden").failure(fn=None, js="() => { location.hash = 'history'; }")
         regrade.click(grade_again, inputs=[problem], outputs=[*view, regrade], show_progress="hidden")
         attempts_prev.click(lambda i, n: attempts_view(i, n - 1), inputs=[problem, attempt_page], outputs=view)
         attempts_next.click(lambda i, n: attempts_view(i, n + 1), inputs=[problem, attempt_page], outputs=view)

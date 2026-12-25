@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from api import bank
+from utils.maths import plain
 
 STORE = Path(__file__).resolve().parent.parent / "resources" / "solutions" / "articles.zip"
 LANGS = ("python", "java", "cpp", "javascript")
@@ -37,31 +38,13 @@ def render(article: Dict[str, Any], lang: str) -> str:
 
 # ---------------------------------------------------------------- reading an article
 
-SIGNS = {"cdot": "*", "times": "*", "log": "log", "le": "<=", "leq": "<=", "ge": ">=", "geq": ">=", "neq": "!=", "lfloor": "floor(", "rfloor": ")", "lceil": "ceil(", "rceil": ")",
-         "oplus": "XOR", "dots": "...", "ldots": "...", "cdots": "...", "approx": "~", "bmod": "mod", "equiv": "=", "in": "in", "infty": "infinity", "pm": "+/-", "left": "", "right": ""}
-
-
-def _math(m) -> str:
-    """$O(n \\log n)$ as `O(n log n)`: the page has no maths renderer, and as code its * and _ stay as they are."""
-    t = (m[1] or m[2]).strip()
-    for _ in range(3):
-        t = re.sub(r"\\d?frac\{([^{}]*)\}\{([^{}]*)\}", r"(\1)/(\2)", t)
-        t = re.sub(r"\\sqrt\{([^{}]*)\}", r"sqrt(\1)", t)
-        t = re.sub(r"\\(?:text|mathbin|mathrm|vec)\{([^{}]*)\}", r"\1", t)
-    t = re.sub(r"\\binom\{([^{}]*)\}\{([^{}]*)\}", r"C(\1, \2)", t)
-    t = re.sub(r"\\pmod\{([^{}]*)\}", r"(mod \1)", t)
-    t = re.sub(r"\\([a-zA-Z]+)", lambda s: SIGNS.get(s[1], s[1]), t)
-    t = re.sub(r"\\([,;! ])", " ", t).replace("\\", "")
-    t = re.sub(r"\{([^{}]*)\}", lambda s: s[1] if len(s[1]) < 2 else f"({s[1]})", t)
-    return "`" + " ".join(t.split()) + "`"
-
 
 def tidy(text: str) -> str:
     """Prose as this app shows it. Fenced and inline code is left alone."""
     out = []
     for part in re.split(r"(```.*?```|`[^`\n]*`)", text, flags=re.S):
         if not part.startswith("`"):
-            part = re.sub(r"\$\$(.+?)\$\$|\$([^$\n]+)\$", _math, part, flags=re.S)
+            part = re.sub(r"\$\$(.+?)\$\$|\$([^$\n]+)\$", plain, part, flags=re.S)
             part = re.sub(r"<br\s*/?>|^---\s*$", "", part, flags=re.M)
             part = re.sub(r"^#{3,}\s+(.+)$", r"**\1**", part, flags=re.M)
         out.append(part)

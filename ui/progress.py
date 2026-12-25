@@ -8,7 +8,7 @@ from api import db, models
 from api.llm import growing
 from api.models import Router
 from utils.errors import APIError
-from utils.ui import FAILED
+from utils.ui import FAILED, Prose
 
 ALL = "All"
 FILTERS = [(ALL, ALL), ("Coding", "coding"), ("Low-level design", "lld"), ("System design", "system_design")]
@@ -94,7 +94,7 @@ def get_progress_ui(router: Router) -> None:
                 gr.Markdown("#### Work on next")
                 tips = gr.Markdown()
                 gr.Markdown("#### Coach")
-                advice = gr.Markdown("Reads your recent debriefs and finds the mistakes that repeat. Uses your coding model.")
+                advice = Prose("Reads your recent debriefs and finds the mistakes that repeat. Uses your coding model.")
                 btn = gr.Button("Find my mistakes", variant="primary", size="sm")
         tab.select(render, inputs=[kind], outputs=[body, tips])
         kind.input(render, inputs=[kind], outputs=[body, tips])
