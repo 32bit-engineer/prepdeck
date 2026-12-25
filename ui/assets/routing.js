@@ -124,7 +124,7 @@
     const from = slugOf(saved()?.hash).split("/")[0];
     return !saved() || from === "session" || from === "interview" ? "problems" : from;
   };
-  const title = (name) => { const t = name ? `${name} · Prepdeck` : "Prepdeck"; if (document.title !== t) document.title = t; };
+  const title = (name) => { const t = name ? `${name} · Probeora` : "Probeora"; if (document.title !== t) document.title = t; };
   // pages with nothing for a guest: the server refuses their events (ui/account.py GUEST_EVENTS), so they are not asked for
   const LOCKED = {
     profile: "Your profile shows how ready you are, round by round.",

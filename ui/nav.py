@@ -40,7 +40,7 @@ def you_html() -> str:
 
 def nav_html() -> str:
     return (f'<a class="skip" href="#main_tabs">Skip to content</a>'
-            '<nav class="side" aria-label="Pages"><a class="brand" href="#dashboard" aria-label="Prepdeck, go to the dashboard"><b aria-hidden="true"><i></i><i></i><i></i></b><span>Prepdeck</span></a>'
+            '<nav class="side" aria-label="Pages"><a class="brand" href="#dashboard" aria-label="Probeora, go to the dashboard"><b aria-hidden="true"><i></i><i></i><i></i></b><span>Probeora</span></a>'
             f'<div class="side-pages">{groups_html()}</div>{you_html()}</nav>'
             f'<header class="top"><p class="crumb"><span></span><b></b></p>{FIND}<a class="top-new" href="#interview">New interview</a></header>'
             f'<nav class="tabbar" aria-label="Main">{"".join(link(page, label) for page, label in TABBAR)}<button type="button" class="nav-menu" aria-haspopup="dialog"><i aria-hidden="true"></i><span>Menu</span></button></nav>'

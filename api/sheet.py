@@ -174,7 +174,7 @@ def export_route(request) -> Response:
     p = plan.current()
     if not p:
         return JSONResponse({"error": "There is no plan to export."}, 404)
-    return Response(build(p, plan.tasks()), media_type=XLSX, headers={"Content-Disposition": 'attachment; filename="prepdeck-plan.xlsx"', "Cache-Control": "no-store"})
+    return Response(build(p, plan.tasks()), media_type=XLSX, headers={"Content-Disposition": 'attachment; filename="probeora-plan.xlsx"', "Cache-Control": "no-store"})
 
 
 async def import_route(request) -> JSONResponse:

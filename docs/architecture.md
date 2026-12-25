@@ -1,10 +1,10 @@
-# Prepdeck architecture
+# Probeora architecture
 
 Written from reading the code on 25 December 2026. Nothing here was load-tested. File links are the source of each claim.
 
 ## 1. What it is
 
-Prepdeck is a **product**, not a wrapper around a model API. The model is one component. The rest is a judge, a sandbox, a fact checker, a grading pipeline, a guard on what the assistant may say, and the data to run all of it per user. A plain chat UI over an API key has none of these.
+Probeora is a **product**, not a wrapper around a model API. The model is one component. The rest is a judge, a sandbox, a fact checker, a grading pipeline, a guard on what the assistant may say, and the data to run all of it per user. A plain chat UI over an API key has none of these.
 
 It is also open source and self-hostable, so it ships as a product you can run and as a service you can host for other people (`SELF_HOST=false`: each user brings their own key, stored encrypted).
 

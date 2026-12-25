@@ -1,4 +1,4 @@
-# Platform readiness: what Prepdeck has, what it misses, what to do next
+# Platform readiness: what Probeora has, what it misses, what to do next
 
 Written 24 December 2026 from reading the code. Nothing here was load-tested. Claims link to the file they come from. What I could not confirm is listed in section 8, and "I found no" means a search, not proof. **[FIXED]** marks bugs found in this audit and repaired in the same round. The repairs are covered by [test_consistency.py](../tests/test_consistency.py).
 
@@ -6,7 +6,7 @@ Effort: **S** = up to a day, **M** = a few days, **L** = a week or more. These a
 
 ## 1. Verdict
 
-Prepdeck is a good single-server app. Sign-in, key storage, the code sandbox and per-user separation are solid. It is not ready to charge money for, for three reasons: there is no backup, a person cannot delete their account or take their data out, and nobody is told when something breaks.
+Probeora is a good single-server app. Sign-in, key storage, the code sandbox and per-user separation are solid. It is not ready to charge money for, for three reasons: there is no backup, a person cannot delete their account or take their data out, and nobody is told when something breaks.
 
 Do these first, in this order:
 

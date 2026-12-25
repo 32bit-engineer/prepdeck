@@ -6,7 +6,7 @@ A paragraph that is just {code} is shown as a large code block. {app} is always 
 
 import html
 
-APP = "Prepdeck"
+APP = "Probeora"
 
 TEMPLATES = {
     # the six digits that confirm an email address when someone creates an account or signs in from a new place

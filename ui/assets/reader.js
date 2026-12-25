@@ -44,7 +44,7 @@
   const arrived = (read) => {
     delete document.body.dataset.waiting;
     const title = read.querySelector("h1");
-    document.title = `${title.textContent} · Prepdeck`;
+    document.title = `${title.textContent} · Probeora`;
     if (!read.contains(document.activeElement)) focus(title);
     mark();
     if (!read.hasAttribute("data-again")) return;

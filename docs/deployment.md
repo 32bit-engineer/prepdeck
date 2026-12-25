@@ -54,7 +54,7 @@ A public site needs more than the steps above: HTTPS, a limit on what each visit
 
 ```text
 SANDBOX_TOKEN=<openssl rand -hex 24>   # shared by the app and the sandbox
-SITE_ADDRESS=prepdeck.example.com      # your domain; Caddy gets the HTTPS certificate for it by itself
+SITE_ADDRESS=probeora.example.com      # your domain; Caddy gets the HTTPS certificate for it by itself
 COMPOSE_PROFILES=public                # starts Caddy, the HTTPS front
 COOKIE_SECURE=1                        # the site is served over HTTPS
 TRUSTED_PROXY=1                        # Caddy is in front: read each visitor's address from X-Forwarded-For
@@ -93,7 +93,7 @@ The names say EC2, but any Linux server with SSH works.
 
 ## Kubernetes and other platforms
 
-Prepdeck is a standard container image, so it runs anywhere containers do. This repository ships no Kubernetes manifests, because the right ones depend on your cluster. What any platform has to provide:
+Probeora is a standard container image, so it runs anywhere containers do. This repository ships no Kubernetes manifests, because the right ones depend on your cluster. What any platform has to provide:
 
 | Need | Details |
 | --- | --- |
