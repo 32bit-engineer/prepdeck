@@ -32,8 +32,8 @@
     return options;
   };
   const own = { get url() { return localStorage.getItem("voice_url") || ""; }, set url(v) { v ? localStorage.setItem("voice_url", v) : localStorage.removeItem("voice_url"); } };
-  let forced = false;  // for this call: the chosen speech service refused, so the browser's own speech stands in
-  const using = (half) => (forced && half !== "live" ? { provider: "browser", model: "", no: "", limit: 1000, offers: [] } : options[half]);
+  let forced = {};  // for this call: the half (listen, speak) whose service refused, where the browser's own speech stands in
+  const using = (half) => (forced[half] ? { provider: "browser", model: "", no: "", limit: 1000, offers: [] } : options[half]);
   const offer = (half) => options[half].offers.find((o) => o.id === options[half].provider);
   const text = (t) => { const d = document.createElement("i"); d.textContent = t; return d.innerHTML.replace(/"/g, "&quot;"); };
   const missing = (half) => {  // why one part cannot be used yet
@@ -384,14 +384,14 @@
   async function steps(c) {
     if (!options) await load();
     const inBrowser = using("listen").provider === "browser", { patience, unecho } = voiceText;
-    // The speech service refused: carry on with the browser's own speech instead of going silent, or with typing when it has none.
-    const fallback = async (message) => {
-      if (call !== c || c.typed && forced) return;
-      if (forced || !window.speechSynthesis) { if (c.mic) type(c, `${message} You can type meanwhile.`); else c.note = message; return; }
-      const name = [offer("listen"), offer("speak")].find((o) => o && o.id !== "browser")?.name;
+    // A speech service refused: carry on with the browser's own speech for that half instead of going silent, or with typing when it has none.
+    const fallback = async (half, message) => {
+      if (call !== c || c.typed && forced[half]) return;
+      if (forced[half] || !window.speechSynthesis) { if (c.mic) type(c, `${message} You can type meanwhile.`); else c.note = message; return; }
+      const name = offer(half)?.name;
       const left = mouth.left();
-      stop(); forced = true; await start("steps", null, left);
-      if (call) call.note = `${message} ${Recognition ? "This call goes on with your browser's own speech" : "For now you can type, and your browser reads the replies"}${name ? ` instead of ${name}` : ""}.`;
+      stop(); forced = { ...forced, [half]: true }; await start("steps", null, left);
+      if (call) call.note = `${message} ${call.note || `This call goes on with your browser's own ${half === "speak" ? "voice" : "speech recognition"}${name ? ` instead of ${name}` : ""}.`}`;  // its own note: what the browser needs first
     };
     const mouth = speaker(c, fallback);
     const queue = [];  // what you said, as text, and not sent yet
@@ -428,7 +428,7 @@
           c.heard += seconds;
           if (!take(heard, echo) && !mouth.saying(r.until - 700) && !queue.length)  // speech that went on after the voice was not only the voice
             c.note = "That was not clear. Could you say it again?";
-        } catch (e) { fallback(e.message); } finally { c.thinking--; done(); }
+        } catch (e) { fallback("listen", e.message); } finally { c.thinking--; done(); }
       };
       r.start();
     };
@@ -645,7 +645,7 @@
       while (here() && room.currentTime < until) await wait(15);
       if (!here()) return;
       end();
-      if (s.error) fallback(s.error.message);
+      if (s.error) fallback("speak", s.error.message);
     };
     const hush = () => {
       run++; hushed = !!asked || !done; c.cut = true;
@@ -766,7 +766,7 @@
   };
   const chooser = async () => {
     await load();
-    forced = false;
+    forced = {};
     const d = document.createElement("dialog"), them = practice() ? "teacher" : "interviewer";
     const before = tier;
     let busy = false, wrong = "", going = false;
@@ -862,7 +862,7 @@
       if (b.dataset.voice === "choose") {
         await load();  // asked once for the whole interview (the box in the chooser), or always (Models page): start with the last choice, if it still works
         const engine = ENGINE[tier];
-        if (!options.guest && keeping() && localStorage.getItem("voice") && !why(engine)) { forced = false; start(engine); } else chooser();
+        if (!options.guest && keeping() && localStorage.getItem("voice") && !why(engine)) { forced = {}; start(engine); } else chooser();
       }
       else if (b.dataset.voice === "mute" && call?.mic) mute(call);
       else if (b.dataset.voice === "hangup") stop();
