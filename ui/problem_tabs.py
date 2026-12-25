@@ -3,7 +3,7 @@
 import html
 import re
 
-from api import articles, db, models
+from api import articles, bank, db, models, search
 from ui.history import highlight, md, verdict_html, when
 from utils.errors import APIError
 
@@ -68,6 +68,13 @@ def solutions_reset(ctx):
     return _note(why or "Try it yourself first. Some solutions are ready to read; the others are written by your model and can contain mistakes."), not why
 
 
+def _similar(slug: str) -> str:
+    """Markdown list of problems like this one. It sits beside the solutions, which are locked in a graded interview: the list names patterns, so it is locked too."""
+    near = search.similar(slug, 5) if slug else []
+    info = bank.info(near) if near else {}
+    return "\n\n---\n\n### Similar problems\n\n" + "\n".join(f"- [{info[s]['num']}. {info[s]['title']}](/problem/{s}) ({info[s]['difficulty']})" for s in near if s in info) if info else ""
+
+
 def solutions(ctx, lang: str, router, starter: str = "", judge=None):
     """Yields the solutions for this problem in this language: the tested article when there is one, else written once by the model and then kept.
 
@@ -80,13 +87,13 @@ def solutions(ctx, lang: str, router, starter: str = "", judge=None):
     problem = db.get_problem(pid)
     slug = problem["bank_slug"]  # a bank problem is the same for everyone; your own AI-written problems stay yours
     if ready := articles.body(slug, lang):
-        yield md(ready)
+        yield md(ready + _similar(slug))
         return
     saved = db.query("SELECT body FROM solutions WHERE problem_id = ? AND lang = ?", pid, lang)
     if not saved and slug:
         saved = db.query("SELECT body FROM bank_solutions WHERE slug = ? AND lang = ?", slug, lang, shared=True)
     if saved:
-        yield md(saved[0]["body"])
+        yield md(saved[0]["body"] + _similar(slug))
         return
     messages = [{"role": "system", "content": SOLUTION_PROMPT.format(lang=lang, starter=starter)},
                 {"role": "user", "content": problem["statement"]}]
@@ -121,4 +128,4 @@ def solutions(ctx, lang: str, router, starter: str = "", judge=None):
         db.upsert("bank_solutions", "slug, lang", slug=slug, lang=lang, body=body, shared=True)
     else:
         db.upsert("solutions", "problem_id, lang", problem_id=pid, lang=lang, body=body)
-    yield md(body)
+    yield md(body + _similar(slug))

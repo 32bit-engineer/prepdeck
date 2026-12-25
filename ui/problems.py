@@ -14,7 +14,7 @@ from starlette.routing import Route
 
 from resources import questions
 
-from api import bank, db, design, learn, lists
+from api import bank, db, design, learn, lists, search
 from utils.ui import box, empty
 
 e = html.escape
@@ -61,6 +61,11 @@ def search_route(request):
     """/search?q=: the problems and the Learn topics for the search in the top bar (ui/assets/palette.js)."""
     text = " ".join(request.query_params.get("q", "").split())[:80]
     rows = bank.search(text, "All", "All", 0, 7)[0] if text else []
+    if text and len(rows) < 7:  # titles first, as before; then what the words and the meaning say it is about
+        have = {r["slug"] for r in rows}
+        near = [s for s in search.find(text, 7) if s not in have][:7 - len(rows)]
+        found = bank.info(near) if near else {}
+        rows = [*rows, *(found[s] for s in near if s in found)]
     topics = [{"key": f"{cat}/{slug}", "title": title, "group": group} for cat, group, _, items in learn.CATALOG for slug, title in items if text and text.lower() in f"{title} {group}".lower()]
     return JSONResponse({"problems": [{k: r[k] for k in ("slug", "num", "title", "difficulty")} for r in rows], "topics": topics[:5]})
 

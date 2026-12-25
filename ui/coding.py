@@ -16,7 +16,7 @@ from functools import partial
 
 from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import Chat, add_candidate_message, add_interviewer_message, fence_code, five, tip, visible_if, box
-from api import ade, bank, design, facts, integrity, jobs, langs, runlang, db, lists, models, runner, saved
+from api import ade, bank, design, facts, integrity, jobs, langs, memory, reference, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
 from api import agent, coder, debrief, warmup
 from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, CUT_MARK, with_teaching, with_voice
@@ -485,7 +485,12 @@ def session_rules(ctx, description, llm, lang: str, limited) -> list:
     if round_ := ade.round_of({**ctx, "mode": mode}):
         return debrief.review_rules(ctx, description) if round_ == "review" else ade.rules(ctx, description, llm)
     kind = "lld_sim" if limited else "lld" if ade.base_for(ctx) else ctx["type"]  # a codebase opened for practice has the design teacher
-    return with_language(with_mode(llm.init_bot(description, kind), mode, grill_note(ctx["type"], ctx.get("grill", 0))), lang)
+    rules = with_language(with_mode(llm.init_bot(description, kind), mode, grill_note(ctx["type"], ctx.get("grill", 0))), lang)
+    if not limited and rules and (known := memory.note(ctx["type"], ctx.get("topic", ""), mode == "practice")):
+        rules[0] = {**rules[0], "content": rules[0]["content"] + known}
+    if (slug := bank.slug_of(ctx)) and (found := bank.get(slug)) and (guide := reference.note(mode, json.loads(found["tags"] or "[]"), limited)):
+        rules[0] = {**rules[0], "content": rules[0]["content"] + guide}
+    return rules
 
 
 def begin_attempt(ctx, description, router: Router):
@@ -1000,6 +1005,8 @@ def grade_interview(description, code, chat_history, ctx, router: Router):
             db.finish_attempt(ctx["attempt_id"], feedback, overall)
         if ctx.get("interview_id"):
             db.finish_interview_row(ctx["interview_id"], feedback, overall)
+    if graded and not group and not ai_round:
+        memory.remember(ctx["attempt_id"])  # after the grade is saved: it reads it back
 
 
 def verdict_of(output: str) -> str:
