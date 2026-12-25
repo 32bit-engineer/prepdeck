@@ -434,26 +434,30 @@ def undo(task_id: int, today: dt.date) -> bool:
     return True
 
 
-def _evidence(t: Dict[str, Any], taken: set):
+def _done_since(at: float) -> tuple:
+    """(problems worked on, things read and quizzes taken) after this moment, oldest first. Read once for the whole plan: it can have hundreds of tasks."""
+    return db.query(
+        """SELECT a.id, a.score, a.started_at, p.type, p.topic, p.difficulty, p.bank_slug,
+                  MAX(CASE WHEN s.verdict LIKE 'Accepted%' THEN s.created_at END) AS solved
+           FROM attempts a JOIN problems p ON p.id = a.problem_id LEFT JOIN submissions s ON s.attempt_id = a.id AND s.verdict LIKE '%Accepted%'
+           WHERE a.started_at > ? OR s.created_at > ?
+           GROUP BY a.id, a.score, a.started_at, p.type, p.topic, p.difficulty, p.bank_slug
+           HAVING a.score IS NOT NULL OR COUNT(s.id) > 0 ORDER BY a.id""", at, at,
+    ), db.query("SELECT id, at, kind, key, score FROM activity WHERE at > ? AND kind IN ('read', 'quiz') ORDER BY id", at)
+
+
+def _evidence(t: Dict[str, Any], taken: set, worked: List[Dict[str, Any]], studied: List[Dict[str, Any]]):
     """(ref, status) for the first unclaimed thing the user did that completes this task, else None."""
-    d = t["data"]
+    d, since = t["data"], t["created"]
     if t["kind"] == "practice" and d.get("slug"):
-        rows = db.query(
-            """SELECT a.id FROM attempts a JOIN problems p ON p.id = a.problem_id
-               WHERE p.bank_slug = ? AND EXISTS(SELECT 1 FROM submissions s WHERE s.attempt_id = a.id AND s.created_at > ? AND s.verdict LIKE 'Accepted%')
-               ORDER BY a.id""", d["slug"], t["created"])
-        found = [(f"attempt:{r['id']}", "done") for r in rows]
+        found = [(f"attempt:{r['id']}", "done") for r in worked if r["bank_slug"] == d["slug"] and (r["solved"] or 0) > since]
     elif t["kind"] == "practice":
-        rows = db.query(
-            """SELECT a.id, a.score FROM attempts a JOIN problems p ON p.id = a.problem_id
-               WHERE a.started_at > ? AND p.type = ? AND p.topic = ? AND p.difficulty = ?
-                 AND (a.score IS NOT NULL OR EXISTS(SELECT 1 FROM submissions s WHERE s.attempt_id = a.id AND s.verdict LIKE '%Accepted%'))
-               ORDER BY a.id""", t["created"], d["type"], d["topic"], d["difficulty"])
-        found = [(f"attempt:{r['id']}", "struggled" if r["score"] is not None and r["score"] < 3 else "done") for r in rows]
+        found = [(f"attempt:{r['id']}", "struggled" if r["score"] is not None and r["score"] < 3 else "done") for r in worked
+                 if r["started_at"] > since and (r["type"], r["topic"], r["difficulty"]) == (d["type"], d["topic"], d["difficulty"])]
     else:
-        kind, key = ("read", d["key"]) if t["kind"] == "read" else ("quiz", d["category"])
-        rows = db.query("SELECT id, score FROM activity WHERE at > ? AND kind = ? AND key = ? ORDER BY id", t["created"], kind, key)
-        found = [(f"activity:{r['id']}", "struggled" if r["score"] is not None and r["score"] < 0.6 else "done") for r in rows]
+        what = ("read", d["key"]) if t["kind"] == "read" else ("quiz", d["category"])
+        found = [(f"activity:{r['id']}", "struggled" if r["score"] is not None and r["score"] < 0.6 else "done") for r in studied
+                 if r["at"] > since and (r["kind"], r["key"]) == what]
     return next((f for f in found if f[0] not in taken), None)
 
 
@@ -493,9 +497,11 @@ def _sync(today: dt.date) -> int:
     plan = current()
     if not plan:
         return 0
-    taken = {t["ref"] for t in tasks() if t["ref"]}
-    for t in tasks():
-        hit = _evidence(t, taken) if t["status"] == "todo" else None
+    every = tasks()
+    taken, still = {t["ref"] for t in every if t["ref"]}, [t for t in every if t["status"] == "todo"]
+    done = _done_since(min(t["created"] for t in still)) if still else ()
+    for t in still:
+        hit = _evidence(t, taken, *done)
         if hit:
             taken.add(hit[0])
             finish(t["id"], hit[1], today, hit[0])

@@ -329,3 +329,11 @@ def test_a_pattern_quiz_open_in_two_tabs_goes_on_and_promises_no_rematch():
     assert old["id"] != new["id"] and quiz.play(old, json.dumps({"act": "answer", "key": "0"})) == new
     lost = {**new, "done": True, "answered": 5, "correct": 0}
     assert "Rematch" not in quiz.quiz_html(lost) and "Rematch" in quiz.quiz_html({**lost, "mode": "daily"})
+
+
+def test_bringing_a_long_plan_up_to_date_takes_a_few_queries(monkeypatch):
+    make(items=[{**DSA[0], "count": 60}, *DSA[1:]])
+    asked, query = [], db.query
+    monkeypatch.setattr(db, "query", lambda *a, **k: asked.append(a) or query(*a, **k))
+    plan.sync(MON)
+    assert len(asked) < 12
