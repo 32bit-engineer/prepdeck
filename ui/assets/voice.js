@@ -221,6 +221,7 @@
             if (m.type === "session.started") ok();
             else if (m.type === "error") { console.warn("voice:", m.error?.code || "", m.error?.message || ""); no(new Error("The live session was refused. Try step-by-step voice.")); }
             if (link && link !== mine) return;  // the other session has the call
+            if (c.asleep && /^session\.(input|output)_transcript\.delta$/.test(m.type)) { c.asleep = false; c.forget?.(); }  // some models never send session.resumed: words mean it is awake
             if (m.type === "session.input_transcript.delta") hear(c, "user", m.delta);
             else if (m.type === "session.output_transcript.delta") hear(c, "assistant", m.delta);
             else if (m.type === "session.delegation.created") review(m.delegation.id);
