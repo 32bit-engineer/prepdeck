@@ -24,10 +24,18 @@ def rules() -> List[Dict[str, str]]:
     return [{"role": "system", "content": prompts["intro_prompt"].replace("@FIRST@", FIRST)}]
 
 
+def _answers(history: List[Dict[str, str]]) -> int:
+    return sum(m["role"] == "user" for m in history)
+
+
 def note(history: List[Dict[str, str]]) -> str:
     """What the interviewer's next words are for. Only the model gets it, with the latest answer."""
-    answers = sum(m["role"] == "user" for m in history)
-    return f"\n\n[Reminder to interviewer: {NEXT[min(max(answers, 1), QUESTIONS) - 1]}]"
+    return f"\n\n[Reminder to interviewer: {NEXT[min(max(_answers(history), 1), QUESTIONS) - 1]}]"
+
+
+def state(history: List[Dict[str, str]]) -> str:
+    """For the page: "ready" once everything was asked, and "I'm ready" takes the place of the answer field."""
+    return "ready" if _answers(history) >= QUESTIONS else "open"
 
 
 # ---- kept with the attempt
