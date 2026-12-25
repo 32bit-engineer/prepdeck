@@ -4,6 +4,7 @@ import json
 from types import SimpleNamespace as NS
 
 import pytest
+from openai.types.chat import ChatCompletionMessageToolCall
 
 from api import agent, db
 from api.llm import LLMManager, PromptManager
@@ -82,7 +83,8 @@ def test_a_failing_tool_is_reported_to_the_model_not_raised():
 
 
 def completion(content="", calls=()):
-    msg = NS(content=content, tool_calls=[NS(id=i, function=NS(name=n, arguments=json.dumps(a))) for i, n, a in calls] or None)
+    msg = NS(content=content, tool_calls=[ChatCompletionMessageToolCall.model_validate(
+        {"id": i, "type": "function", "function": {"name": n, "arguments": json.dumps(a)}, "extra_content": {"google": {"thought_signature": "s-" + i}}}) for i, n, a in calls] or None)
     return NS(choices=[NS(message=msg)])
 
 
@@ -98,6 +100,9 @@ def test_openai_style_loop():
     assert out == "Now the complexity?\n#NOTES# No complexity yet"
     assert sent[0]["tools"][0]["function"]["name"] == "get_submissions"
     tool_msgs = [m for m in sent[1]["messages"] if m["role"] == "tool"]
+    back = next(m for m in sent[1]["messages"] if m.get("tool_calls"))["tool_calls"]
+    assert [c["extra_content"]["google"]["thought_signature"] for c in back] == ["s-c1", "s-c2"]  # Gemini refuses the call without it
+    assert back[1]["function"] == {"name": "get_submissions", "arguments": "{}"} and back[1]["type"] == "function"
     assert [(m["tool_call_id"], m["content"]) for m in tool_msgs] == [("c1", "Noted."), ("c2", "1. Accepted (71/71)")]
 
 
