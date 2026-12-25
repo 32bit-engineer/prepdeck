@@ -29,6 +29,7 @@
         : "The conversation is deleted, the interviewer forgets it, and it is not graded. Your code stays, and any clock keeps running."; } },
     end_btn: { title: "End the interview?", text: "It is graded now, with what you have written so far. You cannot continue it afterwards.", yes: "End and grade" },
     get next_btn() {
+      if (document.querySelector("#next_btn.to-review")) return { title: "Go to the review?", text: "Your code is handed in as it is now, and you cannot change it any more. The interviewer comes back with questions about it.", yes: "Hand in my code" };
       return document.querySelector("#next_btn.to-build") ? { title: "Go to the build round?", text: "The interviewer leaves and you cannot come back to this conversation. Your code opens, and a new clock starts.", yes: "Start building" }
         : { title: "Go to the next problem?", text: "You cannot come back to this one. Your work on it is saved and graded at the end.", yes: "Next problem" };
     },

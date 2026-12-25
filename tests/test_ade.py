@@ -1,4 +1,4 @@
-"""The Build with AI interview: the codebases, the two rounds and the wall between them, the limited assistant, and the debrief."""
+"""The Build with AI interview: the codebases, the warmup and the build round with the wall between them, the limited assistant, and the grade. The review and what a grade rests on: test_debrief.py."""
 
 import json
 import re
@@ -202,7 +202,7 @@ def test_the_profile_is_checked_and_cut():
     said = ade.brief("x" * 500, "Emperor", "cobol", "a\nb", "y" * 9000, "z" * 90000, "yes")
     assert (len(said["role"]), said["level"], said["lang"], said["focus"]) == (80, "Mid-level", "python", "a b")
     assert len(said["background"]) == 1500 and len(said["resume"]) == 6000 and said["more_time"] is True
-    assert ade.minutes(said, True) == round(ade.BUILD * 1.5)
+    assert ade.minutes(said, "build") == round(ade.BUILD * 1.5)
 
 
 def test_the_warmup_knows_the_person_with_and_without_a_resume():
@@ -219,7 +219,7 @@ def test_the_page_escapes_the_role():
     assert "<img" not in history.md(text) and "href" not in history.md(text)
 
 
-# ---- the two rounds
+# ---- the warmup and the build round
 
 def test_the_warmup_ends_for_good():
     r = Model()
@@ -234,8 +234,6 @@ def test_the_warmup_ends_for_good():
     with pytest.raises(gr.Error):  # a second press, or another tab
         open_session(after, r)
     assert db.query("SELECT COUNT(*) AS n FROM attempts")[0]["n"] == 2
-    with pytest.raises(gr.Error):
-        coding.prepare_next(second, [], "", "", "", r)
 
 
 def test_the_build_round_has_its_own_clock_on_the_server():
@@ -255,7 +253,7 @@ def test_a_reload_comes_back_to_the_same_round(building):
     again, chat, code, _ = open_session(back, r)
     assert ade.building(again) == building and again["mode"] == "interview" and again["deadline"] == ctx["deadline"]
     assert (SIM_MARK in chat[0]["content"]) == building and ("Zephyr" in chat[0]["content"]) != building
-    assert again["minutes"] == ade.minutes(about(), building) and again["lang"] == ctx["lang"]
+    assert again["minutes"] == ade.minutes(about(), "build" if building else "warmup") and again["lang"] == ctx["lang"]
     assert runner.has_files(code) == building
 
 
@@ -384,7 +382,8 @@ def test_messages_to_the_assistant_are_bounded():
 
 
 def test_reminders_fit_the_round():
-    assert "ONE question" in reminder_for(prompts["ade_interviewer_prompt"])
+    assert "their work" not in reminder_for(prompts["ade_interviewer_prompt"]) and "ONE question" in reminder_for(prompts["ade_interviewer_prompt"])
+    assert "how they checked it" in reminder_for(prompts["ade_review_prompt"])
 
 
 # ---- the debrief
@@ -410,7 +409,7 @@ def test_the_whole_interview_with_a_computed_result():
     assert [row["score"] for row in rows] == [3.8, 3.8] and {row["status"] for row in rows} == {"finished"}
     assert "left the interview window once" in out
     asked = r.sent[-1][-1]["content"]
-    assert "I built a billing service." in asked and "WORKS: " in asked and base["rubric"][0] in asked and "They pressed Run 1 time" in asked
+    assert "I built a billing service." in asked and "WORKS: " in asked and base["rubric"][0] in asked and "Candidate ran the checks: " in asked
     assert "30 second" not in asked and "Session notes" not in asked  # the grader is not told
     assert db.parse_dimensions(rows[1]["feedback"])["Finished feature"] == 5
 

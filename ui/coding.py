@@ -16,10 +16,11 @@ from functools import partial
 
 from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import Chat, add_candidate_message, add_interviewer_message, fence_code, five, tip, visible_if, box
-from api import ade, bank, design, facts, integrity, langs, runlang, db, lists, models, runner, saved
+from api import ade, bank, design, facts, integrity, jobs, langs, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
-from api import agent
+from api import agent, coder, debrief, warmup
 from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, MODE_MARK, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, with_teaching, with_voice
+from api.jobs import being_graded
 from api.models import Router
 from utils.errors import APIError
 from api.llm import LLMManager
@@ -52,10 +53,12 @@ def send_request(
     tools: Optional[agent.Tools] = None,
     known: Optional[Callable[[list], str]] = None,
     check: Optional[Callable[[str], str]] = None,
+    work: Optional[Callable[[list], Generator[str, None, None]]] = None,
 ) -> Generator[Tuple[List[Dict[str, str]], List[List[Optional[str]]], str], None, None]:
     """Ask the model and stream its reply: (chat history, chat display, code). With `tools` the interviewer is an agent; None keeps the plain chat.
     `known` gives the checked facts for this conversation; only the model gets them, they are never stored.
-    `check` turns the whole reply into what may be shown of it: nothing is shown before that."""
+    `check` turns the whole reply into what may be shown of it: nothing is shown before that.
+    `work` answers in place of the interviewer: the coding agent."""
     if chat_display[-1][0] is None and code == previous_code:
         yield chat_history, chat_display, code
         return
@@ -65,7 +68,7 @@ def send_request(
     chat_history.append({"role": "assistant", "content": ""})
     start, text = len(chat_display) - 1, ""
     asked = facts.attach(chat_history[:-1], known(chat_history[:-1]) if known else "")
-    replies = agent.chat(llm, asked, tools, code) if tools else llm.chat(asked, code)
+    replies = work(asked) if work else agent.chat(llm, asked, tools, code) if tools else llm.chat(asked, code)
     for chunk in [check("".join(replies))] if check else replies:
         text += chunk
         chat_display[start:] = [[None, m] for m in split_paragraphs(text.split(NOTES_MARK)[0])]  # the private notes are never shown
@@ -84,7 +87,7 @@ HOME_HEADING = "# New interview\nPick a type, or let us choose."
 TILES = [("Build with AI", "ade"), ("Surprise me", db.RANDOM), ("Coding", "coding"), ("Low-level design", "lld"), ("System design", "system_design"), ("Resume", "resume"), ("Concepts", "concepts"), ("SQL", "sql"), ("Custom", "custom")]
 
 
-ADE_ABOUT = (f'<p class="ade-about">A conversation of up to {ade.WARMUP} minutes about your work, then up to {ade.BUILD} minutes to finish a feature in a small codebase, next to an AI assistant that only helps with the basics. '
+ADE_ABOUT = (f'<p class="ade-about">A conversation of up to {ade.WARMUP} minutes about your work, then up to {ade.BUILD} minutes to finish a feature in a small codebase, next to the AI assistant you choose here, and a review of up to {ade.REVIEW} minutes about what you built. '
              "The questions come from what you say here and in the interview. A resume helps, but you do not need one.</p>")
 CONDUCT = ("If you agree, we count how often you leave this window, paste more than a few lines or leave full screen, and remind you gently. Only counts are kept: no pasted text, no camera, no recording. "
            "You see them afterwards and they never change your score. If you use a screen reader, dictation or other helper apps, \"Note nothing\" suits you better.")
@@ -105,11 +108,21 @@ def list_button(c) -> str:
     return lists.button_html(f"problem:{p['id']}", p["title"]) if p else ""
 
 
+def handed_in(ctx) -> str:
+    """In the review: what they built, file by file, as the interviewer has it."""
+    build = debrief.rounds(ctx["interview_id"]).get("build")
+    changed = ade.changed_files(ade.base_of(db.get_problem(build["problem_id"])), build["code"]) if build else []
+    files = "".join(f"<h4>{html.escape(name)}</h4>{diff_html(diff, f'Your changes to {name}')}" for name, diff in changed)
+    return f'<section class="handed-in"><h3>Your changes</h3>{files or "<p>You changed nothing in the build round.</p>"}</section>'
+
+
 def problem_extras(c) -> str:
     """Under the statement: a note if this problem was solved before, and a collapsed list of its tags."""
     p = db.get_problem(c["problem_id"]) if c.get("attempt_id") else None
     if not p:
         return ""
+    if ade.round_of(c) == "review":
+        return handed_in(c)
     out = ""
     if db.query("SELECT 1 FROM submissions s JOIN attempts a ON a.id = s.attempt_id WHERE a.problem_id = ? AND s.verdict LIKE '%Accepted%' LIMIT 1", p["id"]):
         out += '<p class="solved-note"><b>Already solved.</b> You have had this problem Accepted before.</p>'
@@ -184,8 +197,8 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
         attempt = db.get_attempt(resume_id)
         ctx["watch"] = attempt["signals"] is not None
         if interview_type == "ade":
-            about, build = ade.kept(resume_id), ade.building(ctx)
-            ctx.update(ade=about, minutes=ade.minutes(about, build), chat_model=models.assigned("lld_sim") if build else spec)
+            about, round_ = ade.kept(resume_id), ade.round_of(ctx)
+            ctx.update(ade=about, minutes=ade.minutes(about, round_), chat_model=build_model(about, spec) if round_ == "build" else spec)
     elif group:
         ctx.update(group)
     elif minutes:
@@ -203,18 +216,44 @@ def prepare_ade(about: Dict[str, Any], router: Router) -> Dict[str, Any]:
     if not models.has_ai():
         return prepare_interview("ade", difficulty, "", ade.open_build(about["lang"], difficulty), False, 0, router)
     spec = models.assigned("ade")
-    return {"type": "ade", "difficulty": difficulty, "topic": ade.WARMUP_TOPIC, "problem_id": ade.open_warmup(about), "model": spec, "chat_model": spec, "minutes": ade.minutes(about, False),
-            "mode": "interview", "resume": None, "stored": True, "grill": 0, "planned": 2, "index": 1, "choice": None, "ade": about}
+    return {"type": "ade", "difficulty": difficulty, "topic": ade.WARMUP_TOPIC, "problem_id": ade.open_warmup(about), "model": spec, "chat_model": spec, "minutes": ade.minutes(about, "warmup"),
+            "mode": "interview", "resume": None, "stored": True, "grill": 0, "planned": len(ade.MINUTES), "index": 1, "choice": None, "ade": about}
+
+
+def build_model(about: Dict[str, Any], interviewer: str) -> str:
+    """Who answers in the build round: the coding agent needs the interviewer's model, the limited assistant a small one."""
+    return interviewer if about.get("agent") else models.assigned("lld_sim")
+
+
+NO_AGENT = ("The coding agent needs a model that is good with tools: one from Anthropic, OpenAI, Google Gemini, OpenRouter or DeepSeek. "
+            "Pick one for Build with AI on the Models page, or choose the limited assistant.")
 
 
 def prepare_build(ctx) -> Dict[str, Any]:
     """The build round after this warmup, with a clock of its own. The problem is drawn here, on the server; the page only asks to go on."""
     about = ctx["ade"]
-    pid = ade.open_build(about["lang"], ade.LEVELS[about["level"]])
+    pid = ade.open_build(about["lang"], ade.LEVELS[about["level"]], ade.with_agent(ctx))
     problem = db.get_problem(pid)
-    return {"type": "ade", "difficulty": ade.base_of(problem)["level"], "topic": problem["topic"], "problem_id": pid, "model": ctx["model"], "chat_model": models.assigned("lld_sim"),
-            "minutes": ade.minutes(about, True), "mode": "interview", "resume": None, "stored": True, "grill": 0, "planned": 2, "index": 2, "choice": None, "ade": about,
+    return {"type": "ade", "difficulty": ade.base_of(problem)["level"], "topic": problem["topic"], "problem_id": pid, "model": ctx["model"], "chat_model": build_model(about, ctx["model"]),
+            "minutes": ade.minutes(about, "build"), "index": 2, **_same_interview(ctx)}
+
+
+def prepare_review(ctx) -> Dict[str, Any]:
+    """The review of what was built, by the interviewer of the warmup."""
+    base, about = ade.base_for(ctx), ctx["ade"]
+    return {"type": "ade", "difficulty": base["level"], "topic": ade.REVIEW_TOPIC, "problem_id": ade.open_review(base, about), "model": ctx["model"], "chat_model": ctx["model"],
+            "minutes": ade.minutes(about, "review"), "index": 3, **_same_interview(ctx)}
+
+
+def _same_interview(ctx) -> Dict[str, Any]:
+    return {"mode": "interview", "resume": None, "stored": True, "grill": 0, "planned": ctx["planned"], "choice": None, "ade": ctx["ade"],
             "interview_id": ctx["interview_id"], "previous": ctx["attempt_id"], "watch": ctx.get("watch")}
+
+
+def book_review(ctx) -> None:
+    """The work is done by the time of the review, so one that is walked away from is graded when its clock has run out."""
+    if ade.round_of(ctx) == "review":
+        jobs.book(ctx["attempt_id"], ctx["deadline"] + 30)  # the page itself is usually faster
 
 
 def running_interview(attempt_id) -> Optional[Dict[str, Any]]:
@@ -237,12 +276,14 @@ def running_interview(attempt_id) -> Optional[Dict[str, Any]]:
 def unfinished_html() -> str:
     """On the interview page: the interview that is still running, if there is one, with a way back into it."""
     db.expire_stale()
-    rows = db.query("""SELECT a.id, p.title, i.deadline FROM attempts a JOIN problems p ON p.id = a.problem_id LEFT JOIN interviews i ON i.id = a.interview_id
+    rows = db.query("""SELECT a.id, a.problem_id, p.title, i.deadline FROM attempts a JOIN problems p ON p.id = a.problem_id LEFT JOIN interviews i ON i.id = a.interview_id
                        WHERE a.mode = 'interview' AND a.status = 'active' ORDER BY a.id DESC LIMIT 1""")
     if not rows:
         return ""
     if being_graded(rows[0]["id"]):
         return f'<div class="unfinished"><p><b>Your interview is being graded</b><span>{html.escape(rows[0]["title"])}. The result will be in History in a minute or two.</span></p><a class="cta" href="#history">Open History</a></div>'
+    if rows[0]["id"] in jobs.mine():
+        return f'<div class="unfinished"><p><b>Your interview could not be graded</b><span>{html.escape(rows[0]["title"])}. Your chat and code are saved, and you can have it graded again.</span></p><a class="cta" href="#history/{rows[0]["problem_id"]}">Open it in History</a></div>'
     left = ""
     if rows[0]["deadline"]:
         mins = -int(-(rows[0]["deadline"] - time.time()) // 60)  # rounded up
@@ -288,7 +329,11 @@ def save_code(ctx, code: str, end: bool = False) -> bool:
 
 
 def save_chat(ctx, chat_history, reply: bool = False) -> bool:
-    return db.save_messages(ctx["attempt_id"], chat_history, ctx.get("page"), ctx.get("chat_rev", 0), reply)
+    with db.transaction():
+        kept = db.save_messages(ctx["attempt_id"], chat_history, ctx.get("page"), ctx.get("chat_rev", 0), reply)
+        if kept and ctx.get("type") == "ade" and ctx.get("mode") == "interview":
+            ade.log_chat(ctx, chat_history)
+    return kept
 
 
 def chat_current(ctx) -> bool:
@@ -314,7 +359,7 @@ def prepare_next(ctx, chat_history, code, previous_code, diagram, router: Router
             db.add_submission(aid, code)
         save_code(ctx, code)
     if ctx["type"] == "ade":
-        return prepare_build(ctx)
+        return prepare_review(ctx) if ade.round_of(ctx) == "build" else prepare_build(ctx)
     # begin_attempt closes this problem once the next one is there: until then a reload or a model that fails comes back to it
     group = {k: ctx[k] for k in ("interview_id", "planned", "deadline", "choice")} | {"index": ctx["index"] + 1, "previous": aid, "watch": ctx.get("watch")}
     c = ctx["choice"]
@@ -338,7 +383,7 @@ def generate_problem(ctx, requirements, resume_file, router: Router):
     known = stored_statement(ctx)
     yield known, gr.update()
     try:
-        if not known or (models.has_ai() and ctx.get("mode") != "practice" and not ade.building(ctx)):  # the build round goes on without a model if it has to; a stored problem opens for practice without waiting for any model
+        if not known or (models.has_ai() and ctx.get("mode") != "practice" and ade.round_of(ctx) not in ("build", "review")):  # an interview that has begun goes on without a model if it has to; a stored problem opens for practice without waiting for any model
             connect(ctx, router)
         for text in problem_text(ctx, requirements, resume_file, router):
             yield text, gr.update()
@@ -436,8 +481,8 @@ def session_lang(ctx, lang) -> str:
 def session_rules(ctx, description, llm, lang: str, limited) -> list:
     """The first message of the chat: who the model is in this session, and what it has to know about it."""
     mode = ctx.get("mode", "interview")
-    if ctx["type"] == "ade" and mode == "interview":
-        return ade.rules(ctx, description, llm)
+    if round_ := ade.round_of({**ctx, "mode": mode}):
+        return debrief.review_rules(ctx, description) if round_ == "review" else ade.rules(ctx, description, llm)
     kind = "lld_sim" if limited else "lld" if ade.base_for(ctx) else ctx["type"]  # a codebase opened for practice has the design teacher
     return with_language(with_mode(llm.init_bot(description, kind), mode, grill_note(ctx["type"], ctx.get("grill", 0))), lang)
 
@@ -450,6 +495,8 @@ def begin_attempt(ctx, description, router: Router):
         going = ctx.get("mode") == "interview"
         if being_graded(ctx["resume"]):
             raise gr.Error(GRADING, duration=None)
+        if int(ctx["resume"]) in jobs.mine():
+            jobs.done(ctx["resume"])  # a grade that was given up: they go on instead
         if going:
             db.reopen(ctx["resume"])
         a = db.get_attempt(ctx["resume"]) if going else db.resume_attempt(ctx["resume"])
@@ -461,6 +508,7 @@ def begin_attempt(ctx, description, router: Router):
         saved_chat = db.query("SELECT role, content FROM messages WHERE attempt_id = ? AND content != '' ORDER BY id", a["id"])
         limited = going and ctx.get("minutes") and ctx["type"] == "lld"
         bot = session_rules({"mode": "practice", **ctx}, description, llm, lang, limited) + saved_chat
+        book_review({**ctx, "attempt_id": a["id"]})
         return {**ctx, "page": uuid.uuid4().hex, "base": a["code"], "chat_rev": a["chat_rev"], "problem_id": a["problem_id"], "attempt_id": a["id"], "deadline": ctx.get("deadline", 0) if going else 0, "lang": lang,
                 "starters": {lang: starter_text(ctx, lang)} if starter_known(ctx, lang) else {}, "drafts": {k: {"code": v} for k, v in db.drafts_of(a).items()}}, bot, code, code
     if ctx["problem_id"] is None:
@@ -480,7 +528,7 @@ def begin_attempt(ctx, description, router: Router):
         if ctx.get("planned") and not ctx.get("interview_id"):
             ctx["interview_id"] = db.add_interview(ctx["minutes"], ctx["planned"])
             db.set_deadline(ctx["interview_id"], deadline)
-        elif ctx["type"] == "ade" and ctx.get("interview_id"):  # the build round has a clock of its own
+        elif ctx["type"] == "ade" and ctx.get("interview_id"):  # each round has a clock of its own
             db.set_deadline(ctx["interview_id"], deadline)
         new = (problem_id, ctx["model"], ctx.get("mode", "interview"), ctx.get("interview_id"), lang, ctx.get("grill", 0))
         aid = db.next_attempt(ctx["previous"], *new) if ctx.get("previous") else db.add_attempt(*new)
@@ -492,6 +540,8 @@ def begin_attempt(ctx, description, router: Router):
         if ctx.get("watch") and ctx.get("mode") == "interview":
             integrity.start(aid, True)
     ctx = {**ctx, "page": uuid.uuid4().hex, "base": code, "chat_rev": 0, "previous": None, "problem_id": problem_id, "deadline": deadline, "lang": lang, "attempt_id": aid}
+    book_review(ctx)
+    warmup.begin(ctx, router)
     if code_langs(ctx["type"]):
         db.set_setting("code.lang", lang)
     limited = ctx.get("minutes") and ctx["type"] == "lld"
@@ -512,14 +562,13 @@ def is_closed(ctx) -> bool:
 
 def greeting(ctx) -> str:
     """The last thing on screen before anybody has said something."""
-    if (ctx or {}).get("type") == "ade" and ctx.get("mode") == "interview":
-        return fixed_messages["start_build" if ade.building(ctx) else "intro_ade"]
+    if round_ := ade.round_of(ctx):
+        return fixed_messages["intro_ade" if round_ == "warmup" else "start_review" if round_ == "review" else "start_build_agent" if ade.with_agent(ctx) else "start_build"]
     return fixed_messages["start_practice" if (ctx or {}).get("mode") == "practice" else "start"]
 
 
 def first_lines(ctx) -> list:
-    warmup = (ctx or {}).get("type") == "ade" and ctx.get("mode") == "interview" and not ade.building(ctx)
-    return ([[None, fixed_messages["start_ade"]]] if warmup else []) + [[None, greeting(ctx)]]
+    return ([[None, fixed_messages["start_ade"]]] if ade.round_of(ctx) == "warmup" else []) + [[None, greeting(ctx)]]
 
 
 BACK = "You are back. Your interview continues."
@@ -576,7 +625,8 @@ TEACH_OFF = "AI teaching is off. Switch it on at the top of this panel to ask ho
 ASK = "Explain your approach or ask a clarifying question. Enter to send, 'hint' if stuck."
 ASK_PRACTICE = "Ask how to solve it, why a choice works, or what goes wrong otherwise. Enter to send."
 ASK_BUILD = "Ask about syntax, an API, an error, or where something is. Enter to send."
-ASK_WARMUP = "Your answer. Enter to send."
+ASK_AGENT = "Tell the agent what to do, and what to leave alone. Enter to send."
+ASK_ANSWER = "Your answer. Enter to send."
 ASK_OFF = "AI teaching is off. Switch it on above to ask questions."
 
 
@@ -588,7 +638,7 @@ def chat_inputs(ctx):
     """(send button, message box): a practice chat is closed while AI teaching is switched off, so nothing can be typed or sent."""
     practice = (ctx or {}).get("mode") == "practice"
     off = practice and models.has_ai() and not teaching_on()
-    return gr.update(interactive=not off), gr.update(interactive=not off, placeholder=ASK_OFF if off else ASK_PRACTICE if practice else ASK_BUILD if ade.building(ctx) else ASK_WARMUP if (ctx or {}).get("type") == "ade" else ASK)
+    return gr.update(interactive=not off), gr.update(interactive=not off, placeholder=ASK_OFF if off else ASK_PRACTICE if practice else (ASK_AGENT if ade.with_agent(ctx) else ASK_BUILD) if ade.building(ctx) else ASK_ANSWER if (ctx or {}).get("type") == "ade" else ASK)
 
 
 def chat_panel(ctx):
@@ -658,7 +708,12 @@ def interviewer_tools(code: str, ctx) -> agent.Tools:
                 else "Their code is accepted, but the stored tests do not cover this, so it is not proof of the right answer.")
 
         tools["run_input"] = ("Run the candidate's current code on one input of your choice and get the real result.", {"call": f"The arguments as plain JSON values, for example {bank.visible_tests(p).splitlines()[0].split(runner.SEP)[0]}"}, run_input)
-    return tools
+    return {**tools, **warmup.tools(ctx)}
+
+
+def private(history, code, ctx) -> str:
+    """What only the interviewer gets with this message: the plan of a warmup, or the checked facts."""
+    return warmup.note(ctx) or checked(history, code, ctx)
 
 
 def checked(history, code, ctx, final: bool = False) -> str:
@@ -676,7 +731,7 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
         chat_display.append([None, CLOSED])
         yield chat_history, chat_display, previous_code
         return
-    build = ade.base_for(ctx) if ctx.get("mode") == "interview" else None  # this is the limited assistant of a build round
+    build = ade.base_for(ctx) if ctx.get("mode") == "interview" else None  # the assistant of a build round answers
     if build and (no := ade.refusal(chat_display[-1][0] or "", chat_history)):
         chat_display.append([None, no])
         yield chat_history, chat_display, previous_code
@@ -711,10 +766,19 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
     if ctx.get("mode") == "practice":  # a lesson only in practice, never in a graded interview; read each turn, so the switch works mid-conversation
         chat_history[:] = with_teaching(chat_history, True)
     chat_history[:] = with_voice(chat_history, bool(aloud))  # aloud: this reply is read out by voice.js
-    tools = interviewer_tools(raw_code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
+    coding = with_coder(ctx)
+    if coding and llm.provider not in agent.PROVIDERS:  # the model was changed since the interview began
+        save_chat(ctx, chat_history, reply=True)
+        chat_display.append([None, NO_AGENT])
+        yield chat_history, chat_display, previous_code
+        return
+    tools = interviewer_tools(raw_code, ctx) if not coding and db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, chat_history) else None
     try:
-        yield from send_request(code, previous_code, chat_history, chat_display, llm, tools, lambda history: checked(history, raw_code, ctx),
-                                (lambda text: ade.guard(text, build, raw_code, chat_history)) if build else None)
+        if coding:
+            yield from send_request(code, previous_code, chat_history, chat_display, llm, work=lambda history: coder.reply(llm, history, ctx, raw_code))
+        else:
+            yield from send_request(code, previous_code, chat_history, chat_display, llm, tools, lambda history: private(history, raw_code, ctx),
+                                    (lambda text: ade.guard(text, build, raw_code, chat_history)) if build else None)
     finally:
         if len(chat_history) != before and not chat_history[-1]["content"]:
             chat_history.pop()  # the model failed before its first word: no empty answer on screen later, or in what a model is sent
@@ -725,7 +789,7 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
 def timing_note(ctx) -> str:
     if not ctx.get("deadline"):
         return ""
-    used = (time.time() - ctx["deadline"]) / 60 + ctx["minutes"]
+    used = (ctx.get("ended", time.time()) - ctx["deadline"]) / 60 + ctx["minutes"]
     if used >= ctx["minutes"]:
         return f"\n\nThis was a timed interview of {ctx['minutes']} minutes and the candidate ran out of time. Grade what was finished; unfinished work is a failure."
     return f"\n\nThis was a timed interview of {ctx['minutes']} minutes. The candidate finished in {max(1, round(used))} minutes."
@@ -753,20 +817,11 @@ def transcript_of(history, who_answers: str = "Interviewer", size: int = 6000) -
     return clip("\n".join(lines), size) or "(no messages)"
 
 
-def ade_evidence(ctx, code, chat_history):
-    """What the grader of a Build with AI interview reads, and what the platform measured (api/ade.py)."""
-    rows = db.query("SELECT id FROM attempts WHERE interview_id = ? ORDER BY id", ctx["interview_id"])
-    of = lambda i: chat_history if i == ctx["attempt_id"] else db.query("SELECT role, content FROM messages WHERE attempt_id = ? ORDER BY id", i)
-    said = [h if any(m["role"] == "user" for m in h) else [] for h in (of(r["id"]) for r in rows)]
-    warmup, chat = said[0] if rows else [], said[1] if len(rows) > 1 else []
-    return ade.evidence(ctx, code, transcript_of(warmup, size=14000) if warmup else "", transcript_of(chat, "Assistant", 10000) if chat else "", timing_note(ctx) if len(rows) > 1 else "")
-
-
 def interview_sections(ctx, code, chat_history) -> Tuple[str, int, set, str]:
     """Everything the grader needs about every problem of a multi-problem interview: what was asked, how the candidate
     worked with the interviewer, what the judge said about each submission, and the code they ended with. Last, what the platform measured on each, for under the grade."""
     rows = db.query("SELECT * FROM attempts WHERE interview_id = ? ORDER BY id", ctx["interview_id"])
-    now, parts, types, results = time.time(), [], set(), []
+    now, parts, types, results = ctx.get("ended", time.time()), [], set(), []
     for i, a in enumerate(rows, 1):
         p = db.get_problem(a["problem_id"])
         live = a["id"] == ctx["attempt_id"]
@@ -803,20 +858,33 @@ TYPE_NAMES = {v: k for k, v in interview_types}
 
 
 GRADING = "This interview is being graded. The result will be in History in a minute or two."
-_grading = set()  # (whose data, attempt) while a grade is written. shortcut: one process; with several, put a lease in the database. Empty after a restart, so an interview cut off there can go on
 
 
-def _grading_key(attempt_id) -> tuple:
-    return db.place(), int(attempt_id)
+def hand_in(code, previous_code, chat_history, ctx) -> None:
+    """Store the last words and the last code. From here on everything the grade needs is in the database."""
+    if code != previous_code and code.strip():  # written but never sent: still a submission, and still graded
+        db.add_submission(ctx["attempt_id"], code)
+        if ctx["type"] != "ade":  # there it is no message: it would count as one to the assistant
+            chat_history.append({"role": "user", "content": "(final code, submitted on finish)" + CODE_MARK + code})
+    save_chat(ctx, chat_history)
 
 
-def being_graded(attempt_id) -> bool:
-    return _grading_key(attempt_id) in _grading
-
-
-def grading_now() -> set:
-    """The attempts of this user a grade is being written for."""
-    return {aid for place, aid in list(_grading) if place == db.place()}
+def grade_stored(attempt_id: int, router: Router) -> None:
+    """Grade an interview that has ended from what is stored of it: its page is gone, or was never told how it went (api/jobs.py). Raises when that does not work."""
+    a = db.get_attempt(attempt_id)
+    if a and a["ended_at"] is None and db.time_up(attempt_id):  # a review that was walked away from: see book_review
+        a = db.get_attempt(attempt_id)
+    if not a or a["mode"] != "interview" or a["ended_at"] is None or a["feedback"] is not None:  # deleted, taken up again, or graded just before the app stopped
+        return
+    p, group = db.get_problem(a["problem_id"]), db.query("SELECT minutes, planned, deadline FROM interviews WHERE id = ?", a["interview_id"])
+    ctx = {"type": p["type"], "mode": "interview", "problem_id": p["id"], "attempt_id": a["id"], "interview_id": a["interview_id"], "model": a["model"], "lang": a["lang"], "grill": a["grill"],
+           "ended": a["ended_at"], **(group[0] if group else {"minutes": 0, "planned": 1, "deadline": 0})}
+    if p["type"] == "ade":
+        about = ade.kept(a["id"])
+        ctx.update(ade=about, minutes=ade.minutes(about, ade.round_of(ctx)))
+    history = [{"role": "system", "content": ""}, *db.query("SELECT role, content FROM messages WHERE attempt_id = ? ORDER BY id", a["id"])]
+    for _ in grade_interview(p["statement"], a["code"], history, ctx, router):
+        pass
 
 
 def finish_interview(description, code, previous_code, chat_history, ctx, diagram="", *, router: Router):
@@ -830,69 +898,78 @@ def finish_interview(description, code, previous_code, chat_history, ctx, diagra
     if not save_code(ctx, code, end=True):
         yield "**This interview has already ended.** " + (GRADING if being_graded(ctx["attempt_id"]) else "Its feedback is in History.")
         return
-    # In a thread of its own: Gradio stops an event when its page is reloaded or closed, and the grade would be lost with it.
-    key, said = _grading_key(ctx["attempt_id"]), queue.Queue()
+    ctx = {**ctx, "ended": time.time()}
+    try:
+        hand_in(code, previous_code, chat_history, ctx)
+        jobs.begin(ctx["attempt_id"])  # it outlives this page and this process
+    except Exception:
+        db.reopen(ctx["attempt_id"])  # nothing was graded: they can press End again
+        raise
+    said = queue.Queue()
 
     def work():
+        error = None
         try:
-            for text in grade_interview(description, code, previous_code, chat_history, ctx, router):
+            for text in grade_interview(description, code, chat_history, ctx, router):
                 said.put((text, None))
-            said.put((None, None))
         except Exception as e:
-            logging.getLogger(__name__).exception("grading failed")  # the page may be gone
-            said.put((None, e))
+            if not isinstance(e, APIError):
+                logging.getLogger(__name__).exception("grading failed")  # the page may be gone
+            error = e
+        try:
+            said.put(not_graded(ctx, error) if error else (None, jobs.done(ctx["attempt_id"])))
+        except Exception as e:
+            logging.getLogger(__name__).exception("grading could not be closed")
+            said.put((None, error or e))
         finally:
-            try:
-                db.reopen(ctx["attempt_id"])  # does nothing once it is graded: only an interview without a grade can go on
-            finally:
-                _grading.discard(key)
-                over.set()
+            said.put((None, None))
 
-    over = threading.Event()
-    _grading.add(key)
+    # In a thread of its own: Gradio stops an event when its page is reloaded or closed.
     threading.Thread(target=contextvars.copy_context().run, args=(work,), daemon=True, name="grading").start()
     while True:
         text, error = said.get()
+        if error:
+            raise error
         if text is None:
             break
         yield text
-    over.wait()  # the page asks the database how it ended
-    if error:
-        raise error
 
 
-def grade_interview(description, code, previous_code, chat_history, ctx, router: Router):
-    if code != previous_code and code.strip():  # written but never sent: still a submission, and still graded
-        db.add_submission(ctx["attempt_id"], code)
-        if ctx["type"] != "ade":  # there it is no message: it would count as one to the assistant
-            chat_history.append({"role": "user", "content": "(final code, submitted on finish)" + CODE_MARK + code})
-    save_chat(ctx, chat_history)
+def not_graded(ctx, error: Exception) -> Tuple[Optional[str], Optional[Exception]]:
+    """(what the page says, the error it raises). With time left on the clock the interview goes on. When there is none it stays closed, and the grade is tried again."""
+    if ctx.get("deadline") and time.time() > ctx["deadline"] - 5:  # the page pressed End when the clock ran out: there is nothing to go back to
+        jobs.failed(ctx["attempt_id"], error)
+        why = f"\n\n{error}" if isinstance(error, APIError) else ""
+        return f"**Grading did not work yet**, so there is no score. It is tried again by itself in a minute, and the result will be in History. Your chat and code are saved.{why}", None
+    jobs.done(ctx["attempt_id"])
+    db.reopen(ctx["attempt_id"])
+    book_review(ctx)
+    return (f"**Grading failed**, so this attempt has no score. Your chat and code are saved in History.\n\n{error}", None) if isinstance(error, APIError) else (None, error)
+
+
+def grade_interview(description, code, chat_history, ctx, router: Router):
     graded = any(m["role"] == "user" for m in chat_history)
     grader = models.grader_for(ctx["model"])
     group, ai_round = ctx.get("planned", 1) > 1, ctx["type"] == "ade" and ctx.get("interview_id")
     if ai_round:
-        sections, found = ade_evidence(ctx, code, chat_history)
+        sections, found = debrief.evidence(ctx)
         graded = found["warmup"] or found["asked"] or found["touched"]
     elif group:
         sections, attempted, types, results = interview_sections(ctx, code, chat_history)
         graded = True
     feedback = ""
-    try:
-        if ai_round:
-            stream = ade.write(router.get(grader), sections) if graded else ["You ended this interview before you said or built anything, so there is nothing to grade."]
-        elif group:
-            stream = router.get(grader).grade_interview(sections, types.pop() if len(types) == 1 else "custom", ctx["planned"])
-        else:
-            stream = router.get(grader).end_interview(description + timing_note(ctx) + grill_grading(ctx) + db.judge_note(ctx["attempt_id"], code) + checked(chat_history, code, ctx, final=True), chat_history, ctx["type"], code=code)
-        for feedback in stream:
-            feedback = db.unfence(feedback)
-            yield feedback
-    except APIError as e:
-        yield f"**Grading failed**, so this attempt has no score. Your chat and code are saved in History.\n\n{e}"
-        return
+    if ai_round:
+        stream = debrief.write(router.get(grader), sections, found["agent"]) if graded else ["You ended this interview before you said or built anything, so there is nothing to grade."]
+    elif group:
+        stream = router.get(grader).grade_interview(sections, types.pop() if len(types) == 1 else "custom", ctx["planned"])
+    else:
+        stream = router.get(grader).end_interview(description + timing_note(ctx) + grill_grading(ctx) + db.judge_note(ctx["attempt_id"], code) + checked(chat_history, code, ctx, final=True), chat_history, ctx["type"], code=code)
+    for feedback in stream:
+        feedback = db.unfence(feedback)
+        yield feedback
     overall = None
     if graded and ai_round:
-        feedback, overall = ade.report(feedback, found)
+        feedback, overall = debrief.report(feedback, found)
     if graded:
         if not group:
             results = measured(ctx, code)
@@ -1046,6 +1123,69 @@ def confirmed(cases, description, code, lang, llm) -> list:
     return [case for i, case in enumerate(cases, 1) if i in passed]
 
 
+def change_html(change: Dict[str, Any], left: int) -> str:
+    """One proposal of the coding agent: which file, why, and the lines as a diff."""
+    e, (plus, minus) = html.escape, coder.count(change)
+    file, why = e(change["file"]), f'<p>{e(change["why"])}</p>' if change["why"] else ""
+    more = f"<span>{left} more after this</span>" if left else ""
+    return (f'<section class="change" aria-label="Proposed change to {file}"><header><b>{file}</b><span>{plus} added, {minus} removed</span>{more}</header>{why}'
+            f'{diff_html(change["diff"], "Lines that would change")}</section>')
+
+
+def diff_html(diff: str, label: str) -> str:
+    kinds, lines = {"+": ("add", "+"), "-": ("del", "\u2212")}, []
+    for i, line in enumerate(diff.splitlines()):
+        if line.startswith("@@"):
+            lines += ['<span class="gap">...</span>'] if i else []  # the first one only says where the diff starts
+            continue
+        kind, sign = kinds.get(line[:1], ("same", " "))
+        lines.append(f'<span class="{kind}"><i>{sign}</i>{html.escape(line[1:])}</span>')
+    return f'<div class="changed-lines" tabindex="0" role="region" aria-label="{html.escape(label)}">{"".join(lines)}</div>'
+
+
+def with_coder(ctx) -> bool:
+    """A graded build round with the coding agent as the assistant."""
+    return ade.with_agent(ctx) and ade.building(ctx)
+
+
+def agent_parts(ctx, working: bool = False) -> list:
+    """What stands between the chat and the message box in a round with the coding agent: what it did and its first open proposal, the buttons, and which proposal they are about."""
+    if not (ctx or {}).get("attempt_id") or not with_coder(ctx):
+        return [gr.update(value="", visible="hidden"), box(), 0]
+    did, open_ = coder.steps(ctx["attempt_id"]), [] if working else coder.waiting(ctx["attempt_id"])
+    did = f"{did} Working...".strip() if working else did
+    text = (f'<p class="did" role="status">{html.escape(did)}</p>' if did else "") + (change_html(open_[0], len(open_) - 1) if open_ else "")
+    return [gr.update(value=text, visible=visible_if(bool(text))), box(bool(open_)), open_[0]["id"] if open_ else 0]
+
+
+def agent_turn(events, ctx):
+    """The updates of the agent's reply, ten a second at most, and what it is doing. That is read again only when the text has not grown: then it took a step."""
+    out, last, at = None, None, 0.0
+    try:
+        for out in events:
+            text, now = "".join(m or "" for _, m in out[1]), time.monotonic()
+            if text == last or last is None:
+                yield *out, gr.skip(), *agent_parts(ctx, True)
+            elif now - at >= 0.1:
+                yield *out, gr.skip(), *[gr.skip()] * 3
+                at = now
+            last = text
+    except Exception:
+        if out:
+            yield *out, gr.skip(), *agent_parts(ctx)  # what it proposed before it broke off is there to be decided
+        raise
+    if out:
+        yield *out, gr.skip(), *agent_parts(ctx)
+
+
+def decide_change(accept: bool, code, ctx, change_id):
+    """Accept or decline: only this puts a proposal in the candidate's code. -> (code, what is open now)"""
+    new, why = coder.decide(ctx, code, change_id, accept, lambda text: save_code(ctx, text)) if with_coder(ctx) else (None, "")
+    if why:
+        gr.Info(why, duration=6)
+    return gr.skip() if new is None else new, *agent_parts(ctx)
+
+
 RUNNING = '<p class="cases-empty" role="status">Running your code...</p>'
 NOT_RUN = '<p class="cases-empty">This did not run.</p>'  # the message at the top says why
 
@@ -1176,7 +1316,12 @@ def get_problem_solving_ui(
     from ui import voice  # it uses this module's session helpers
 
     def reply(*args):
-        yield from voice.spoken(send_and_record(*args, router=router))
+        events, c = send_and_record(*args, router=router), args[4]
+        if with_coder(c):
+            yield from agent_turn(events, c)
+        else:
+            for out in voice.spoken(events):
+                yield *out, *[gr.skip()] * 3
 
     with gr.Tab("Interview", render=False, elem_id="tab", id="interview") as problem_tab:
         if os.getenv("IS_DEMO"):
@@ -1203,8 +1348,11 @@ def get_problem_solving_ui(
                         with gr.Row():
                             ade_level = gr.Radio(label="Level", choices=list(ade.LEVELS), value="Mid-level", elem_classes=["choice"], min_width=260)
                             ade_lang = gr.Radio(label="Language of the codebase", choices=[(name, key) for key, name in ade.LANGS.items()], value="python", elem_classes=["choice"], min_width=240)
+                        ade_helper = gr.Radio(label="Your assistant in the build round", choices=[("Limited assistant", "limited"), ("Coding agent", "agent")], value="limited", elem_classes=["choice"], elem_id="ade_helper",
+                                              info="The limited assistant explains syntax and errors, and you write the code. The coding agent reads your files, runs the checks and proposes changes, and you accept or decline each one. "
+                                                   "It needs a cloud model for Build with AI.")
                         ade_background = gr.Textbox(label="Your background, if you like", placeholder="What you have built, and what you are good or less good at.", lines=3, max_length=ade.LIMITS["background"])
-                        ade_time = gr.Checkbox(label="I need more time", value=False, container=False, info="Half as much again for both rounds. It is not mentioned as a weakness in the grade.")
+                        ade_time = gr.Checkbox(label="I need more time", value=False, container=False, info="Half as much again for every round. It is not mentioned as a weakness in the grade.")
                     form_head("Difficulty")
                     difficulty_select = gr.Radio(show_label=False, container=False, choices=[RANDOM_CHOICE, "Easy", "Medium", "Hard"], value=db.RANDOM,
                                                  elem_id="difficulty_select", elem_classes=["choice"])
@@ -1361,6 +1509,11 @@ def get_problem_solving_ui(
                                         info="Explains how to solve it, why, and what goes wrong otherwise.")
                     gr.HTML('<div id="voice_host"></div>', elem_id="voice_host_block")
                     chat = Chat(label="Chat", show_label=False, buttons=[], elem_id="chat")
+                    agent_box = gr.HTML(elem_id="agent_box", visible="hidden")
+                    with gr.Row(elem_id="change_bar", elem_classes=["off"]) as change_bar:  # both look the same: neither is the expected answer
+                        accept_btn = gr.Button("Accept", size="sm", elem_id="accept_btn", min_width=80)
+                        decline_btn = gr.Button("Decline", size="sm", elem_id="decline_btn", min_width=80)
+                    change_ref = gr.State(0)
                     msg = gr.Textbox(
                         show_label=False,
                         placeholder=ASK,
@@ -1383,7 +1536,7 @@ def get_problem_solving_ui(
             began = db.query("SELECT MIN(started_at) AS t FROM attempts WHERE id = ? OR interview_id = ?", c.get("attempt_id"), c.get("interview_id") or -1)[0]["t"]
             return f"Interview duration: {max(1, round((time.time() - began) / 60))} min" if began else ""
 
-        needs_attempt = [send_btn, msg, clear_btn, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn]
+        needs_attempt = [send_btn, msg, clear_btn, accept_btn, decline_btn, reset_btn, format_btn, play_btn, run_btn, submit_btn, compile_btn, tests_btn, debug_btn]
         for part in (*needs_attempt, lang_select, end_btn, next_btn):
             part.elem_classes.append("attempt-only")  # closed by editor.js once the interview is over
 
@@ -1417,13 +1570,13 @@ def get_problem_solving_ui(
             info, hint = langs.DEBUG_HINT[chosen]
             practice = c.get("mode") == "practice"
             more = c.get("planned", 1) > c.get("index", 1)
-            tags = ["Practice"] if practice else ["Build round" if build else "Warmup"] if graded_ade else [f"Problem {c['index']} of {c['planned']}"] if c.get("planned", 1) > 1 else []
+            tags = ["Practice"] if practice else [{"warmup": "Warmup", "build": "Build round", "review": "Review"}[ade.round_of(c)]] if graded_ade else [f"Problem {c['index']} of {c['planned']}"] if c.get("planned", 1) > 1 else []
             if c.get("problem_id") is None and c["type"] in ("coding", "lld", "system_design"):
                 tags.append("AI-written: check it")
             busy = {b: gr.update(interactive=False) for b in needs_attempt}
             return {
                 **busy, msg: gr.update(value="", interactive=False), clear_btn: gr.update(interactive=False, visible=visible_if(not graded_ade)),
-                unfinished: "",
+                unfinished: "", agent_box: gr.update(value="", visible="hidden"), change_bar: box(), change_ref: 0,
                 chat: saved_chat, feedback_acc: box(), feedback: "", feedback_next: "", interview_time: "", run_output: "", diagram_xml: "", attempt_ref: "",
                 deadline: str(c.get("deadline") or ""),  # the clock of a multi-problem interview keeps running
                 session_state: "starting", session_mode: c.get("mode", ""),
@@ -1434,7 +1587,8 @@ def get_problem_solving_ui(
                 console_tabs: gr.Tabs(selected="result" if shape == "lld" else "cases"),
                 exit_btn: gr.update(visible=visible_if(practice)), review_btn: gr.update(visible="hidden"),
                 end_btn: gr.update(interactive=False, visible=visible_if(not practice)),
-                next_btn: gr.update(value="Go to the build round" if graded_ade else "Next problem", elem_classes=["attempt-only", *(["to-build"] if graded_ade else [])],  # to-build: ask.js, timer.js, routing.js
+                next_btn: gr.update(value="Go to the review" if build and graded_ade else "Go to the build round" if graded_ade else "Next problem",
+                                    elem_classes=["attempt-only", *(["to-review" if build else "to-build"] if graded_ade else [])],  # ask.js, timer.js, routing.js
                                     visible=visible_if(more and not practice), interactive=False),
                 lang_select: gr.update(value=chosen, visible=visible_if(code_langs(c["type"])), interactive=False),
                 debug_box: gr.update(value="", info=info, placeholder=hint, interactive=False),
@@ -1461,7 +1615,7 @@ def get_problem_solving_ui(
                 lang_select: gr.update(value=lang, interactive=code_langs(c["type"])), code_label: label, code_lang: monaco, code_mode: mode,
                 chat_head: head, teach: switch, list_btn: list_button(c), problem_extra: problem_extras(c),
                 solutions_view: panel, solutions_btn: gr.update(visible=visible_if(can_ask)), submissions_view: problem_tabs.submissions_html(c),
-                **dict(zip(post_outputs, reset_post(c, lang, key))),
+                **dict(zip(post_outputs, reset_post(c, lang, key))), **dict(zip((agent_box, change_bar, change_ref), agent_parts(c))),
                 deadline: str(c["deadline"] or ""), session_state: "active", attempt_ref: str(c["attempt_id"]),
                 tests_btn: gr.update(visible=visible_if(not bank.slug_of(c)), interactive=True), restore_btn: gr.update(visible=visible_if(bool(bank.slug_of(c)))),
                 code_head: head_html({"sql": "SQL", "coding": "Code", "lld": "Code"}.get("lld" if build else c["type"], "Notes")), run_view: result_html(""),
@@ -1500,9 +1654,11 @@ def get_problem_solving_ui(
                 db.set_setting("conduct", watch)
             watched = {"watch": watch == "on"}
             if type_ == "ade":
-                role, focus, level, lang, background, more_time = about
-                said = ade.brief(role, level, lang, focus, background, load_resume_text(resume_path), more_time)
-                db.set_setting("ade.form", json.dumps([said[k] for k in ("role", "focus", "level", "lang", "background", "more_time")]))
+                role, focus, level, lang, background, more_time, helper = about
+                said = ade.brief(role, level, lang, focus, background, load_resume_text(resume_path), more_time, helper == "agent")
+                if said["agent"] and models.has_ai() and not router.has_tools(models.assigned("ade")):
+                    raise gr.Error(NO_AGENT, duration=None)
+                db.set_setting("ade.form", json.dumps([*(said[k] for k in ("role", "focus", "level", "lang", "background", "more_time")), "agent" if said["agent"] else "limited"]))
                 return {**prepare_ade(said, router), **watched}
             if type_ == "resume" and not load_resume_text(resume_path):
                 raise gr.Error("Attach your resume first: a PDF, MD or TXT file under \"Your resume\".", duration=None)
@@ -1538,7 +1694,7 @@ def get_problem_solving_ui(
                 yield {**update, opened: str(asked.get("t") or "")}
 
         FAILED = "() => window.openFailed()"
-        session_parts = [*needs_attempt, interview_type_select, difficulty_select, topic_select, unfinished, chat, feedback_acc,
+        session_parts = [*needs_attempt, agent_box, change_bar, change_ref, interview_type_select, difficulty_select, topic_select, unfinished, chat, feedback_acc,
                          feedback, feedback_next, interview_time, run_output, diagram_xml, attempt_ref, opened, deadline, session_state, session_mode, solution_acc, run_acc, canvas_acc, problem_meta,
                          description, code_label, code_lang, code_mode, code, console_tabs, exit_btn, review_btn, end_btn, next_btn, lang_select, tests_box, debug_box,
                          solutions_tab, community_tab, problem_actions, problem_tabset, ctx, chat_history, previous_code, chat_head, teach, list_btn, problem_extra,
@@ -1550,8 +1706,8 @@ def get_problem_solving_ui(
             event.failure(fn=None, js=FAILED)
             event.success(fn=run_session, inputs=[ctx, requirements, resume_file, post_key], show_progress="hidden", outputs=session_parts).failure(fn=None, js=FAILED)
 
-        ade_form = [ade_role, ade_focus, ade_level, ade_lang, ade_background, ade_time]
-        demo.load(fn=lambda: [db.get_setting("conduct", "") or gr.skip(), *(json.loads(db.get_setting("ade.form", "null")) or [gr.skip()] * len(ade_form))],  # as it was last time
+        ade_form = [ade_role, ade_focus, ade_level, ade_lang, ade_background, ade_time, ade_helper]
+        demo.load(fn=lambda: [db.get_setting("conduct", "") or gr.skip(), *[*(json.loads(db.get_setting("ade.form", "null")) or []), *[gr.skip()] * len(ade_form)][:len(ade_form)]],  # as it was last time
                   outputs=[conduct, *ade_form], show_progress="hidden")
         launch(start_btn.click(
             fn=start_context,
@@ -1671,11 +1827,11 @@ def get_problem_solving_ui(
                 text = "**Grading failed**, so this attempt has no score. Your chat and code are saved in History."
             if c.get("deadline") and time.time() >= c["deadline"] - 1:  # the clock pressed the button, maybe with another page on screen
                 gr.Info('Time is up. Your interview has ended. <a href="#session">See the result</a>', duration=None)
-            if db.get_attempt(c["attempt_id"])["status"] != "finished" and not (c.get("deadline") and time.time() >= c["deadline"]):
+            if db.get_attempt(c["attempt_id"])["status"] != "finished" and not being_graded(c["attempt_id"]) and not (c.get("deadline") and time.time() >= c["deadline"]):
                 # grading got no further than an error: the interview is still open (the database says so too), so the page must not say it is over
                 yield {**{b: gr.update(interactive=True) for b in (*needs_attempt, lang_select)}, chat: before, session_state: "active", deadline: str(c.get("deadline") or ""),
                        end_btn: gr.update(interactive=True), next_btn: gr.update(interactive=c.get("planned", 1) > c.get("index", 1)),
-                       feedback: text if text == OLD_CHAT or being_graded(c["attempt_id"]) else text + "\n\n**Your interview is still open.** Sort out the problem above, then press End the interview to grade it again."}
+                       feedback: text if text == OLD_CHAT else text + "\n\n**Your interview is still open.** Sort out the problem above, then press End the interview to grade it again."}
                 return
             score, pid = db.get_attempt(c["attempt_id"])["score"], c["problem_id"]
             # all of it once more: on a busy computer the pieces arrive together, and Gradio then drops some of the earlier ones
@@ -1696,11 +1852,13 @@ def get_problem_solving_ui(
             answer = trigger(fn=add_typed_message, inputs=[msg, chat], outputs=[msg, chat, send_btn, clear_btn]).then(
                 fn=reply,
                 inputs=[code, previous_code, chat_history, chat, ctx, diagram_xml, voice_on],
-                outputs=[chat_history, chat, previous_code, speech],
+                outputs=[chat_history, chat, previous_code, speech, agent_box, change_bar, change_ref],
             )
             replies.append(answer)
             answer.failure(fn=None, js="() => Array(2).fill({ __type__: 'update', interactive: true })", outputs=[send_btn, clear_btn])  # .then does not run when the server broke down
             answer.then(fn=lambda c, s, code, xml: (*((chat_inputs(c)[0], gr.update(interactive=True)) if s == "active" else (gr.skip(), gr.skip())), autosave(code, xml, c)), inputs=[ctx, session_state, code, diagram_xml], outputs=[send_btn, clear_btn, refused], show_progress="hidden", queue=False)
+        for button, accept in ((accept_btn, True), (decline_btn, False)):
+            button.click(fn=partial(decide_change, accept), inputs=[code, ctx, change_ref], outputs=[code, agent_box, change_bar, change_ref], show_progress="hidden")
         clear_btn.click(fn=reset_chat, inputs=[chat_history, ctx], outputs=[chat_history, chat, previous_code, refused], show_progress="hidden")
         voice_go.click(
             fn=partial(on_call, router=router), inputs=[voice_in, code, previous_code, chat_history, chat, ctx, diagram_xml],

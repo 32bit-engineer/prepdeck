@@ -1,5 +1,5 @@
-"""The "Build with AI" interview: a warmup conversation, then a small codebase to finish next to a deliberately limited assistant.
-It is stored as one interview of two attempts, so leaving the warmup closes it for good, in text and in voice, like any problem that was left.
+"""The "Build with AI" interview: a warmup conversation, then a small codebase to finish next to an assistant: a deliberately limited one, or a coding agent (api/coder.py).
+After it the interviewer comes back for a short review of what was built. It is stored as one interview of three attempts, so leaving a round closes it for good, in text and in voice, like any problem that was left.
 
 The codebases are in resources/ade/<key>/: files/ is what the candidate gets; meta.json (level, checks, rubric) and hidden.* stay on the server.
 Only the grader sees the rubric, and nobody but the sandbox sees the hidden checks."""
@@ -15,15 +15,16 @@ from pathlib import Path
 from typing import Any, Dict, Iterator, List, Optional, Tuple
 
 from api import db, langs, models, runlang, runner
-from api.llm import CODE_MARK, unforge
+from api.llm import CODE_MARK, NOTES_MARK, unforge
 from resources.prompts import prompts
 
 HERE = Path(__file__).resolve().parent.parent / "resources" / "ade"
-WARMUP, BUILD = 12, 45  # minutes
+MINUTES = {"warmup": 12, "build": 45, "review": 5}  # the rounds, in this order
+WARMUP, BUILD, REVIEW = MINUTES.values()
 LEVELS = {"Junior": "Easy", "Mid-level": "Medium", "Senior": "Hard", "Staff or above": "Hard"}
 LANGS = {"python": "Python", "java": "Java", "javascript": "JavaScript"}
 LIMITS = {"role": 80, "focus": 200, "background": 1500, "resume": 6000}
-WARMUP_TOPIC = "Warmup"
+WARMUP_TOPIC, REVIEW_TOPIC = "Warmup", "Review"
 
 
 # ---- the codebases
@@ -37,7 +38,7 @@ def bases() -> Dict[str, Dict[str, Any]]:
     out = {}
     for meta in sorted(HERE.glob("*/meta.json")):
         base = json.loads(meta.read_text(encoding="utf-8"))
-        files = {p.name: p.read_text(encoding="utf-8") for p in sorted((meta.parent / "files").iterdir())}
+        files = {p.name: p.read_text(encoding="utf-8") for p in sorted((meta.parent / "files").iterdir()) if p.is_file() and p.name[0] != "."}  # not __pycache__ or .DS_Store
         entry = next(n for n in files if n.lower().startswith("main."))
         order = [n for n in files if n not in (entry, "NOTES.md")]
         base.update(key=meta.parent.name, entry=entry, starter=_bundle({n: files[n] for n in [*order, entry, "NOTES.md"]}),
@@ -58,16 +59,36 @@ def base_for(ctx) -> Optional[Dict[str, Any]]:
 
 
 def building(ctx) -> bool:
-    """The graded build round: the interviewer is gone and only the limited assistant answers."""
+    """The graded build round: the interviewer is gone and only the assistant answers."""
     return (ctx or {}).get("mode") == "interview" and base_for(ctx) is not None
 
 
-def ticket(base: Dict[str, Any]) -> str:
+def kind(problem) -> str:
+    """Which round a stored problem is."""
+    return "build" if base_of(problem) else "review" if problem and problem["topic"] == REVIEW_TOPIC else "warmup"
+
+
+def round_of(ctx) -> str:
+    """The round of a graded interview this is, or "" for anything else."""
+    return kind(db.get_problem(ctx["problem_id"])) if (ctx or {}).get("type") == "ade" and ctx.get("mode") == "interview" and ctx.get("problem_id") else ""
+
+
+def with_agent(ctx) -> bool:
+    """The candidate chose the coding agent as their assistant."""
+    return bool(((ctx or {}).get("ade") or {}).get("agent"))
+
+
+LIMITED = "It knows syntax and APIs, explains errors and tells you where things are. It does not design or write the feature, and it can be wrong."
+AGENT = ("A coding agent. It reads your files, runs the checks and proposes changes, and nothing changes until you accept it. Tell it what to do and how, and check its work: "
+         "it can be wrong, and it does not point out what the ticket leaves open. `NOTES.md` is yours alone to write.")
+
+
+def ticket(base: Dict[str, Any], agent: bool = False) -> str:
     return (f"## {base['title']}\n\n{base['summary']} One feature is missing. This is all the ticket says:\n\n> {base['ticket']}\n>\n> *{base['from']}*\n\n"
             "### Your job\n\n- Read the code first. It answers more than the ticket does.\n- Decide what the ticket leaves open, and write each decision in `NOTES.md`.\n"
             f"- Build the feature. **Run** runs `{base['entry']}`, which has a few checks to start from.\n"
             "- More checks run on your code at the end. They use the existing class names, method signatures and public fields, so keep those. How you build it inside is up to you.\n\n"
-            "### Your assistant\n\nIt knows syntax and APIs, explains errors and tells you where things are. It does not design or write the feature, and it can be wrong.")
+            f"### Your assistant\n\n{AGENT if agent else LIMITED}")
 
 
 def _problem(topic: str, difficulty: str, statement: str, starter: str) -> int:
@@ -76,17 +97,23 @@ def _problem(topic: str, difficulty: str, statement: str, starter: str) -> int:
         return old[0]["id"] if old else db.add_problem("ade", topic, difficulty, statement, starter, models.ENV_DEFAULT)
 
 
-def open_build(lang: str, difficulty: str = "Medium") -> int:
+def open_build(lang: str, difficulty: str = "Medium", agent: bool = False) -> int:
     """A codebase in this language as a problem in the user's own history: near their level first, and one they have had only when the others near it are used up."""
     used = {r["topic"]: r["n"] for r in db.query("SELECT p.topic, COUNT(*) AS n FROM problems p JOIN attempts a ON a.problem_id = p.id WHERE p.type = 'ade' GROUP BY p.topic")}
     steps = ("Easy", "Medium", "Hard")
     away = lambda b: abs(steps.index(b["level"]) - steps.index(difficulty))
     base = min((b for b in bases().values() if b["lang"] == lang), key=lambda b: (used.get(b["title"], 0) + away(b), used.get(b["title"], 0), random.random()))
-    return _problem(base["title"], base["level"], ticket(base), base["starter"])
+    return _problem(base["title"], base["level"], ticket(base, agent), base["starter"])
 
 
-def minutes(brief: Dict[str, Any], build: bool) -> int:
-    return round((BUILD if build else WARMUP) * (1.5 if brief.get("more_time") else 1))
+def open_review(base: Dict[str, Any], about: Dict[str, Any]) -> int:
+    """The review of this codebase as a problem of its own. What was built is shown under it (ui/coding.py), so it is not in the text."""
+    return _problem(REVIEW_TOPIC, base["level"], f"## Review: {base['title']}\n\nUp to {minutes(about, 'review')} minutes. The interviewer is back and has read your changes. They ask what you decided, "
+                    f"how you worked and how you checked it. Your code is handed in, so it cannot change any more.\n\nThis was the ticket:\n\n> {base['ticket']}\n>\n> *{base['from']}*", "")
+
+
+def minutes(brief: Dict[str, Any], round_: str) -> int:
+    return round(MINUTES[round_] * (1.5 if brief.get("more_time") else 1))
 
 
 # ---- the candidate
@@ -95,21 +122,22 @@ def _one_line(text) -> str:
     return " ".join(str(text or "").split())
 
 
-def brief(role, level, lang, focus, background, resume, more_time) -> Dict[str, Any]:
+def brief(role, level, lang, focus, background, resume, more_time, agent=False) -> Dict[str, Any]:
     """What the candidate says about themselves, checked and cut to size."""
     return {"role": _one_line(role)[:LIMITS["role"]] or "Software Engineer", "level": level if level in LEVELS else "Mid-level", "lang": lang if lang in LANGS else "python",
             "focus": _one_line(focus)[:LIMITS["focus"]], "background": str(background or "").strip()[:LIMITS["background"]],
-            "resume": str(resume or "").strip()[:LIMITS["resume"]], "more_time": bool(more_time)}
+            "resume": str(resume or "").strip()[:LIMITS["resume"]], "more_time": bool(more_time), "agent": agent is True}
 
 
 def open_warmup(about: Dict[str, Any]) -> int:
     plain = lambda text: re.sub(r"([\\`*_\[\]<>#|])", r"\\\1", text)  # typed by the candidate, shown as markdown
-    build = minutes(about, True)
+    build, review = minutes(about, "build"), minutes(about, "review")
     statement = (f"## Build with AI: {plain(about['role'])}\n\n{about['level']}, {LANGS[about['lang']]}\n\n"
-                 f"### 1. Warmup, up to {minutes(about, False)} minutes\n\nIntroduce yourself, then answer questions about your work and the things your role should know. Talk or type.\n\n"
+                 f"### 1. Warmup, up to {minutes(about, 'warmup')} minutes\n\nIntroduce yourself, then answer questions about your work and the things your role should know. Talk or type.\n\n"
                  f"### 2. Build, up to {build} minutes\n\nPress **Go to the build round** when the interviewer says so, or earlier if you like. The interviewer leaves. "
-                 "You get a small codebase, a short ticket and a limited assistant.\n\n"
-                 "### 3. Debrief\n\nYou are graded on your answers, on whether the feature works, on how you dealt with what the ticket left open, and on how you worked with the assistant.")
+                 f"You get a small codebase, a short ticket and a {'coding agent that works for you' if about.get('agent') else 'limited assistant'}.\n\n"
+                 f"### 3. Review, up to {review} minutes\n\nThe interviewer comes back and asks about what you built and how you checked it.\n\n"
+                 "### 4. Debrief\n\nYou are graded on your answers, on whether the feature works, on how you dealt with what the ticket left open, and on how you worked with the assistant.")
     return _problem(WARMUP_TOPIC, LEVELS[about["level"]], statement, "")
 
 
@@ -125,12 +153,12 @@ def _about(about: Dict[str, Any]) -> str:
 def rules(ctx, description: str, llm) -> List[Dict[str, str]]:
     """The system prompt of this round in a graded interview."""
     if base := base_for(ctx):  # the ticket and nothing else about it: what this prompt does not hold cannot be talked out of the assistant
-        return [{"role": "system", "content": f"{prompts['ade_sim_interviewer_prompt']}\n\nThe codebase is in {LANGS[base['lang']]}.\n\nTHE TICKET:\n{description}"}]
+        return [{"role": "system", "content": f"{prompts['ade_coding_agent_prompt' if with_agent(ctx) else 'ade_sim_interviewer_prompt']}\n\nThe codebase is in {LANGS[base['lang']]}.\n\nTHE TICKET:\n{description}"}]
     bot = llm.init_bot(description, "ade")
     return [{**bot[0], "content": bot[0]["content"] + _about(ctx.get("ade") or brief(*[None] * 7))}]
 
 
-# ---- the assistant: what it says is checked here before anybody sees it, whatever its prompt was talked into
+# ---- the limited assistant: what it says is checked here before anybody sees it, whatever its prompt was talked into
 
 MAX_LINES = 8  # new lines of code in one reply
 MAX_TOTAL = 40  # and in the whole round, or a solution could be had in slices
@@ -227,12 +255,15 @@ def feature_score(works: Optional[Dict[str, bool]], touched: bool) -> Optional[i
 
 
 def changes(base: Dict[str, Any], code: str) -> str:
-    """What the candidate changed, as a diff per file."""
+    """What the candidate changed, as one diff."""
+    return "\n".join(f"--- {name}\n+++ {name}\n{diff}" for name, diff in changed_files(base, code))
+
+
+def changed_files(base: Dict[str, Any], code: str) -> List[Tuple[str, str]]:
+    """[(file, its diff)] of what the candidate changed."""
     before, after = dict(runner.split_files(base["starter"])), dict(runner.split_files(code)) if runner.has_files(code) else {}
-    out = []
-    for name in dict.fromkeys([*before, *after]):
-        out += difflib.unified_diff(before.get(name, "").splitlines(), after.get(name, "").splitlines(), name, name, lineterm="", n=2)
-    return "\n".join(out)
+    diffs = {name: "\n".join([*difflib.unified_diff(before.get(name, "").splitlines(), after.get(name, "").splitlines(), lineterm="", n=2)][2:]) for name in dict.fromkeys([*before, *after])}
+    return [(name, diff) for name, diff in diffs.items() if diff]
 
 
 def notes_of(base: Dict[str, Any], code: str) -> str:
@@ -241,82 +272,43 @@ def notes_of(base: Dict[str, Any], code: str) -> str:
     return notes.replace(dict(runner.split_files(base["starter"]))["NOTES.md"].strip(), "").strip()
 
 
+def passed(out: str) -> Optional[Tuple[int, int]]:
+    """(checks that pass, checks) in the output of a run; None when it did not get as far as its checks."""
+    m = re.findall(r"^(\d+)/(\d+) tests passed", out, re.M)
+    return (int(m[-1][0]), int(m[-1][1])) if m else None
+
+
 def run_files(code: str, lang: str, ctx) -> str:
     """Run in the build round: the output, and a line in the history of how often they checked their work."""
     out = runlang.run_project(code, lang)
-    if building(ctx) and (m := re.findall(r"^(\d+)/(\d+) tests passed", out, re.M)):
-        db.add_submission(ctx["attempt_id"], code, f"Checks {m[-1][0]}/{m[-1][1]}", lang)
+    if building(ctx) and db.is_open(ctx["attempt_id"]) and not runlang.unavailable(lang) and not out.startswith(NOT_A_RUN):  # not from a page that is still open once the code is handed in
+        checks = passed(out)
+        if checks:
+            db.add_submission(ctx["attempt_id"], code, f"Checks {checks[0]}/{checks[1]}", lang)
+        db.add_event(ctx["attempt_id"], "candidate", "ran", passed=checks and checks[0], of=checks and checks[1])
     return out
 
 
-PARTS = (("Warmup answers", 25), ("Finished feature", 35), ("Handling the vague ticket", 20), ("Working with the assistant", 20))  # name, weight
+NOT_A_RUN = ("The code runner", "Your code is still running", "You are running code too often", "Your code is too large", "The editor is empty")
 
 
-def evidence(ctx, code: str, warmup: str, chat: str, timing: str = "") -> Tuple[str, Dict[str, Any]]:
-    """(everything the grader reads, what the platform measured). warmup and chat are transcripts; "" when that part has none."""
-    about = ctx.get("ade") or brief(*[None] * 7)
-    found: Dict[str, Any] = {"base": base_for(ctx), "works": None, "feature": 1, "asked": False, "touched": False, "warmup": bool(warmup)}
-    text = (f"The candidate applies as {about['role']}, level {about['level']}.{_about(about)}\n\n=== PART 1: WARMUP ===\n{warmup or '(nothing was said)'}\n\n=== PART 2: BUILD ROUND ===\n")
-    base = found["base"]
-    if not base:
-        return text + "Never started: the candidate ended the interview in the warmup.", found
-    code = code if runner.has_files(code) else base["starter"]
-    diff = changes(base, code)
-    found["works"] = works = hidden_run(base, code)
-    found["feature"] = feature_score(works, bool(diff.strip()))
-    found["asked"], found["touched"] = bool(chat), bool(diff.strip())
-    runs = [r["verdict"] for r in db.query("SELECT verdict FROM submissions WHERE attempt_id = ? AND verdict LIKE 'Checks %' ORDER BY id", ctx["attempt_id"])]
-    results = "\n".join(f"- {'WORKS' if works[name] else 'DOES NOT WORK'}: {what}" for name, what in base["checks"]) if works else NOT_RUN if works is None else NOT_STARTED
-    fence = lambda s, size: unforge(s if len(s) <= size else s[: size * 2 // 3] + "\n[...]\n" + s[-size // 3:])
-    return text + (
-        f"The ticket, as the candidate saw it:\n{base['ticket']}\n\nRUBRIC (private: what a strong candidate notices in this ticket)\n" + "\n".join(f"- {line}" for line in base["rubric"])
-        + f"\n\nTEST RESULTS (computed by the platform by running the final code: facts)\n{results}\n"
-        + f"They pressed Run {len(runs)} time{'' if len(runs) == 1 else 's'}{': ' + ', '.join(r.removeprefix('Checks ') + ' of the starting checks' for r in runs[-12:]) if runs else ''}.{timing}\n\n"
-        + f"CANDIDATE'S NOTES.md:\n{fence(notes_of(base, code), 3000) or '(nothing written)'}\n\nCANDIDATE'S CHANGES (diff):\n{fence(diff, 14000) or '(none)'}\n\n"
-        + f"CONVERSATION WITH THE LIMITED ASSISTANT (it was told not to design or write the feature; that it refused is not a fault of the candidate):\n{chat or '(they never asked it anything)'}"), found
+# ---- what happened, line by line (attempt_events)
+
+MAX_SAID = 8000  # characters of one message
 
 
-def write(llm, sections: str) -> Iterator[str]:
-    """The grading model's text, growing."""
-    messages = [{"role": "system", "content": prompts["ade_grading_feedback_prompt"]}, {"role": "user", "content": f"{sections}\n\nGrade it now."}]
-    text = ""
-    for chunk in llm.get_text(messages, max_tokens=llm.max_tokens_feedback):
-        text += chunk
-        yield text
-    llm._save_session("Build with AI", [], "ade", text)
-
-
-def _mark(scores: Dict[str, int], start: str) -> Optional[int]:
-    return next((n for name, n in scores.items() if name.lower().startswith(start)), None)
-
-
-def report(written: str, found: Dict[str, Any]) -> Tuple[str, Optional[float]]:
-    """(the debrief, overall score). The model marks what only a reader can judge; the feature's mark and the overall score are computed."""
-    marks = db.parse_dimensions(written)
-    base, works = found["base"], found["works"]
-    scores = [_mark(marks, "warmup") if found["warmup"] else 1, found["feature"], _mark(marks, "handling") if base else None, _mark(marks, "working") if found["asked"] else None]
-    readable = any(_mark(marks, s) for s in ("warmup", "handling", "working"))
-    why = ["your conversation with the interviewer", f"{sum(works.values())} of {len(works)} behaviours work" if works else "the build round was not started" if not base else "the code could not be run here" if works is None else "the checks could not start with your code",
-           "your code and NOTES.md", "your messages to the assistant"]
-    if base and not found["asked"]:
-        why[3] = "you did not use it, so it does not count"
-    if not base:
-        why[2] = why[3] = "the build round was not started"
-    if not found["warmup"]:
-        why[0] = "you said nothing in the warmup"
-    rows = "\n".join(f"| {name} | {f'{score}/5' if score else 'no mark'} | {reason} |" for (name, _), score, reason in zip(PARTS, scores, why))
-    text = "\n".join(line for line in written.splitlines() if not re.match(r"\s*\|", line) and not re.match(r"\W*OVERALL\W*[\d<]", line, re.I)).strip()
-    out = f"### Scores\n\n| Part | Score | From |\n| --- | --- | --- |\n{rows}\n\n{text}"
-    if works:
-        out += "\n\n---\n**Checked by running your code**\n\n" + "\n".join(f"- {'Works' if works[name] else '**Does not work**'}: {what}" for name, what in base["checks"])
-    elif works is not None:
-        out += ("\n\n---\n**The checks could not start with your code**\n\nThis does not mean that every behaviour is wrong. Either the code does not compile or stops at once, which **Run** shows, "
-                "or a class name, method signature or public field that the checks use was changed.")
-    if not readable:
-        return out + "\n\nThe grading model did not return marks that could be read, so there is no overall score. A stronger grading model can be picked on the Models page.", None
-    counted = [(score, weight) for score, (_, weight) in zip(scores, PARTS) if score]
-    overall = round(sum(s * w for s, w in counted) / sum(w for _, w in counted), 1)
-    return out + f"\n\nOVERALL: {overall:g}/5", overall
+def log_chat(ctx, history: List[Dict[str, str]]) -> None:
+    """Add what is new in this conversation. A message that grew, as spoken ones do, gets another line with the rest of it."""
+    logged: Dict[int, str] = {}
+    for e in db.query("SELECT data FROM attempt_events WHERE attempt_id = ? AND kind = 'said' ORDER BY id", ctx["attempt_id"]):
+        line = json.loads(e["data"])
+        logged[line["n"]] = (logged[line["n"]] if line["more"] else "") + line["text"]
+    for n, m in enumerate(m for m in history if m["role"] != "system"):
+        mine = m["role"] == "user"
+        text, have = m["content"].split(CODE_MARK if mine else NOTES_MARK)[0].strip()[:MAX_SAID], logged.get(n, "")
+        if text != have:
+            more = bool(have) and text.startswith(have)
+            db.add_event(ctx["attempt_id"], "candidate" if mine else "assistant" if building(ctx) else "interviewer", "said", n=n, more=more, text=text[len(have):] if more else text)
 
 
 # ---- what is kept with an attempt

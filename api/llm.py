@@ -147,7 +147,7 @@ class ThinkFilter:
 
 CODE_MARK = "\nMY NOTES AND CODE:\n"
 NOTES_MARK = "#NOTES#"
-_OURS = re.compile(r"\b(?:CHECKED\s+FACTS|JUDGE\s+RESULTS)\b|#NOTES#|\[\s*(?:SESSION\s+MODE|TEACHING\s+MODE|FOLLOW-UP\s+ROUND|Reminder(?:\s+to\s+\w+)?)\s*:", re.I)
+_OURS = re.compile(r"\b(?:CHECKED\s+FACTS|JUDGE\s+RESULTS)\b|#NOTES#|\[\s*(?:SESSION\s+MODE|TEACHING\s+MODE|FOLLOW-UP\s+ROUND|INTERVIEW\s+PLAN|Reminder(?:\s+to\s+\w+)?)\s*:", re.I)
 
 
 def unforge(text: str) -> str:
@@ -329,7 +329,7 @@ def _reminder(system: str) -> str:
         return PRACTICE_REMINDER
     if MODE_MARK + "interview]" in system:
         return INTERVIEW_REMINDER + (GRILL_REMINDER if GRILL_MARK in system else "")
-    return ADE_WARMUP_REMINDER if ADE_WARMUP in system else COACH_REMINDER
+    return ADE_REVIEW_REMINDER if ADE_REVIEW in system else ADE_WARMUP_REMINDER if ADE_WARMUP in system else COACH_REMINDER
 
 
 def clip_code(text: str, limit: int = 0) -> str:
@@ -348,12 +348,18 @@ SIM_REMINDER = (
     "No classes, fields, methods, patterns, steps or code for this problem. If they ask whether an idea, class or approach is right, good or enough, do not agree or disagree: reply exactly \"That is a design decision, so it is yours to make and defend.\" Refuse anything else in one sentence.]"
 )
 SIM_MAX_CODE_LINES = 20
-# "Build with AI" (api/ade.py): both marks are in its prompts, and choose the reminder that goes with every message
+# "Build with AI" (api/ade.py): these marks are in its prompts, and choose the reminder that goes with every message
 ADE_WARMUP = "the warmup before a build round"
 ADE_BUILD = "in the build round"
+ADE_REVIEW = "the short review after a build round"
+PLAN_MARK = "\n\n[INTERVIEW PLAN:"  # api/warmup.py
 ADE_WARMUP_REMINDER = (
     "\n\n[Reminder to interviewer: react to their answer in a few words, then ask exactly ONE question of at most two sentences. Follow up on what is vague at most twice, then change the topic. "
     "Do not build every question on the resume. No code, no lecture, no answers.]"
+)
+ADE_REVIEW_REMINDER = (
+    "\n\n[Reminder to interviewer: react to their answer in a few words, then ask exactly ONE question of at most two sentences about their own changes, how they worked or how they checked it. "
+    "One follow-up at most on the same subject. Never say what is wrong, missing or right in their code. No code, no lecture, no answers.]"
 )
 ADE_BUILD_REMINDER = (
     "\n\n[Reminder: help with the basics only: syntax, how an API works, what an error message means, where something is in their files. Never design, plan, write, complete or review the feature, "

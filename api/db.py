@@ -222,6 +222,13 @@ def reopen(attempt_id) -> None:
     execute("UPDATE attempts SET ended_at = NULL, last_active = ? WHERE id = ? AND status != 'finished'", time.time(), attempt_id)
 
 
+def time_up(attempt_id) -> bool:
+    """End an interview whose clock ran out with nobody there to do it. False: it is still going on, or has ended already."""
+    now = time.time()
+    return _change("""UPDATE attempts SET ended_at = ? WHERE id = ? AND ended_at IS NULL AND feedback IS NULL
+                      AND EXISTS (SELECT 1 FROM interviews i WHERE i.id = attempts.interview_id AND i.deadline > 0 AND i.deadline < ?)""", now, attempt_id, now)
+
+
 def close_attempt(attempt_id) -> None:
     """End an attempt without a grade (practice, or an earlier problem of a multi-problem interview)."""
     execute("UPDATE attempts SET status = 'finished', ended_at = COALESCE(ended_at, ?) WHERE id = ? AND status != 'expired'", time.time(), attempt_id)
@@ -317,6 +324,15 @@ def add_submission(attempt_id: int, code: str, verdict: str = "", lang: str = ""
                    time.time(), code, verdict, lang, attempt_id)
 
 
+MOST_EVENTS = 2000  # of one attempt: far more than an hour of work leaves, and an end to what a script could write
+
+
+def add_event(attempt_id: int, actor: str, kind: str, **data) -> bool:
+    """Add a line to what happened in this attempt. Lines are never changed. Nothing is added once it is graded."""
+    return _change(f"""INSERT INTO attempt_events (attempt_id, at, actor, kind, data) SELECT id, ?, ?, ?, ? FROM attempts WHERE id = ? AND {UNGRADED}
+                       AND (SELECT COUNT(*) FROM attempt_events e WHERE e.attempt_id = ?) < ?""", time.time(), actor, kind, json.dumps(data), attempt_id, attempt_id, MOST_EVENTS)
+
+
 def judge_note(attempt_id: int, final_code: str = "") -> str:
     """What the platform's own judge said about this attempt, for the grader: the grader only sees text, it can't compile."""
     rows = query("SELECT code, verdict FROM submissions WHERE attempt_id = ? AND verdict != '' ORDER BY id", attempt_id)
@@ -346,7 +362,7 @@ def save_attempt_tests(attempt_id: int, tests: str, page: Optional[str] = None, 
 
 def finish_attempt(attempt_id: int, feedback: str, score: Optional[float]) -> bool:
     """Store the grade. The first one stays: False when there already is one."""
-    return _change("UPDATE attempts SET ended_at = ?, feedback = ?, score = ?, status = 'finished' WHERE id = ? AND feedback IS NULL", time.time(), feedback, score, attempt_id)
+    return _change("UPDATE attempts SET ended_at = COALESCE(ended_at, ?), feedback = ?, score = ?, status = 'finished' WHERE id = ? AND feedback IS NULL", time.time(), feedback, score, attempt_id)
 
 
 def unfence(text: str) -> str:

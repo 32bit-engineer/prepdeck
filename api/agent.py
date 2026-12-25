@@ -37,7 +37,7 @@ def specs(tools: Tools) -> List[dict]:
             for name, (desc, params, _) in tools.items()]
 
 
-def call(tools: Tools, name: str, args) -> str:
+def call(tools: Tools, name: str, args, clip: int = OUTPUT_CLIP) -> str:
     if name not in tools:
         return f"Unknown tool {name}."
     try:
@@ -45,15 +45,16 @@ def call(tools: Tools, name: str, args) -> str:
     except Exception as e:  # a failing tool must not end the interview: the model hears about it and carries on
         logging.warning(f"Interviewer tool {name} failed: {e}")
         return f"The tool failed: {e}"
-    return out if len(out) <= OUTPUT_CLIP else out[: OUTPUT_CLIP // 2] + "\n[...]\n" + out[-OUTPUT_CLIP // 2:]
+    return out if len(out) <= clip else out[: clip // 2] + "\n[...]\n" + out[-clip // 2:]
 
 
-def _anthropic(llm, messages, tools: Tools, max_tokens: int) -> Generator[str, None, None]:
+def _anthropic(llm, messages, tools: Tools, max_tokens: int, rounds: int = MAX_ROUNDS, clip: int = OUTPUT_CLIP) -> Generator[str, None, None]:
+    """The reply as pieces of text, with an empty piece after each round of tool calls."""
     kw = llm.build_anthropic_kwargs(messages, max_tokens)
     kw["tools"] = specs(tools)
     said = False
-    for i in range(MAX_ROUNDS):
-        if i == MAX_ROUNDS - 1:
+    for i in range(rounds):
+        if i == rounds - 1:
             kw["tool_choice"] = {"type": "none"}
         with llm.client.messages.stream(**kw) as s:
             sep = "\n\n" if said else ""
@@ -66,16 +67,17 @@ def _anthropic(llm, messages, tools: Tools, max_tokens: int) -> Generator[str, N
             return
         kw["messages"] = kw["messages"] + [
             {"role": "assistant", "content": final.content},  # thinking blocks go back unchanged
-            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": b.id, "content": call(tools, b.name, b.input)} for b in uses]},
+            {"role": "user", "content": [{"type": "tool_result", "tool_use_id": b.id, "content": call(tools, b.name, b.input, clip)} for b in uses]},
         ]
+        yield ""
 
 
-def _openai(llm, messages, tools: Tools, max_tokens: int) -> Generator[str, None, None]:
+def _openai(llm, messages, tools: Tools, max_tokens: int, rounds: int = MAX_ROUNDS, clip: int = OUTPUT_CLIP) -> Generator[str, None, None]:
     kw = llm.build_openai_kwargs(messages, max_tokens)
     kw["tools"] = [{"type": "function", "function": {"name": s["name"], "description": s["description"], "parameters": s["input_schema"]}} for s in specs(tools)]
     said = False
-    for i in range(MAX_ROUNDS):
-        if i == MAX_ROUNDS - 1:
+    for i in range(rounds):
+        if i == rounds - 1:
             kw["tool_choice"] = "none"
         msg = llm.client.chat.completions.create(**kw).choices[0].message
         if msg.content and msg.content.strip():
@@ -90,7 +92,8 @@ def _openai(llm, messages, tools: Tools, max_tokens: int) -> Generator[str, None
                 args = json.loads(c.function.arguments or "{}")
             except ValueError:
                 args = {}
-            kw["messages"].append({"role": "tool", "tool_call_id": c.id, "content": call(tools, c.function.name, args)})
+            kw["messages"].append({"role": "tool", "tool_call_id": c.id, "content": call(tools, c.function.name, args, clip)})
+        yield ""
 
 
 def chat(llm, chat_history: List[Dict[str, str]], tools: Tools, code: Optional[str] = None) -> Generator[str, None, None]:
@@ -111,7 +114,8 @@ def chat(llm, chat_history: List[Dict[str, str]], tools: Tools, code: Optional[s
     try:
         for chunk in bounded(lambda: run(llm, messages, tools, llm.max_tokens_chat)):
             spoke = spoke or bool(chunk.strip())
-            yield chunk
+            if chunk:
+                yield chunk
     except Exception as e:
         # a model that is slow or busy will be just as slow for the plain-chat retry, so that only follows other kinds of failure
         if spoke or (isinstance(e, APIError) and ("in time" in str(e) or "busy" in str(e))):

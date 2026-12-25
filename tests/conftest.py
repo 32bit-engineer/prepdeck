@@ -41,6 +41,13 @@ class Portable:
 
 
 @pytest.fixture(autouse=True)
+def no_plan(monkeypatch):
+    """No warmup asks a model for its plan in the background: a test would see one call more or less by chance. test_warmup.py does it itself."""
+    from api import warmup
+    monkeypatch.setattr(warmup, "begin", lambda ctx, router: None)
+
+
+@pytest.fixture(autouse=True)
 def database(request, monkeypatch, tmp_path):
     from api import db, servers, stores
     monkeypatch.setattr(db, "DATA", tmp_path / "data")  # never the real files

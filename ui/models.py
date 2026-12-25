@@ -229,7 +229,7 @@ def get_models_ui(router: Router) -> None:
                             every, every_test = tile("Every interview", "all", "Sets all eight. Empty while they differ.")
                             try_model(every_test, every)
                             for label, type_ in interview_types:
-                                row(NAMES.get(type_, label), type_)
+                                row(NAMES.get(type_, label), type_, "Also the coding agent, if you choose it. That needs a strong cloud model." if type_ == "ade" else "")
                         every.input(save_all, inputs=[every], outputs=[every, *dropdowns])
                     with gr.Group(elem_classes=["settings-card"]):
                         gr.Markdown("#### Behind the scenes\nJobs done by a model that is not talking to you.")

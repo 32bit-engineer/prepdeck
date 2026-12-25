@@ -12,11 +12,12 @@ from pygments.formatters import HtmlFormatter
 from pygments.lexers import get_lexer_by_name
 from pygments.util import ClassNotFound
 
-from api import db, lists, models, runner, saved, users
+from api import ade, db, jobs, lists, models, runner, saved, users
+from api.jobs import grading_now
 from api.llm import CODE_MARK, NOTES_MARK
 from resources.data import interview_types
 from ui.progress import NAMES
-from utils.ui import empty
+from utils.ui import empty, visible_if
 
 
 def when(ts: float) -> str:
@@ -68,14 +69,9 @@ def chat_of(attempt_id) -> list:
 
 def is_empty(a, starter: str) -> bool:
     """An attempt opened and left alone: nothing sent, submitted, graded or typed."""
-    if a["feedback"] or db.drafts_of(a) or a["code"].strip() not in ("", starter.strip()):
+    if a["feedback"] or a["mode"] == "interview" and a["id"] in jobs.mine() or db.drafts_of(a) or a["code"].strip() not in ("", starter.strip()):
         return False
     return not db.query("SELECT 1 FROM messages WHERE attempt_id = ? UNION SELECT 1 FROM submissions WHERE attempt_id = ? LIMIT 1", a["id"], a["id"])
-
-
-def grading_now() -> set:
-    from ui import coding  # which imports this page's functions
-    return coding.grading_now()
 
 
 def attempt_status(a) -> str:
@@ -85,6 +81,8 @@ def attempt_status(a) -> str:
         return badge("Saved", "")
     if a["id"] in grading_now():
         return badge("Being graded", "amber")
+    if a["id"] in jobs.mine():
+        return badge("Grading failed", "red")
     return {"expired": badge("Closed, unfinished", "amber"), "active": badge("In progress", "amber")}.get(a["status"], badge("Not graded", ""))
 
 
@@ -99,6 +97,11 @@ def attempt_html(a, p, opened: bool) -> str:
     final = a["code"].strip() or (subs[-1]["code"] if subs else "")
     if a["feedback"]:
         feedback = md(a["feedback"])
+    elif job := jobs.mine().get(a["id"]):
+        why = "It is being graded. The result will be here in a minute or two."
+        if job["failed"]:
+            why = f"This interview could not be graded. {job['error']} Your chat and code are saved: use Grade again above."
+        feedback = f'<p class="muted">{html.escape(why)}</p>'
     else:
         why = {"practice": "Practice sessions are not graded.", "expired": "This interview was closed before it was finished, so there is no verdict."}.get(
             a["mode"] if a["mode"] == "practice" else a["status"], "This attempt was not finished, so there is no verdict.")
@@ -110,7 +113,7 @@ def attempt_html(a, p, opened: bool) -> str:
     bubbles = "".join(
         f'<div class="bubble {"you" if you else "them"}"><b>{"You" if you else "Teacher" if a["mode"] == "practice" else "Assistant" if building else "Interviewer"}</b>{md(you or them)}</div>' for you, them in chat_of(a["id"]))
     chat = bubbles or '<p class="muted">No messages were sent to the interviewer in this attempt.</p>'
-    resume = "" if db.ended_interview(a) else f'<a class="secondary" href="/?resume={a["id"]}#interview">{continue_label(a)}</a>'
+    resume = "" if db.ended_interview(a) or a["id"] in jobs.mine() else f'<a class="secondary" href="/?resume={a["id"]}#interview">{continue_label(a)}</a>'
     kind = badge("Practice" if a["mode"] == "practice" else "Interview", "")
     return (f'<details class="attempt"{" open" if opened else ""}><summary><span>{when(a["started_at"])}</span>{kind}{attempt_status(a)}'
             f'<span class="muted">{html.escape(models.label(a["model"]))}</span></summary><div class="attempt-body">{resume}'
@@ -132,13 +135,21 @@ def attempts_view(problem_id, page=0):
     return (f'<div class="attempts">{body}</div>' if rows else empty("Nothing done yet", "Your attempts at this problem appear here.")), info, page, gr.update(interactive=page > 0), gr.update(interactive=page + 1 < pages)
 
 
+def given_up(problem_id) -> list:
+    """The interviews on this problem that nobody tries to grade any more."""
+    lost = [i for i, job in jobs.mine().items() if job["failed"]]
+    return [i for i in lost if (a := db.get_attempt(i)) and a["problem_id"] == problem_id]
+
+
 def problem_head(p) -> str:
     kind = NAMES.get(p["type"], p["type"])
     last = db.query("""SELECT * FROM attempts WHERE problem_id = ? AND NOT (mode = 'interview' AND status = 'finished')
                        ORDER BY COALESCE(last_active, started_at) DESC, id DESC LIMIT 1""", p["id"])
     acts = f'<a class="primary" href="/problem/{p["id"]}">Practice this problem</a>'
-    if last:
+    if last and last[0]["id"] not in jobs.mine():
         acts = f'<a class="secondary" href="/problem/{p["id"]}?fresh=1">Start again</a><a class="primary" href="/?resume={last[0]["id"]}#interview">{continue_label(last[0])}</a>'
+    if p["type"] == "ade" and ade.kind(p) == "review":  # there is nothing to practise: only one that is still running can be gone back to
+        acts = f'<a class="primary" href="/?resume={last[0]["id"]}#interview">Continue the interview</a>' if last and last[0]["status"] == "active" and last[0]["id"] not in jobs.mine() else ""
     return (f'<div class="page" data-problem="{p["id"]}"><a class="quiet back" href="#history">Back to history</a><div class="page-head"><h1>{html.escape(p["title"])}</h1>'
             f'<p>{badge(kind, "")} {badge(p["difficulty"], p["difficulty"].lower())} {html.escape(p["topic"])}</p>'
             f'<div class="page-acts">{lists.button_html("problem:" + str(p["id"]), p["title"])}{acts}</div></div></div>')
@@ -161,7 +172,7 @@ def load_table(page, sort, status, type_, search):
     db.expire_stale()  # interviews left open too long become "closed, unfinished" before you look at them
     rows, total, page = db.problems_page(page, sort, status, type_, search, PAGE_SIZE)
     items, heading = "", None
-    graded_now = {db.get_attempt(i)["problem_id"] for i in grading_now()}
+    graded_now = {a["problem_id"] for a in map(db.get_attempt, grading_now()) if a}
     for p in rows:
         at = (p["last"] or p["created_at"]) if sort == "Last attempted" else p["created_at"]
         day = day_name(at) if sort in ("Last attempted", "Newest first") else None  # headings only mean something in that order
@@ -211,6 +222,7 @@ def get_history_ui() -> None:
                 next_btn = gr.Button("Next", size="sm", scale=0, min_width=120)
         with gr.Column(elem_id="history_detail"):
             head = gr.HTML()
+            regrade = gr.Button("Grade again", variant="primary", size="sm", scale=0, min_width=130, visible="hidden", elem_id="regrade")
             attempts = gr.HTML(elem_id="attempts_view")
             with gr.Row(equal_height=True, elem_id="attempts_pager", elem_classes=["pager"]):
                 attempts_prev = gr.Button("Previous", size="sm", scale=0, min_width=120)
@@ -242,10 +254,18 @@ def get_history_ui() -> None:
             p = db.get_problem(problem_id) if problem_id else None
             if not p:
                 raise gr.Error("That problem is not in your history.", duration=None)
-            return problem_head(p), p["statement"], *attempts_view(problem_id, 0)
+            return problem_head(p), p["statement"], *attempts_view(problem_id, 0), gr.update(visible=visible_if(given_up(problem_id)))
+
+        def grade_again(problem_id):
+            """Its owner asks for the grade that was given up."""
+            for attempt_id in given_up(problem_id):
+                jobs.again(attempt_id)
+            gr.Info("It is being graded again. The result will be in History in a minute or two.", duration=6)
+            return *attempts_view(problem_id, 0), gr.update(visible="hidden")
 
         view = [attempts, attempts_info, attempt_page, attempts_prev, attempts_next]
-        go.click(open_problem, inputs=[problem], outputs=[head, statement, *view], trigger_mode="always_last", show_progress="hidden").failure(fn=None, js="() => { location.hash = 'history'; }")
+        go.click(open_problem, inputs=[problem], outputs=[head, statement, *view, regrade], trigger_mode="always_last", show_progress="hidden").failure(fn=None, js="() => { location.hash = 'history'; }")
+        regrade.click(grade_again, inputs=[problem], outputs=[*view, regrade], show_progress="hidden")
         attempts_prev.click(lambda i, n: attempts_view(i, n - 1), inputs=[problem, attempt_page], outputs=view)
         attempts_next.click(lambda i, n: attempts_view(i, n + 1), inputs=[problem, attempt_page], outputs=view)
         save_problem.click(lambda i: gr.Info(saved.add_problem(i), duration=4), inputs=[problem])

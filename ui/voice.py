@@ -5,7 +5,7 @@ import json
 import logging
 import time
 
-from api import agent, db, voice
+from api import ade, agent, db, voice
 from api.diagram import with_diagram
 from api.llm import NOTES_MARK, unforge, unforged, with_teaching, with_voice
 from ui import coding
@@ -70,12 +70,12 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
             raise APIError(coding.OLD_CHAT)
         if op == "live":
             history[:] = with_voice(with_teaching(history, practice), False)  # live speech has rules of its own (voice.MANNERS)
-            reply = voice.live_session(history, work, "practice" if practice else "ade" if ctx.get("type") == "ade" else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""), coding.checked(history, code, ctx))
+            reply = voice.live_session(history, work, "practice" if practice else "review" if ade.round_of(ctx) == "review" else "ade" if ctx.get("type") == "ade" else "interview", str(ask["sdp"])[:20000], str(ask.get("state") or ""), coding.private(history, code, ctx))
         elif op == "look":  # what is on their screen, for the live model's background context
             reply = {"work": unforge(work[:12000]) + (coding.checked(history, code, ctx) if work.strip() else "")}
         elif op == "review":  # the live model wants something checked: the chat model does it, with the same tools as in a typed interview
             llm = router.get(ctx.get("chat_model") or ctx["model"])
-            asked = [*unforged(history), {"role": "user", "content": ASK_REVIEW + coding.checked(history, code, ctx)}]
+            asked = [*unforged(history), {"role": "user", "content": ASK_REVIEW + coding.private(history, code, ctx)}]
             tools = coding.interviewer_tools(code, ctx) if db.get_setting("agent.enabled", "1") == "1" and agent.usable(llm, asked) else None
             said, _, notes = "".join(agent.chat(llm, asked, tools, work) if tools else llm.chat(asked, work)).partition(NOTES_MARK)
             if notes.strip() and history[-1]["role"] == "assistant":

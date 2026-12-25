@@ -36,6 +36,14 @@ CREATE TABLE IF NOT EXISTS messages (
 CREATE TABLE IF NOT EXISTS submissions (
     id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL REFERENCES attempts(id),
     created_at REAL NOT NULL, code TEXT NOT NULL);
+-- what happened in a Build with AI interview, line by line and never changed: messages is written anew with every save, so nothing can point at a row of it
+CREATE TABLE IF NOT EXISTS attempt_events (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, attempt_id INTEGER NOT NULL REFERENCES attempts(id),
+    at REAL NOT NULL, actor TEXT NOT NULL, kind TEXT NOT NULL, data TEXT NOT NULL);
+-- grades that are still to be written, of everybody (api/jobs.py)
+CREATE TABLE IF NOT EXISTS grading_jobs (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT NOT NULL, attempt_id INTEGER NOT NULL, tries INTEGER NOT NULL, due REAL NOT NULL,
+    failed INTEGER NOT NULL DEFAULT 0, error TEXT NOT NULL, UNIQUE (owner, attempt_id));
 CREATE TABLE IF NOT EXISTS solutions (problem_id INTEGER NOT NULL, lang TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (problem_id, lang));
 -- tested solutions of problem-bank questions, kept in the shared database so they are written once for everyone
 CREATE TABLE IF NOT EXISTS bank_solutions (slug TEXT NOT NULL, lang TEXT NOT NULL, body TEXT NOT NULL, PRIMARY KEY (slug, lang));
@@ -82,6 +90,7 @@ CREATE TABLE IF NOT EXISTS list_items (
 CREATE INDEX IF NOT EXISTS idx_attempts_problem ON attempts(problem_id);
 CREATE INDEX IF NOT EXISTS idx_messages_attempt ON messages(attempt_id);
 CREATE INDEX IF NOT EXISTS idx_submissions_attempt ON submissions(attempt_id);
+CREATE INDEX IF NOT EXISTS idx_events_attempt ON attempt_events(attempt_id);
 """
 
 # columns added after the first release; existing databases get them on first connect
@@ -114,7 +123,7 @@ CREATE INDEX IF NOT EXISTS idx_feed_kind_rank ON feed_items(kind, rank);
 
 # What everybody uses together, only ever in the shared place. Any other table is an account's own.
 SHARED_TABLES = ("users", "refresh_tokens", "otps", "old_usernames", "follows", "profile_views", "community_solutions", "community_images",
-                 "bank_solutions", "feed_items", "feed_seen", "feed_pages", "learn_pages", "llm_usage", "llm_keys")
+                 "bank_solutions", "feed_items", "feed_seen", "feed_pages", "learn_pages", "llm_usage", "llm_keys", "grading_jobs")
 
 OLD_ID, NEW_ID = "id INTEGER PRIMARY KEY,", "id INTEGER PRIMARY KEY AUTOINCREMENT,"
 

@@ -153,8 +153,14 @@ This is off unless you switch it on.
 
 ## Build with AI
 
-- The warmup uses the interview model, the build round's assistant the "limited assistant" model, and the debrief the grading model, all set on the Models page. A small model is fine for the assistant.
-- The warmup lasts up to 12 minutes and the build round up to 45. "I need more time" adds half to both.
+- The warmup uses the interview model and the debrief the grading model, both set on the Models page. The build round's assistant is your choice before you start:
+  - **Limited assistant:** explains syntax, errors and where things are. It uses the "limited assistant" model, and a small one is fine.
+  - **Coding agent:** reads your files, runs the checks and proposes changes, which you accept or decline one by one. It uses the Build with AI model, which has to come from Anthropic, OpenAI, Google Gemini, OpenRouter or DeepSeek. One message can take up to 8 model calls (`MAX_TOKENS_AGENT` sets the length of each, 4000 by default), so it costs more than the limited one.
+- The coding agent has no terminal and no files but the ones in your editor. Its code runs in the same runner as yours. It does not get the hidden checks or the marking guide.
+- The warmup lasts up to 12 minutes, the build round up to 45 and the review up to 5. "I need more time" adds half to each.
+- While you answer the first question, the interview model writes a plan of three to six skills for your role, level and background (one short call). The interviewer follows it and keeps track of what your answers showed, and the debrief lists it. This needs a model from Anthropic, OpenAI, Google Gemini, OpenRouter or DeepSeek. With any other model, or when the call fails, the interviewer chooses the subjects alone.
+- In the review the interviewer has read your changes, your `NOTES.md` and how you worked, and asks about them. If you close the page then, the interview is graded once the review's clock has run out.
+- The marks in the debrief name the moments behind them. Those come from the stored history of the interview, not from the grading model, which only says which ones to show.
 - The hidden checks run in the same runner as every other project, so the language has to be available there. Without a runner the feature gets no mark, and the rest is still graded.
 - The role, background and resume text are stored with the interview in your own database, and go to the model that interviews and grades you.
 - To add a codebase, copy a folder in `resources/ade/`, and put its solution in `tests/ade_solutions/`. The tests check that the starter fails and the solution passes.

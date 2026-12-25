@@ -98,7 +98,7 @@ def test_the_grader_gets_them_for_the_whole_conversation(ctx, monkeypatch):
     llm.get_text = lambda messages, **k: seen.append(messages) or iter(["OVERALL: 4/5"])
     router = type("R", (), {"get": lambda self, spec: llm})()
     talk = said("[10,15] gives 9", "ok", "a", "b", "c", "d")
-    list(coding.grade_interview(STATEMENT, PAIR, PAIR, talk, ctx, router))
+    list(coding.grade_interview(STATEMENT, PAIR, talk, ctx, router))
     assert "pair([10, 15]) = 5" in seen[0][1]["content"] and "outrank the transcript" in seen[0][0]["content"]
 
 
@@ -165,7 +165,7 @@ def test_the_grade_shows_what_was_measured(ctx):
     llm = fake_llm()
     llm.get_text = lambda messages, **k: iter(["OVERALL: 2/5"])
     router = type("R", (), {"get": lambda self, spec: llm})()
-    *_, shown = coding.grade_interview(STATEMENT, WRONG, WRONG, said("done"), ctx, router)
+    *_, shown = coding.grade_interview(STATEMENT, WRONG, said("done"), ctx, router)
     assert "**Wrong answer 1/2** (first failing: test 2). Submitted 2 times, first accepted on try 2." in shown
     assert db.get_attempt(ctx["attempt_id"])["score"] == 2
 

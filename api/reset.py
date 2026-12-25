@@ -2,7 +2,7 @@
 
 from typing import Dict, List, Tuple
 
-from api import db
+from api import db, jobs
 
 def _undo_tasks(kind: str) -> List[str]:
     """The plan ticks off tasks from what you did. When that work is erased the ticks, the revision tasks it spawned and the sprint reviews of it go too."""
@@ -19,7 +19,7 @@ GROUPS: Dict[str, Tuple[str, str, str, List[str]]] = {
         "Interviews, practice and History",
         "every problem in History with its attempts, chats, submitted code and scores, and the plan ticks, list entries and saved problems that point to them",
         "SELECT COUNT(*) FROM problems",
-        ["DELETE FROM messages", "DELETE FROM submissions", "DELETE FROM attempts", "DELETE FROM interviews", "DELETE FROM problems",
+        ["DELETE FROM messages", "DELETE FROM submissions", "DELETE FROM attempt_events", "DELETE FROM attempts", "DELETE FROM interviews", "DELETE FROM problems",
          "DELETE FROM list_items WHERE ref LIKE 'problem:%'", "DELETE FROM saved WHERE kind = 'problem'"] + _undo_tasks("practice"),
     ),
     "learn": (
@@ -49,4 +49,6 @@ def reset(keys) -> List[str]:
         for k in chosen:
             for sql in GROUPS[k][3]:
                 con.execute(sql)
+    if "interviews" in chosen:
+        jobs.forget()
     return [GROUPS[k][0] for k in chosen]

@@ -1,5 +1,6 @@
 import logging
 import os
+from functools import partial
 from pathlib import Path
 
 import gradio as gr
@@ -13,10 +14,10 @@ from api.models import Router
 from utils.config import Config
 from utils.errors import hook_failures
 from resources.prompts import prompts
-from api import auth, bank, db, game, integrity, keys, lists, migrate, relay, sheet, voice
+from api import auth, bank, db, game, integrity, jobs, keys, lists, migrate, relay, sheet, voice
 from ui.admin import get_admin_ui
 from ui.achievements import get_achievements_ui
-from ui.coding import get_problem_solving_ui
+from ui.coding import get_problem_solving_ui, grade_stored
 from ui.dashboard import get_dashboard_ui
 from ui.history import get_history_ui
 from ui.learn import get_learn_ui
@@ -112,6 +113,7 @@ def main():
     auth.ensure_admin()  # ADMIN_EMAIL and ADMIN_PASSWORD in .env
     bank.ensure_async()  # first run: download and build the problem bank in the background
     demo = create_interface(llm)
+    jobs.start(partial(grade_stored, router=Router(llm)))  # grades that a restart cut off
 
     # Launch the Gradio interface
     state = Route("/game/state", lambda request: JSONResponse(game.state()))  # polled by ui/assets/game.js
