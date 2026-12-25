@@ -177,13 +177,15 @@ def _mark(args, expected) -> str:
 
 MIN_CASES = 10
 MIN_REVIEWED = 6  # enough for a problem whose cases were checked one by one (WRONG)
-CHECKED = 5  # PRAGMA user_version of a bank whose cases went through settle()
+CHECKED = 6  # PRAGMA user_version of a bank whose cases went through settle()
 
 
 def settle(con) -> None:
     """Leave only problems and cases with one right answer, and cases inside the limits the statement gives: a right solution may
     size an array by them, or read the first letter of a word that is never empty. Also run once on a bank built by an earlier version."""
     con.executemany("UPDATE bank SET ordering = ? WHERE slug = ?", [(order, slug) for slug, order in ORDER.items()])
+    for slug, title, statement in con.execute("SELECT slug, title, statement FROM bank WHERE instr(statement, ?) > 0", ("\\r\n",)).fetchall():
+        con.execute("UPDATE bank SET statement = ? WHERE slug = ?", (mended(title, statement), slug))
     for slug, statement in con.execute("SELECT slug, statement FROM bank").fetchall():
         if slug in SEVERAL_SLUGS or SEVERAL_ANSWERS.search(statement):
             con.execute("DELETE FROM bank WHERE slug = ?", (slug,))
@@ -308,6 +310,21 @@ def java_starter(name: str, names: List[str], kinds: List[str], ret: str) -> str
     return f"public class Solution {{\n    public {ret} {name}({params}) {{\n        \n    }}\n}}"
 
 
+STRAY = re.compile(r"(?:\\r)+[ \t]*$", re.M)  # some texts of the dataset end their lines with a written-out \\r
+
+
+def mended(title: str, statement: str) -> str:
+    """A stored statement that still has the stray marks: they hid its examples and constraints from markdown(), so it is taken apart and made again."""
+    text, block = [], False
+    for line in statement.split("\n")[1:]:  # without its title
+        if line.startswith("```"):
+            block = not block
+            text.append("")
+        else:
+            text.append(line if block else re.sub(r"\\([\\`*_<>\[\]#|])", r"\1", line))
+    return tidy(markdown(title, "\n".join(text)))
+
+
 def markdown(title: str, text: str) -> str:
     out, block = [f"## {title}", ""], []
     constraints = False
@@ -317,7 +334,7 @@ def markdown(title: str, text: str) -> str:
             out.extend(["```text", *block, "```", ""])
             block.clear()
 
-    for line in text.replace("\xa0", " ").split("\n"):
+    for line in STRAY.sub("", text.replace("\xa0", " ")).split("\n"):
         s = line.strip()
         if re.match(r"(Example \d+:|Example:)$", s):
             flush()

@@ -353,3 +353,15 @@ def test_numbers_no_java_type_can_hold_are_dropped(tmp_path, monkeypatch):
         (tmp_path / f"LeetCodeDataset-{part}.jsonl").write_text("\n".join(map(json.dumps, some)))
     bank.build(str(tmp_path))
     assert bank.get("mixed")["ntests"] == 12 and not bank.get("hopeless")
+
+
+def test_line_ends_written_out_as_text_are_removed(filled):
+    """32 texts of the dataset end their lines with a written-out \\r, which also hid their examples and constraints."""
+    raw = "Take [nums].\\r\n\\r\n\\r\nExample 1:\\r\n\\r\nInput: k = 1\\r\nOutput: 2\\r\n \\r\nConstraints:\\r\n\\r\n1 <= k <= 104\\r"
+    good = bank.tidy(bank.markdown("Two Sum", raw))
+    assert "\\r" not in good and good.endswith("```text\nInput: k = 1\nOutput: 2\n```\n\n**Constraints:**\n\n- `1 <= k <= 10^4`")
+    stored = "## Two Sum\n\nTake \\[nums\\].\\\\r\n\n\\\\r\n\nExample 1:\\\\r\n\n```text\nInput: k = 1\\r\nOutput: 2\\r\n \\r\nConstraints:\\r\n\\r\n1 <= k <= 104\\r\n```"
+    with sqlite3.connect(bank.path()) as con:  # a bank built by an earlier version
+        con.execute("UPDATE bank SET statement = ? WHERE slug = 'two-sum'", (stored,))
+        bank.settle(con)
+    assert bank.get("two-sum")["statement"] == good
