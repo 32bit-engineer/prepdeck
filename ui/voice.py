@@ -19,17 +19,22 @@ ASK_REVIEW = ("(Voice call: the interviewer asked you to check before answering.
 def spoken(events):
     """send_and_record, plus the reply so far as {id, text, done} for voice.js to read aloud while it is still being written.
     The page draws the whole conversation again each time, so in a long one a step for every token holds up the voice: ten a second, and none for the private notes."""
-    id_, first, last, sent, at = str(time.time_ns()), None, None, None, 0.0
-    for history, display, code in events:
-        if first is None:
-            first = max((i for i, (user, _) in enumerate(display) if user is not None), default=-1) + 1
-        last = history, display, code
-        text, now = readable("\n\n".join(m for _, m in display[first:] if m)), time.monotonic()
-        if sent is None or text != sent and now - at >= 0.1:
-            sent, at = text, now
-            yield *last, json.dumps({"id": id_, "text": text, "done": False})
+    id_, first, last, sent, at, broke = str(time.time_ns()), None, None, None, 0.0, None
+    try:
+        for history, display, code in events:
+            if first is None:
+                first = max((i for i, (user, _) in enumerate(display) if user is not None), default=-1) + 1
+            last = history, display, code
+            text, now = readable("\n\n".join(m for _, m in display[first:] if m)), time.monotonic()
+            if sent is None or text != sent and now - at >= 0.1:
+                sent, at = text, now
+                yield *last, json.dumps({"id": id_, "text": text, "done": False})
+    except Exception as e:  # the last words, and the mark that they broke off, may not be on the page yet; and the voice waits for "done"
+        broke = e
     if last:
         yield *last, json.dumps({"id": id_, "text": readable("\n\n".join(m for _, m in last[1][first:] if m)), "done": True})
+    if broke:
+        raise broke
 
 
 def on_call(message, code, previous_code, history, display, ctx, diagram, *, router):
