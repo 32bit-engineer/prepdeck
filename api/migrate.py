@@ -72,7 +72,7 @@ def run() -> None:
     if not sources:
         return _say(f"No SQLite data in {db.DATA}, nothing to copy.")
     try:
-        with tempfile.TemporaryDirectory() as folder, server.connect(0) as con, closing(server.dial()) as turn:
+        with tempfile.TemporaryDirectory() as folder, closing(server.dial()) as turn, server.connect(0) as con:  # the turn ends after con has committed
             turn.cursor().execute(server.SETUP)  # held until the end: another copy of the app that starts now waits, and then finds the work done
             if not _untouched(con):
                 return
