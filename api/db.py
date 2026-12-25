@@ -402,11 +402,11 @@ PROBLEM_STATUSES = {"All": "1 = 1", "Graded": "best IS NOT NULL", "Ungraded": "b
 
 def problems_page(page: int, sort: str, status: str, type_: str = "All", search: str = "", size: int = 10):
     """One page of the history table. Returns (rows, total matching, page actually shown)."""
-    inner = """SELECT p.id, p.title, p.type, p.topic, p.difficulty, p.created_at,
+    inner = """SELECT p.id, p.title, p.type, p.topic, p.difficulty, p.created_at, p.starter_code,
                       COUNT(a.id) AS attempts, MAX(a.score) AS best, MAX(CASE WHEN a.last_active > a.started_at THEN a.last_active ELSE a.started_at END) AS last
                FROM problems p LEFT JOIN attempts a ON a.problem_id = p.id
                WHERE (? = 'All' OR p.type = ?) AND (? = '' OR instr(lower(p.title || ' ' || p.topic), lower(?)) > 0)
-               GROUP BY p.id, p.title, p.type, p.topic, p.difficulty, p.created_at"""
+               GROUP BY p.id, p.title, p.type, p.topic, p.difficulty, p.created_at, p.starter_code"""
     args = (type_, type_, search or "", search or "")
     where = PROBLEM_STATUSES[status]
     total = query(f"SELECT COUNT(*) AS n FROM ({inner}) p WHERE {where}", *args)[0]["n"]
@@ -415,7 +415,15 @@ def problems_page(page: int, sort: str, status: str, type_: str = "All", search:
     return rows, total, page
 
 
+# Every round of a Build with AI interview is stored with the interview's one grade. It counts once: on the build, or on the warmup when it
+# ended there. For queries on attempts a and problems p.
+ONCE = """(p.type <> 'ade' OR a.interview_id IS NULL OR a.id = (SELECT MAX(x.id) FROM attempts x JOIN problems y ON y.id = x.problem_id
+           WHERE x.interview_id = a.interview_id AND y.topic <> 'Review'))"""
+
+
 def group_of(type_: str, topic: str) -> str:
+    if type_ == "ade":
+        return "Build with AI"  # every codebase is a topic of its own, and none is met often enough to be graded
     for group, topics in topic_groups.get(type_, {}).items():
         if topic in topics:
             return group
@@ -434,8 +442,8 @@ def topic_stats() -> List[Dict[str, Any]]:
     A group is graded once it has MIN_PROBLEMS distinct graded problems. Each problem counts once, with its latest
     graded score; mastery (0-100) weights recently practiced and harder problems more."""
     rows = query(
-        """SELECT p.id, p.type, p.topic, p.difficulty, p.title, a.score, a.feedback, a.started_at
-           FROM attempts a JOIN problems p ON p.id = a.problem_id
+        f"""SELECT p.id, p.type, p.topic, p.difficulty, p.title, a.score, a.feedback, a.started_at
+           FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE {ONCE}
            ORDER BY a.started_at DESC, a.id DESC"""
     )
     groups: Dict[tuple, List[Dict[str, Any]]] = {}

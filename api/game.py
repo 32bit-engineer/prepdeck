@@ -39,9 +39,9 @@ def longest_streak(days) -> int:
 
 def counts(days, quest_days) -> Dict[str, int]:
     r = db.query(
-        """WITH ok AS (SELECT DISTINCT p.id, p.type, p.topic, p.difficulty FROM problems p JOIN attempts a ON a.problem_id = p.id
+        f"""WITH ok AS (SELECT DISTINCT p.id, p.type, p.topic, p.difficulty FROM problems p JOIN attempts a ON a.problem_id = p.id
                        JOIN submissions s ON s.attempt_id = a.id WHERE s.verdict LIKE '%Accepted%'),
-                graded AS (SELECT a.score, p.type FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.score IS NOT NULL)
+                graded AS (SELECT a.score, p.type FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.score IS NOT NULL AND {db.ONCE})
            SELECT (SELECT COUNT(*) FROM ok) AS solved,
                   (SELECT COUNT(*) FROM ok WHERE difficulty = 'Hard') AS hard,
                   (SELECT COUNT(DISTINCT topic) FROM ok WHERE type = 'coding') AS topics,

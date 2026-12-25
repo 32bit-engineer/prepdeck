@@ -177,3 +177,29 @@ def test_judge_note_reports_the_platform_verdicts(tmp_path, monkeypatch):
     assert "do not say otherwise" in note
     stale = db.judge_note(aid, "C")  # Accepted was for B: it must not vouch for what was typed since
     assert "edited after" in stale and "do not say otherwise" not in stale and "about the earlier code" in stale
+
+
+def test_a_build_with_ai_interview_counts_as_one_grade():
+    """Its rounds all carry the grade of the whole interview."""
+    from api import game, plan
+    from ui import dashboard, profile
+    before = plan.xp()
+    for n, rounds in enumerate((("Warmup", "Refund part of an order", "Review"), ("Warmup",)), 1):  # the second one ended in the warmup
+        for topic in rounds:
+            aid = db.add_attempt(db.add_problem("ade", topic, "Medium", f"## {topic}", "", "m"), "m")
+            db.execute("UPDATE attempts SET interview_id = ? WHERE id = ?", n, aid)
+            db.finish_attempt(aid, "fb", 5 - n)
+    mine = [s for s in db.topic_stats() if s["type"] == "ade"]
+    assert [(s["group"], s["solved"], sorted(p["topic"] for p in s["problems"])) for s in mine] == [("Build with AI", 2, ["Refund part of an order", "Warmup"])]
+    assert plan.xp() == before + 200 and dashboard.grades()["ade"] == (3.5, 2) and game.counts([], {})["interviews"] == 2
+    assert "2 graded" in profile._rounds() and "2 graded" in dashboard.ready_html()
+
+
+def test_history_counts_the_attempts_it_shows():
+    from ui import history
+    pid, _ = attempt(score=3)
+    db.add_attempt(pid, "m")  # opened and left alone
+    left = db.add_problem("coding", "Heaps", "Easy", "## Only opened", "", "m")
+    db.add_attempt(left, "m", "practice")
+    page = history.load_table(0, "Newest first", "All", "All", "")[0]
+    assert "1 attempt<" in page and "2 attempts" not in page and "opened, nothing done yet" in page

@@ -29,12 +29,12 @@ def ago(ts: float) -> str:
     return "today" if days < 1 else "yesterday" if days == 1 else f"{days} days ago" if days < 60 else f"{days // 30} months ago"
 
 
-ROUNDS = (("coding", "Coding"), ("lld", "Low-level design"), ("system_design", "System design"), ("sql", "SQL"), ("concepts", "Concepts"), ("resume", "Resume"))
+ROUNDS = (("coding", "Coding"), ("lld", "Low-level design"), ("system_design", "System design"), ("sql", "SQL"), ("concepts", "Concepts"), ("resume", "Resume"), ("ade", "Build with AI"))
 
 
 def grades() -> dict:
     """type -> (average grade, how many), of the kinds of interview that have one."""
-    return {r["type"]: (r["avg"], r["n"]) for r in db.query("SELECT p.type, AVG(a.score) AS avg, COUNT(*) AS n FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.score IS NOT NULL GROUP BY p.type")}
+    return {r["type"]: (r["avg"], r["n"]) for r in db.query(f"SELECT p.type, AVG(a.score) AS avg, COUNT(*) AS n FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.score IS NOT NULL AND {db.ONCE} GROUP BY p.type")}
 
 
 def finding() -> str:
@@ -82,7 +82,7 @@ def ready_html() -> str:
         else:
             start = button("Start one", "pick_bridge", "pick", json.dumps([type_, db.RANDOM, db.RANDOM]), "#interview", "text")
             cells += f'<li class="untried"><span>{label}</span><b>-</b>{five(0)}<small>Not tried. {start}</small></li>'
-    counts = db.query("SELECT (SELECT COUNT(*) FROM attempts WHERE score IS NOT NULL) AS graded, (SELECT COUNT(DISTINCT key) FROM activity WHERE kind = 'read') AS topics")[0]
+    counts = db.query(f"SELECT (SELECT COUNT(*) FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.score IS NOT NULL AND {db.ONCE}) AS graded, (SELECT COUNT(DISTINCT key) FROM activity WHERE kind = 'read') AS topics")[0]
     done = f'{len(bank.solved())} solved, {counts["graded"]} graded, {counts["topics"]} topic{"" if counts["topics"] == 1 else "s"} read'
     return f'<section class="card ready"><div class="card-top"><h2>Readiness</h2><small class="muted">{done}</small></div><ul class="strip">{cells}</ul></section>'
 
@@ -131,7 +131,7 @@ def feed_view(view: str, search: str = "", page: int = 0, sort: str = SORT):
         items = [
             f'<div class="item"><a href="{e(feed.web_url(x["url"]) or "#")}" target="_blank" rel="noopener noreferrer">{e(x["title"])}</a>'
             f'<p>{e(whole_words(x["excerpt"]))}</p><div class="item-meta">{"".join(f"<span class=chip>{e(a)}</span>" for a in x["areas"])}'
-            f'<span>{x["votes"]} upvotes</span><span>{ago(x["created"])}</span><span>LeetCode</span>{save_button(x["url"], done)}</div></div>'
+            f'<span>{x["votes"]} upvote{"" if x["votes"] == 1 else "s"}</span><span>{ago(x["created"])}</span><span>LeetCode</span>{save_button(x["url"], done)}</div></div>'
             for x in rows
         ]
     status = "updating in the background" if feed.refreshing() else f"updated {ago(updated)}"

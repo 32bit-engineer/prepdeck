@@ -559,8 +559,8 @@ def xp() -> int:
     A problem pays once per day it is solved, so revising it later earns again but resubmitting does not."""
     days = quest_days()
     r = db.query(
-        """SELECT (SELECT COUNT(DISTINCT key) FROM activity WHERE kind = 'read') * 25
-                + (SELECT COUNT(*) FROM attempts WHERE score IS NOT NULL) * 100 AS xp"""
+        f"""SELECT (SELECT COUNT(DISTINCT key) FROM activity WHERE kind = 'read') * 25
+                + (SELECT COUNT(*) FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.score IS NOT NULL AND {db.ONCE}) * 100 AS xp"""
     )
     earned = sum(d.get("solve", 0) * 40 + d.get("quiz", 0) * 10 for d in days.values())
     return r[0]["xp"] + earned + perfect_days(days) * QUEST_BONUS

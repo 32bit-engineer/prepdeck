@@ -20,8 +20,8 @@ from utils.ui import FAILED, box, empty, visible_if
 MAX_ABOUT, MAX_NAME, MAX_FIELD, MAX_SKILLS, MAX_SKILL = 300, 40, 80, 10, 25
 HANDLE = re.compile(r"[A-Za-z0-9_-]{1,60}")  # nothing that could turn a profile link into another address
 PASTED = re.compile(r"(?:https?://)?(?:www\.)?(?:github\.com|linkedin\.com/in)/([^/?#]+).*", re.I)  # a whole address: the name is in it
-KINDS = {"coding": "Coding", "lld": "Low-level design", "system_design": "System design", "sql": "SQL", "concepts": "Concepts", "resume": "Resume", "custom": "Custom"}
-ROUNDS = (("Coding", ("coding", "sql")), ("Low-level design", ("lld",)), ("System design", ("system_design",)), ("Concepts", ("concepts",)), ("Resume", ("resume",)))
+KINDS = {"coding": "Coding", "lld": "Low-level design", "system_design": "System design", "sql": "SQL", "concepts": "Concepts", "resume": "Resume", "custom": "Custom", "ade": "Build with AI"}
+ROUNDS = (("Coding", ("coding", "sql")), ("Low-level design", ("lld",)), ("System design", ("system_design",)), ("Concepts", ("concepts",)), ("Resume", ("resume",)), ("Build with AI", ("ade",)))
 LANGUAGES = {"java": "Java", "python": "Python", "cpp": "C++", "javascript": "JavaScript", "c": "C"}
 RANK_SECONDS = 300
 _ranks: dict = {}
@@ -137,7 +137,7 @@ def _solved(got) -> tuple:
 
 
 def _own_numbers(got) -> str:
-    grades = [r["score"] for r in db.query("SELECT score FROM attempts WHERE score IS NOT NULL AND mode = 'interview'")]
+    grades = [r["score"] for r in db.query(f"SELECT a.score FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.score IS NOT NULL AND a.mode = 'interview' AND {db.ONCE}")]
     now = got["game"]
     return _numbers([
         _solved(got),
@@ -166,8 +166,8 @@ def _calendar(today: dt.date = None) -> str:
 
 def _rounds() -> str:
     """Your interviews, a line per round of a real loop. From your own database, and never drawn for anyone else."""
-    rows = db.query("""SELECT p.type, a.score FROM attempts a JOIN problems p ON p.id = a.problem_id
-                       WHERE a.score IS NOT NULL AND a.mode = 'interview' ORDER BY a.id DESC""")
+    rows = db.query(f"""SELECT p.type, a.score FROM attempts a JOIN problems p ON p.id = a.problem_id
+                       WHERE a.score IS NOT NULL AND a.mode = 'interview' AND {db.ONCE} ORDER BY a.id DESC""")
     out = ""
     for name, types in ROUNDS:
         scores = [r["score"] for r in rows if r["type"] in types]
@@ -175,7 +175,7 @@ def _rounds() -> str:
         if last:
             mark = sum(last) / len(last)
             state = "Ready" if mark >= 4 else "Getting there" if mark >= 3 else "Needs work"
-            bars = "".join(f'<i style="height:{max(8, 20 * s):.0f}%"></i>' for s in last)
+            bars = "".join(f'<i style="height:{max(8, 20 * s):.0f}%"></i>' for s in last) if len(last) > 1 else ""  # one bar compares nothing, and looks like a cursor
             out += (f'<li><b>{name}</b><span class="marks" role="img" aria-label="Last scores: {", ".join(f"{s:g}" for s in last)}">{bars}</span><u>{mark:.1f}</u>'
                     f'<small><span class="state" title="{"Early days: fewer than 3 grades" if len(scores) < 3 else ""}">{state}</span><br>{len(scores)} graded</small></li>')
         else:
@@ -271,14 +271,14 @@ def status_badge(r) -> str:
 
 
 def render(name: str) -> tuple:
-    """(who this is, everything under it) for one person."""
+    """(who this is, everything beside it, what stands under who this is) for one person."""
     user = _find(name)
     if not user:
-        return "", empty("No one has that username", "They may have changed it, or the link has a typo.", '<a class="cta" href="#achievements" data-people>Find people</a>')
+        return "", empty("No one has that username", "They may have changed it, or the link has a typo.", '<a class="cta" href="#achievements" data-people>Find people</a>'), ""
     own, got = user["id"] == users.current.get(), records(user["id"])
     posts = _shared(user["id"])
-    body = _own_numbers(got) + _calendar() + _rounds() + _columns(latest() + posts, "".join(_patterns(got["patterns"])) + _badges(got)) if own else _public(got, posts)
-    return _head(user, own), f'<div class="profile page">{body}</div>'
+    body = _own_numbers(got) + _calendar() + _rounds() + latest() + posts if own else _public(got, posts)
+    return _head(user, own), f'<div class="profile page">{body}</div>', f'<div class="profile page">{"".join(_patterns(got["patterns"]))}{_badges(got)}</div>' if own else ""
 
 
 def page(name: str) -> str:
@@ -397,6 +397,7 @@ def get_profile_ui() -> None:
                         follow_btn = gr.Button("Follow", size="sm", variant="primary", visible="hidden")
                         share_btn = gr.Button("Share", size="sm", visible="hidden")
                 main = gr.HTML(FAILED)
+                side = gr.HTML(elem_id="profile_side")
                 with gr.Column(elem_id="profile_reset", visible="hidden") as reset_box:  # your own page only
                     gr.HTML('<h2>Reset progress</h2><p class="muted">Delete what you have done here and start again. Your account and this profile stay.</p>')
                     reset_open = gr.Button("Choose what to reset", size="sm", variant="stop", scale=0, min_width=180)
@@ -433,7 +434,7 @@ def get_profile_ui() -> None:
             bridge = gr.Textbox("", show_label=False, container=False, elem_id="profile_bridge", elem_classes=["offscreen"])  # another person, asked for by a link (ui/assets/bridge.js)
             go = gr.Button(elem_id="profile_bridge_go", elem_classes=["offscreen"])
 
-        outputs = [shown, head, main, edit_btn, follow_btn, share_btn, sheet, form, reset_box]
+        outputs = [shown, head, main, side, edit_btn, follow_btn, share_btn, sheet, form, reset_box]
         boxes = [name_box, about_box, display, work, location, school, github, linkedin, skills]
 
         def hints(wrong: dict) -> list:
@@ -479,8 +480,10 @@ def get_profile_ui() -> None:
         edit_btn.click(edit, outputs=[sheet, form, reset_panel, face, no_picture] + boxes).then(fn=None, js="() => window.profileOpened()")
         cancel_btn.click(lambda: show(""), outputs=outputs)
         follow_btn.click(toggle_follow, inputs=[shown], outputs=[follow_btn, head])
-        share_btn.click(lambda name: gr.Info("Link copied.", duration=4), inputs=[shown],
-                        js="(n) => { navigator.clipboard?.writeText(location.origin + '/?profile=' + encodeURIComponent(n) + '#profile'); return n; }")
+        # the page sends the link back when it could not be copied: there is no clipboard outside https and localhost
+        share_btn.click(lambda link: gr.Warning(f"Could not copy the link. It is {e(link)}", duration=None) if link else gr.Info("Link copied.", duration=4), inputs=[shown],
+                        js="""async (n) => { const link = location.origin + '/?profile=' + encodeURIComponent(n) + '#profile';
+                              try { await navigator.clipboard.writeText(link); return ''; } catch { return link; } }""")
         upload.upload(picture, inputs=[upload], outputs=[face, no_picture])
         no_picture.click(lambda: picture(None), outputs=[face, no_picture])
         save_btn.click(keep, inputs=boxes, outputs=outputs + boxes).then(fn=None, js="() => window.refreshAccount?.()")

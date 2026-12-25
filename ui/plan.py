@@ -134,7 +134,7 @@ def adjust_html(p) -> str:
       <div class="adjust-col"><label class="pf-label">Plan name<input class="pf-text" type="text" name="name" maxlength="80" value="{e(p["goal"])}"></label>
         <div class="pf-label">Time on a study day</div><div class="pf-chips">{minutes}</div>
         <div class="pf-label">Study days</div><div class="pf-week">{week}</div>
-        <div><button type="button" class="primary pa-save" data-bridge="plan_bridge" data-act="update" data-key="">Save changes</button></div></div>
+        <div><button type="button" class="secondary pa-save" data-bridge="plan_bridge" data-act="update" data-key="">Save changes</button></div></div>
       <div class="adjust-col"><label class="pf-label">Or tell the AI what to change<textarea class="pf-text" name="change" maxlength="1500" placeholder="My interview moved to next month. Skip low-level design, and give me more graphs and dynamic programming."></textarea></label>
         <div><button type="button" class="secondary pa-ai" data-bridge="plan_bridge" data-act="adjust" data-key="">Rewrite the rest of my plan</button></div>
         <p class="pf-hint">Tasks you have finished stay as they are.</p></div></div></section>'''
@@ -185,7 +185,7 @@ def sprint_html(s, saved, today: dt.date) -> str:
     """A finished or a coming sprint: one row of the list, which opens on its tasks and review."""
     perf = sprints.performance(s)
     r = sprints.rating(perf, saved["reviews"] if saved else None)
-    said = f'{rating_html(r)}<span>{e(r["label"])}{", reviewed" if r["reviewed"] else ""}</span>' if perf["finished"] else f'<span>{s["minutes"]} min planned</span>'
+    said = f'{rating_html(r)}<span>{e(r["label"])}{", reviewed" if r["reviewed"] else ""}</span>' if perf["finished"] and s["start"] <= today.isoformat() else f'<span>{s["minutes"]} min planned</span>'
     counts = f'{perf["solved"]} of {perf["problems"]} problems solved' + (f', {perf["struggled"]} need{"s" if perf["struggled"] == 1 else ""} revision' if perf["struggled"] else "") + f', {s["minutes"]} min'
     return (f'<details class="sprint"><summary><b>Sprint {s["n"]}</b><span>{nice(s["start"])} to {nice(s["end"])}</span><span>{perf["finished"]} of {perf["tasks"]}</span><span class="sprint-said">{said}</span></summary>'
             f'<div class="sprint-body"><p class="muted small">{counts}</p>{tasks_html(s["tasks"])}'
@@ -242,8 +242,8 @@ def plan_html(today: dt.date, moved: int = 0) -> str:
     now = next((x for x in made if sprints.state(x, today) != "done"), None)
     mine = saved.get(now["n"]) if now else None
     wrote = f'<section class="card"><div class="card-top"><h2>Sprint {now["n"]} review</h2></div>{review_html(mine)}</section>' if mine else ""
-    out.append(f'<div class="plan-cols"><div class="plan-main">{today_html(every, now, today)}{wrote}{revision_html()}</div>'
-               f'<div class="plan-side">{week_html(p, every, today)}{now_html(now, mine) if now else ""}</div></div>')
+    out.append(f'<div class="plan-cols"><div class="plan-main">{today_html(every, now, today)}{wrote}</div>'
+               f'<div class="plan-side">{week_html(p, every, today)}{now_html(now, mine) if now else ""}{revision_html()}</div></div>')
     rest = [x for x in made if not now or x["n"] < now["n"]] + [x for x in made if now and x["n"] > now["n"]][:8]
     if rest:
         more = len(made) - len(rest) - bool(now)

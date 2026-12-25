@@ -166,6 +166,10 @@ TIPS = tip("tip_ai", "#ai_written label", """<ul>
     tip(f"tip_grill_{level}", f"#grill_level label:nth-of-type({i})", f"<b>{label}</b><p>{text}</p>") for i, ((label, level), text) in enumerate(zip(GRILL_LEVELS, _GRILL_TIPS), 1))
 
 
+def start_label(interview_type: str) -> str:
+    return "Start the interview" if interview_type == "ade" else "Generate a problem"
+
+
 def topic_choices(interview_type: str) -> list:
     return [RANDOM_CHOICE] + topic_lists.get(interview_type, [])
 
@@ -1140,7 +1144,7 @@ def generate_tests(description, code, existing, ctx, lang, router: Router):
         llm = router.get(models.grader_for(ctx["model"]))
         reply = "".join(llm.get_text(runner.test_prompt(description, code, lang), stream=False, max_tokens=900))
         tests = runner.parse_tests(existing)
-        written = [t for t in runner.parse_tests(reply) if t not in tests]
+        written = [t for t in runner.parse_tests(reply) if t[0] and t not in tests]
         if not written:
             return existing, "The model didn't return any new test cases. Try again, or write one yourself."
         new = confirmed(written, description, code, lang, llm)
@@ -1921,13 +1925,13 @@ def get_problem_solving_ui(
             try:
                 type_, difficulty, topic = json.loads(json.loads(message)["key"])
             except (ValueError, KeyError, TypeError):
-                return [gr.update()] * 3
-            return type_, difficulty, gr.update(choices=topic_choices(type_), value=[topic])
+                return [gr.update()] * 4
+            return type_, difficulty, gr.update(choices=topic_choices(type_), value=[topic]), start_label(type_)
 
-        pick_go.click(fn=prefill, inputs=[pick], outputs=[interview_type_select, difficulty_select, topic_select])
+        pick_go.click(fn=prefill, inputs=[pick], outputs=[interview_type_select, difficulty_select, topic_select, start_btn])
 
         interview_type_select.input(
-            fn=lambda x: (gr.update(choices=topic_choices(x), value=[db.RANDOM]), "Start the interview" if x == "ade" else "Generate a problem"), inputs=[interview_type_select], outputs=[topic_select, start_btn]
+            fn=lambda x: (gr.update(choices=topic_choices(x), value=[db.RANDOM]), start_label(x)), inputs=[interview_type_select], outputs=[topic_select, start_btn]
         )
 
         # an own choice replaces Random, and Random replaces everything else. Done with the tags' own x: a value set from here empties the field.
