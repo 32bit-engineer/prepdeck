@@ -9,7 +9,7 @@ from starlette.applications import Starlette
 from starlette.testclient import TestClient
 
 import app
-from api import bank, db, learn
+from api import bank, db, learn, search, users
 from tests.test_bank import filled  # noqa: F401  (a fixture)
 from ui import account, dashboard, nav, problems
 from utils.ui import five
@@ -63,6 +63,20 @@ def test_a_visitor_may_search(tmp_path, monkeypatch):
     assert site.get("/search?q=saga").status_code == 401  # no page load, no visitor
     site.get("/", headers={"accept": "text/html"})
     assert site.get("/search?q=saga").json()["topics"][0]["key"] == "architecture/saga"
+
+
+def test_a_visitor_never_starts_the_paid_search(monkeypatch):
+    asked = []
+    monkeypatch.setattr(bank, "search", lambda *a: ([], 0, 0))
+    monkeypatch.setattr(search, "find", lambda text, n: asked.append(text) or [])
+    site = TestClient(Starlette(routes=problems.routes))
+    for uid, expected in ((users.GUEST + "1", []), (7, ["least recently used"])):
+        token = users.current.set(uid)
+        try:
+            assert site.get("/search", params={"q": "least recently used"}).status_code == 200
+        finally:
+            users.current.reset(token)
+        assert asked == expected
 
 
 # ---- the pages

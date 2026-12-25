@@ -2,9 +2,7 @@
 
 On a site open to the public, "your own server" must not become a way to make this server call things only it can reach (its internal
 network, cloud metadata, other containers). So the address must be https and resolve only to public IPs, every request is checked again
-just before it is sent, redirects are never followed, and the headers a user may add are limited.
-shortcut: the address is resolved once for the check and again by the connection, so a DNS answer that changes in between could slip through;
-pin the resolved IP in the transport if that ever matters."""
+just before it is sent and goes to the very IP that was checked, redirects are never followed, and the headers a user may add are limited."""
 
 import ipaddress
 import re
@@ -20,17 +18,18 @@ _NAME = re.compile(r"[A-Za-z][A-Za-z0-9-]{0,63}")
 _BLOCKED = {"host", "content-length", "content-type", "transfer-encoding", "connection", "upgrade", "te", "trailer", "expect", "cookie", "set-cookie", "origin", "referer"}
 
 
-def check_host(host: str) -> None:
-    """Raise unless every address this name resolves to is a public one."""
+def check_host(host: str) -> str:
+    """One IP of this host, IPv4 if it has one. Raises unless every address the name resolves to is a public one."""
     try:
-        found = {a[4][0] for a in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+        found = {a[4][0].split("%")[0] for a in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
     except OSError:
         raise APIError(f"Could not find the server '{host}'. Check the address.")
     for text in found:
-        ip = ipaddress.ip_address(text.split("%")[0])
+        ip = ipaddress.ip_address(text)
         ip = ip.ipv4_mapped or ip if isinstance(ip, ipaddress.IPv6Address) else ip
         if not ip.is_global:
             raise APIError("That address points inside a private network, which this site cannot reach. Use a server with a public https address.")
+    return min(found, key=lambda text: (":" in text, text))
 
 
 def check_url(url: str) -> str:
@@ -67,8 +66,12 @@ def check_headers(text: str) -> dict:
 
 class _Guarded(httpx.HTTPTransport):
     def handle_request(self, request):
-        check_host(request.url.host)  # again, at the moment of sending
-        return super().handle_request(request)
+        # looked up again at the moment of sending, and connected to by IP: a name that changes its answer in between gets nowhere.
+        # The Host header is already set, and the certificate is still checked against the name.
+        name = request.url.host
+        pinned = httpx.Request(request.method, request.url.copy_with(host=check_host(name)), headers=request.headers, stream=request.stream,
+                               extensions={**request.extensions, "sni_hostname": name})
+        return super().handle_request(pinned)
 
 
 def client(timeout) -> httpx.Client:

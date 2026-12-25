@@ -355,7 +355,10 @@ def resend(email: str) -> None:
     """A new confirmation code for an account that is still waiting for one. Says nothing about whether the account exists."""
     email = normalize(email)
     if _shared("SELECT 1 FROM users WHERE email = ? AND verified = 0", email):
-        send_otp(email, "verify", "verify")
+        try:
+            send_otp(email, "verify", "verify")
+        except AuthError:  # "wait a minute" or "not sent" would tell a stranger that the account exists
+            pass
 
 
 def forgot(email: str) -> None:
