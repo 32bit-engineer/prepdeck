@@ -163,8 +163,7 @@
       if (document.body.dataset.history !== id) return clearInterval(t);
       if (!document.getElementById("history_go")) return;
       clearInterval(t);
-      put("history_problem", id);
-      setTimeout(() => document.getElementById("history_go").click(), 30);
+      document.getElementById("history_go").click();  // it reads the id from the page itself (ui/history.py)
     }, 30);
   };
   const seen = new Set();
