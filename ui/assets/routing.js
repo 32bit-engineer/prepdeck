@@ -136,8 +136,12 @@
     if (tag) sessionStorage.setItem(FILTERS, JSON.stringify({ search, difficulty, tag, page: +(document.querySelector("#problems_all [data-page-now]")?.dataset.pageNow || 0) }));
   });
   window.problemsKept = () => { const kept = sessionStorage.getItem(FILTERS) || ""; sessionStorage.removeItem(FILTERS); return kept; };
-  // a lesson starts at its title, wherever the roadmap was scrolled to
-  document.addEventListener("click", (e) => { if (e.target.closest?.('[data-act="ladder"]')) window.scrollTo(0, 0); });
+  // a lesson starts at its title, wherever the roadmap was scrolled to, and is part of Patterns: Gradio changes the tab without an event
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest?.('[data-act="ladder"]')) return;
+    window.scrollTo(0, 0);
+    if (location.hash.startsWith("#problems/")) { history.replaceState(null, "", "#problems/patterns"); sessionStorage.setItem("lastPage", location.hash); }
+  });
   // a row of tabs that goes on past its edge fades there
   const TABS = ".segmented .wrap, .choice .wrap, .tabset, #ide .tab-wrapper";
   const fade = (row) => {

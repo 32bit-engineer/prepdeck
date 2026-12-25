@@ -170,6 +170,7 @@ def test_parse_tests_keeps_a_case_whose_expected_value_is_still_empty():
     from api import runner
 
     assert runner.parse_tests("a(1) => 2\nb(2) =>\n// c(3) => 4") == [("a(1)", "2"), ("b(2)", "")]
+    assert runner.parse_tests("a(1) => 2\n => 3\n=> 4\nb(2) => 5") == [("a(1)", "2"), ("", "3"), ("", "4"), ("b(2)", "5")]
 
 
 def test_an_accepted_answer_stays_on_screen():

@@ -352,6 +352,8 @@ def parse_tests(text: str) -> List[Tuple[str, str]]:
         line = line.strip().strip("`").strip()
         if line.endswith(SEP.strip()) and not line.endswith("=>=>"):
             line = line[:-2].rstrip() + SEP  # "call =>" with the expected value still empty: keep it so Run tests can say so
+        elif line.startswith(SEP.lstrip()):
+            line = " " + line  # "=> value" with the input still empty: the same
         if SEP in line and not line.startswith(("//", "#")):
             call, expected = line.split(SEP, 1)
             call = re.sub(r"^(?:\d+[.)]\s*|[-*]\s+)", "", call).strip().strip("`")

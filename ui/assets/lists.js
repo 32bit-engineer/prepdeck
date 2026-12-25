@@ -43,6 +43,7 @@
     error.textContent = "";
     try {
       const r = await request, data = await r.json();
+      if (r.status === 401) throw new Error("Sign in to keep lists.");
       if (!r.ok) throw new Error(data.error || "That didn't work. Try again.");
       show(data);
       return true;

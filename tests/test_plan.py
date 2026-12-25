@@ -320,3 +320,12 @@ def test_a_running_quiz_survives_a_reload_and_ends_with_the_round():
     assert quiz.step(None, _msg("resume")) == state
     quiz.keep({**state, "done": True})
     assert quiz.kept() is None and "Continue" not in quiz.home_html()
+
+
+def test_a_pattern_quiz_open_in_two_tabs_goes_on_and_promises_no_rematch():
+    start = json.dumps({"act": "start", "key": "pq:" + next(iter(quiz.PATTERNS))})
+    old = quiz.play(None, start)
+    new = quiz.play(old, start)  # another tab starts it again
+    assert old["id"] != new["id"] and quiz.play(old, json.dumps({"act": "answer", "key": "0"})) == new
+    lost = {**new, "done": True, "answered": 5, "correct": 0}
+    assert "Rematch" not in quiz.quiz_html(lost) and "Rematch" in quiz.quiz_html({**lost, "mode": "daily"})
