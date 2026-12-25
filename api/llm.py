@@ -837,7 +837,7 @@ class LLMManager:
         try:
             text = "".join(self.get_text(messages, stream=False, max_tokens=300)).strip()
             fenced = re.search(r"```[^\n]*\n(.*?)(?:```|\Z)", text, re.S)
-            code = (fenced.group(1) if fenced else text).strip()
+            code = langs.bare_starter((fenced.group(1) if fenced else text).strip(), lang, interview_type)  # never its answer, whatever it wrote
         except APIError as e:
             logging.error(f"Starter code generation failed: {e}")
             code = ""

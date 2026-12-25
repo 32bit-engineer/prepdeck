@@ -173,6 +173,64 @@ def starter_rule(lang: str, interview_type: str) -> Optional[str]:
     return STARTER_RULES.get(norm(lang), {}).get(interview_type)
 
 
+_TYPE = r"(?:(?:static|final|const|unsigned|struct|inline|virtual|public|protected|private)\s+)*[\w.:]+(?:\s+long)?(?:\s*<[^(){};=]*>)?(?:\s*\[\s*\])*"
+_ARGS = r"\s*\([^(){};]*\)"
+HEADS = {
+    "java": _TYPE + r"\s+(\w+)" + _ARGS + r"(?:\s*throws\s+[\w.,\s]+?)?(?=\s*\{)",
+    "cpp": _TYPE + r"(?:\s*[*&]+\s*|\s+)(\w+)" + _ARGS + r"(?=\s*(?:const\s*)?\{)",
+    "javascript": r"(?:async\s+)?\b(\w+)" + _ARGS + r"(?=\s*\{)",
+    "python": r"def\s+(\w+)\s*\(\s*self\b[^()]*\)[^:\n]*:",
+}
+HEADS["c"] = HEADS["cpp"]
+NOT_METHODS = {"if", "for", "while", "switch", "catch", "Solution", "constructor", "main"}
+
+
+def _whole(code: str, at: int, lang: str) -> str:
+    """The class that starts here, to its end."""
+    if lang == "python":
+        return re.match(r".*(?:\n(?:[ \t].*)?)*", code[at:])[0].rstrip()
+    depth = 0
+    for i in range(code.find("{", at), len(code)):
+        depth += {"{": 1, "}": -1}.get(code[i], 0)
+        if not depth:
+            return code[at:i + 1] + (";" if lang in ("cpp", "c") else "")
+    return ""
+
+
+def bare_starter(code: str, lang: str, interview_type: str) -> str:
+    """What is left of a starter that a model wrote when everything that could be an answer is gone: the signature, and the types it names. "" when there is none.
+    Models are asked for an empty body, but small ones write the solution into it."""
+    lang = norm(lang)
+    classes = {m[2]: m for m in re.finditer(r"^[ \t]*((?:(?:public|private|static|final|abstract)\s+)*(?:class|interface|enum|record|struct)\s+(\w+)[^\n{:(]*)", code, re.M)}
+    if interview_type == "lld":  # the name only: the rest is the exercise
+        head = next((m[1].strip() for m in classes.values()), "")
+        return head and (f"{head}:\n    # your design here\n    pass" if lang == "python" else f"{head} {{\n    // your design here\n}}" + (";" if lang in ("cpp", "c") else ""))
+    if lang != "c" and "Solution" not in classes:
+        return ""
+    body = code if lang == "c" else _whole(code, classes["Solution"].start(), lang) or code[classes["Solution"].start():]  # a long answer is cut off before its end
+    if lang == "cpp":
+        body = body[max(body.find("public:"), 0):]
+    heads = [m for m in re.finditer(HEADS[lang], body) if m[1] not in NOT_METHODS]
+    if lang in ("java", "python"):  # helpers are private, or start with _
+        heads = [m for m in heads if (m[0].startswith("public") if lang == "java" else not m[1].startswith("_"))] or heads
+    if not heads:
+        return ""
+    head = heads[-1 if lang == "c" else 0][0].strip()  # in C a helper has to come before what uses it
+    types = [re.sub(r"^(?:(?:public|private|static)\s+)+", "", _whole(code, m.start(1), lang)) for name, m in classes.items()
+             if name not in ("Solution", "TreeNode", "ListNode") and re.search(rf"\b{name}\b", head)]
+    if lang == "python":
+        return "\n\n\n".join([*types, f"class Solution:\n    {head}\n        # your code here\n        pass"])
+    if lang == "java":
+        named = [line for line in re.findall(r"^import\s+(?!java\.util\.\w+;)[\w.]+;", code, re.M) if re.search(rf"\b{line[:-1].rpartition('.')[2]}\b", head)]
+        return "\n".join([*named, f"class Solution {{\n    {head} {{\n        // your code here\n    }}\n}}", *types])
+    if lang == "javascript":
+        return f"class Solution {{\n    {head} {{\n        // your code here\n    }}\n}}"
+    empty = "" if re.match(r"(?:static\s+)?void\s+\w", head) else "return {};" if lang == "cpp" else "return 0;"
+    pad = "" if lang == "c" else "    "
+    method = f"{pad}{head} {{\n{pad}    // your code here\n" + (f"{pad}    {empty}\n" if empty else "") + f"{pad}}}"
+    return "\n\n".join([*types, method if lang == "c" else f"class Solution {{\npublic:\n{method}\n}};"])
+
+
 def test_instructions(lang: str) -> str:
     """How the AI should write test cases in this language."""
     lang = norm(lang)
