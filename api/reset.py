@@ -22,6 +22,12 @@ GROUPS: Dict[str, Tuple[str, str, str, List[str]]] = {
         ["DELETE FROM messages", "DELETE FROM submissions", "DELETE FROM attempt_events", "DELETE FROM attempts", "DELETE FROM interviews", "DELETE FROM problems",
          "DELETE FROM list_items WHERE ref LIKE 'problem:%'", "DELETE FROM saved WHERE kind = 'problem'"] + _undo_tasks("practice"),
     ),
+    "memory": (
+        "What the interviewer remembers",
+        "the mistakes taken from your graded interviews that the interviewer is told about next time. Your History and scores stay",
+        "SELECT COUNT(*) FROM memories",
+        ["DELETE FROM memories"],
+    ),
     "learn": (
         "Learn: topics read",
         "your read marks, and the plan ticks for them",

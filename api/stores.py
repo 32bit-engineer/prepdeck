@@ -69,6 +69,10 @@ CREATE TABLE IF NOT EXISTS saved (
     created REAL NOT NULL, page BLOB, UNIQUE(kind, key));
 CREATE TABLE IF NOT EXISTS learn_pages (key TEXT PRIMARY KEY, page BLOB NOT NULL);
 -- api/vectors.py: what a piece of text means to one embedding model. hash: of the text, so a changed text is embedded again
+-- api/memory.py: what a graded debrief said they got wrong, in the account's own file. Never shared
+CREATE TABLE IF NOT EXISTS memories (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, created REAL NOT NULL, kind TEXT NOT NULL, topic TEXT NOT NULL, attempt_id INTEGER NOT NULL, text TEXT NOT NULL,
+    UNIQUE (attempt_id, text));
 CREATE TABLE IF NOT EXISTS vectors (kind TEXT NOT NULL, ref TEXT NOT NULL, model TEXT NOT NULL, hash TEXT NOT NULL, vec BLOB NOT NULL, PRIMARY KEY (kind, ref, model));
 CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 -- accounts: only the shared database (data/interviews.db) uses these three
