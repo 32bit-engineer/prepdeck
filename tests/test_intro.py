@@ -322,7 +322,7 @@ def press(page, name, *values):
 
 def begin(page, minutes=30, kind="coding"):
     pid = db.add_problem(kind, "Arrays", "Easy", STATEMENT, "class Solution {}", "m")
-    ctx = next(f for f in page.fns.values() if f.name == "start_context").fn(kind, "Easy", [db.RANDOM], bool(minutes), minutes, "1", None, False, False, 1, "off")
+    ctx = next(f for f in page.fns.values() if f.name == "start_context").fn(kind, "Easy", [db.RANDOM], bool(minutes), minutes, "1", None, True, False, 1, "off")  # not from the bank, which a plain checkout does not have
     return press(page, "run_session", {**ctx, "problem_id": pid}, "", None, "")
 
 
