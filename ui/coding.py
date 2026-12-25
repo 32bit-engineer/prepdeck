@@ -1597,7 +1597,7 @@ def get_problem_solving_ui(
             return {
                 **busy, msg: gr.update(value="", interactive=False), clear_btn: gr.update(interactive=False, visible=visible_if(not graded_ade)),
                 unfinished: "", agent_box: gr.update(value="", visible="hidden"), change_bar: box(), change_ref: 0,
-                chat: saved_chat, feedback_acc: box(), feedback: "", feedback_next: "", interview_time: "", run_output: "", diagram_xml: "", attempt_ref: "",
+                chat: saved_chat, feedback_acc: box(), feedback: "", feedback_next: "", interview_time: "", run_output: "", diagram_xml: "", attempt_ref: "", problem_extra: "",
                 deadline: str(c.get("deadline") or ""),  # the clock of a multi-problem interview keeps running
                 session_state: "starting", session_mode: c.get("mode", ""),
                 solution_acc: box(True), run_acc: box(shape in ("coding", "lld")), canvas_acc: box(c["type"] == "system_design"),
@@ -1713,7 +1713,8 @@ def get_problem_solving_ui(
             for update in run_session(c, requirements, None, key):
                 yield {**update, opened: str(asked.get("t") or "")}
 
-        FAILED = "() => window.openFailed()"
+        # the workspace was cleared for it already, so the Interview page is told again which interview is still running
+        failed = {"fn": unfinished_html, "js": "() => window.openFailed()", "outputs": [unfinished], "show_progress": "hidden"}
         session_parts = [*needs_attempt, agent_box, change_bar, change_ref, interview_type_select, difficulty_select, topic_select, unfinished, chat, feedback_acc,
                          feedback, feedback_next, interview_time, run_output, diagram_xml, attempt_ref, opened, deadline, session_state, session_mode, solution_acc, run_acc, canvas_acc, problem_meta,
                          description, code_label, code_lang, code_mode, code, console_tabs, exit_btn, review_btn, end_btn, next_btn, lang_select, tests_box, debug_box,
@@ -1723,8 +1724,8 @@ def get_problem_solving_ui(
         def launch(event):
             """The page already shows the workspace under the loader (routing.js): it goes back if either step fails.
             Queued: Gradio shows the error of an event outside the queue to nobody."""
-            event.failure(fn=None, js=FAILED)
-            event.success(fn=run_session, inputs=[ctx, requirements, resume_file, post_key], show_progress="hidden", outputs=session_parts).failure(fn=None, js=FAILED)
+            event.failure(**failed)
+            event.success(fn=run_session, inputs=[ctx, requirements, resume_file, post_key], show_progress="hidden", outputs=session_parts).failure(**failed)
 
         ade_form = [ade_role, ade_focus, ade_level, ade_lang, ade_background, ade_time, ade_helper]
         demo.load(fn=lambda: [db.get_setting("conduct", "") or gr.skip(), *[*(json.loads(db.get_setting("ade.form", "null")) or []), *[gr.skip()] * len(ade_form)][:len(ade_form)]],  # as it was last time
@@ -1915,7 +1916,7 @@ def get_problem_solving_ui(
         # Solve, Practice, Resume, a link to a problem, a reload: routing.js asks for the problem here
         practice_box = gr.Textbox(show_label=False, container=False, elem_id="practice_bridge", elem_classes=["offscreen"])
         practice_go = gr.Button(elem_id="practice_bridge_go", elem_classes=["offscreen"])
-        practice_go.click(open_stored, inputs=[practice_box, requirements, post_key], outputs=session_parts, show_progress="hidden", trigger_mode="always_last").failure(fn=None, js=FAILED)
+        practice_go.click(open_stored, inputs=[practice_box, requirements, post_key], outputs=session_parts, show_progress="hidden", trigger_mode="always_last").failure(**failed)
         for way in (start_btn, next_btn, practice_go):  # an answer still being written belongs to the problem that is being left
             way.click(fn=None, cancels=[*replies, writing_tests])
 

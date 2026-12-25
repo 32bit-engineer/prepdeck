@@ -57,8 +57,9 @@
     asked = "";
     const o = opening;
     opening = null;
-    put("session_state", o?.state || "");
-    if (location.hash === "#session" && o && o.from !== "#session") window.goBack();
+    const kept = val("attempt_ref");  // empty once the server has cleared the workspace: what was open is no longer here
+    put("session_state", kept && o?.state || "");
+    if (location.hash === "#session" && o && (!kept || o.from !== "#session")) window.goBack();
     window.uncover();
   };
   const running = () => ["starting", "active", "grading"].includes(val("session_state")) && val("session_mode") === "interview" && !opening;
