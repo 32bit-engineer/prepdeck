@@ -1,7 +1,7 @@
 // What a voice call decides from words: how a reply is said, when your turn ends, what is only its echo, which voice is used. Run with  node tests/js/speech.test.js
 const assert = require("node:assert/strict");
 const source = require("node:fs").readFileSync(require("node:path").join(__dirname, "../../ui/assets/voice-text.js"), "utf8");
-const { aloud, sentences, phrases, ready, patience, unecho, saidSince, english, natural } = new Function(`${source}\nreturn voiceText;`)();
+const { aloud, sentences, phrases, ready, patience, unecho, saidSince, mood, english, natural } = new Function(`${source}\nreturn voiceText;`)();
 
 assert.deepEqual(sentences(aloud("Good start. Is it O(n)? Try 3.5 next!")), ["Good start.", "Is it O of n?", "Try 3.5 next!"]);
 assert.deepEqual(sentences(aloud("**Think about**\n- the empty input\n- duplicates")), ["Think about.", "the empty input.", "duplicates"]);
@@ -53,6 +53,13 @@ assert.equal(saidSince(lines, 600, true), "read the problem Can the input be emp
 assert.equal(saidSince(lines, -9000, true), saidSince(lines, -9000));
 assert.equal(saidSince(lines, 900), "I have read the problem Can the input be empty");
 assert.equal(unecho("Hi. I have read the problem. What about duplicates?", saidSince(lines.slice(0, 1), 1500)), "Hi. I have read the problem. What about duplicates?");
+
+// how it feels, from its own words
+for (const [said, feels] of [
+  ["Hi, I'm Mica.", "happy"], ["Well done, that works.", "happy"], ["That's a great idea.", "happy"], ["Great. What about duplicates?", "happy"],
+  ["I’m sorry to hear that.", "sad"], ["Sorry, I did not catch that.", "calm"], ["Sorry about that. Where were we?", "calm"], ["Unfortunately we are out of time.", "sad"], ["Unfortunately not. Great, let's go on.", "happy"], ["Thanks. That sounds really tough.", "sad"],
+  ["", "calm"], ["What is the time complexity?", "calm"], ["Is it greater than ten?", "calm"], ["That is not a great idea.", "calm"], ["This is a hard problem.", "calm"], ["Take the happy path first.", "calm"], ["Is nine a perfect square?", "calm"], ["Which one is this?", "calm"],
+]) assert.equal(mood(said), feels, said);
 
 // the best voice first
 const v = (name, lang = "en-US", localService = true) => ({ name, lang, localService });

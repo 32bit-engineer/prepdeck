@@ -18,7 +18,7 @@ from resources.data import fixed_messages, topic_lists, interview_types
 from utils.ui import Chat, Prose, add_candidate_message, add_interviewer_message, fence_code, five, tip, visible_if, box
 from api import ade, bank, design, facts, integrity, jobs, keys, langs, memory, reference, runlang, db, lists, models, runner, saved
 from api.diagram import with_diagram
-from api import agent, coder, debrief, intro, warmup
+from api import agent, coder, debrief, intro, persona, warmup
 from api.llm import CODE_MARK, GRILL_GRADING, GRILL_TYPES, INTERVIEW_NOTE, LAST, MODE_MARK, MORE_PROBLEMS, NOTES_MARK, PRACTICE_NOTE, SIM_MARK, grill_note, load_resume_text, unforge, CUT_MARK, with_teaching, with_voice
 from api.jobs import being_graded
 from api.models import Router
@@ -585,7 +585,7 @@ def begin_attempt(ctx, description, router: Router):
         code = a["code"] or (last[0]["code"] if last else starter_for(a["problem_id"]))
         saved_chat = db.query("SELECT role, content FROM messages WHERE attempt_id = ? AND content != '' ORDER BY id", a["id"])
         limited = going and ctx.get("minutes") and ctx["type"] == "lld"
-        bot = intro.rules() + intro.talk(a["id"]) if ctx.get("intro") else after_intro({"mode": "practice", **ctx, "attempt_id": a["id"]}, description, llm, lang, limited) + saved_chat
+        bot = intro.rules(persona.name_of(a["id"])) + intro.talk(a["id"]) if ctx.get("intro") else after_intro({"mode": "practice", **ctx, "attempt_id": a["id"]}, description, llm, lang, limited) + saved_chat
         book_review({**ctx, "attempt_id": a["id"]})
         return {**ctx, "page": uuid.uuid4().hex, "base": a["code"], "chat_rev": a["chat_rev"], "problem_id": a["problem_id"], "attempt_id": a["id"], "deadline": ctx.get("deadline", 0) if going else 0, "lang": lang,
                 "starters": {lang: starter_text(ctx, lang)} if starter_known(ctx, lang) else {}, "drafts": {k: {"code": v} for k, v in db.drafts_of(a).items()}}, bot, code, code
@@ -619,13 +619,15 @@ def begin_attempt(ctx, description, router: Router):
             integrity.start(aid, True)
         if ctx.get("intro"):
             intro.begin(aid)
+            if ctx.get("look"):
+                persona.choose(aid, ctx["look"])
     ctx = {**ctx, "page": uuid.uuid4().hex, "base": code, "chat_rev": 0, "previous": None, "problem_id": problem_id, "deadline": deadline, "lang": lang, "attempt_id": aid}
     book_review(ctx)
     warmup.begin(ctx, router)
     if code_langs(ctx["type"]):
         db.set_setting("code.lang", lang)
     limited = ctx.get("minutes") and ctx["type"] == "lld"
-    return ctx, intro.rules() if ctx.get("intro") else session_rules(ctx, description, llm, lang, limited), code, code
+    return ctx, intro.rules(persona.name_of(aid)) if ctx.get("intro") else session_rules(ctx, description, llm, lang, limited), code, code
 
 
 def introduced(ctx) -> Dict[str, Any]:
@@ -666,10 +668,15 @@ def is_closed(ctx) -> bool:
     return db.get_attempt(ctx["attempt_id"])["status"] == "expired"
 
 
+def welcome(ctx) -> str:
+    """The first words of the introduction, by name. It is on screen before the attempt is there."""
+    return intro.first(persona.name_of(ctx.get("attempt_id") or ctx.get("resume")) or ("" if ctx.get("resume") else persona.NAMES.get(ctx.get("look"), "")))
+
+
 def greeting(ctx) -> str:
     """The last thing on screen before anybody has said something."""
     if (ctx or {}).get("intro"):
-        return intro.FIRST
+        return welcome(ctx)
     if round_ := ade.round_of(ctx):
         met = round_ == "warmup" and intro.known(ctx.get("attempt_id") or ctx.get("resume"))
         return fixed_messages["intro_ade_known" if met else "intro_ade" if round_ == "warmup" else "start_review" if round_ == "review" else "start_build_agent" if ade.with_agent(ctx) else "start_build"]
@@ -878,6 +885,8 @@ def send_and_record(code, previous_code, chat_history, chat_display, ctx, diagra
         chat_display.append([None, str(e)])
         yield chat_history, chat_display, previous_code
         return
+    if not build:
+        chat_history[:] = persona.told(chat_history, persona.name_of(ctx.get("attempt_id")))
     if ctx.get("mode") == "practice":  # a lesson only in practice, never in a graded interview; read each turn, so the switch works mid-conversation
         chat_history[:] = with_teaching(chat_history, True)
     chat_history[:] = with_voice(chat_history, bool(aloud))  # aloud: this reply is read out by voice.js
@@ -1396,7 +1405,7 @@ def intro_html(ctx) -> str:
     if not ctx.get("intro"):
         return ""
     timed = ctx.get("minutes")
-    return f"""<div id="intro"><div class="intro-top"><p id="intro_you"></p><p id="intro_words" aria-live="polite">{intro.FIRST}</p></div>
+    return f"""<div id="intro"><div class="intro-top"><p id="intro_you"></p><p id="intro_words" aria-live="polite">{welcome(ctx)}</p></div>
 <canvas id="intro_look" aria-hidden="true"></canvas>
 <div class="intro-low"><div id="intro_bar"><div id="intro_call"></div><textarea id="intro_answer" rows="1" aria-label="Your answer" aria-describedby="intro_words" placeholder="{ASK_INTRO}"></textarea><button type="button" id="intro_send">Send</button></div>
 <button type="button" id="intro_ready" data-intro-go>I'm ready, {"let's begin" if ctx.get("type") == "ade" else "show me the problem"}</button>
@@ -1503,7 +1512,7 @@ def get_problem_solving_ui(
 
     def reply(*args):
         shown, c = args[3:5]
-        if not c.get("intro") and shown and shown[0][1] == intro.FIRST:  # typed in the introduction, and Skip got here first: it is no answer of the interview, which is graded
+        if not c.get("intro") and shown and shown[0][1] == welcome(c):  # typed in the introduction, and Skip got here first: it is no answer of the interview, which is graded
             yield gr.skip(), first_lines(c), *[gr.skip()] * 5
             return
         events = send_and_record(*args, router=router)
@@ -1572,6 +1581,7 @@ def get_problem_solving_ui(
                         )
                     with gr.Column(elem_id="conduct_box"):
                         conduct = gr.Radio(label="During a graded interview", choices=integrity.CHOICES, value=None, elem_id="conduct", elem_classes=["choice"], info=CONDUCT)
+                    look = gr.Textbox("", show_label=False, container=False, elem_id="look_pick", elem_classes=["offscreen"])
                     with gr.Row(elem_id="iv_bar"):
                         gr.HTML('<b id="iv_summary"></b>', elem_id="iv_summary_host")  # layout.js writes what is chosen
                         start_btn = gr.Button("Generate a problem", variant="primary", elem_id="start_btn", scale=0, min_width=0)
@@ -1842,14 +1852,14 @@ def get_problem_solving_ui(
             # all of it again: a busy browser can drop the first update, and only that one shows the workspace (#68)
             yield {**merged(first, ready(*started, key)), description: text}
 
-        def start_context(type_, difficulty, topic, is_timed, mins, count, resume_path, ai_written, grill, grill_level, watch, *about):
+        def start_context(type_, difficulty, topic, is_timed, mins, count, resume_path, ai_written, grill, grill_level, watch, look, *about):
             if models.has_ai():  # without a model it is practice, which is never watched
                 if watch not in ("on", "off"):
                     raise gr.Error("Choose what may be noted during a graded interview, just above the Start button. We remember your choice.", duration=None)
                 db.set_setting("conduct", watch)
             elif count != "1" and type_ != "ade":
                 gr.Info("Without a model this is practice, which is one problem at a time.", duration=6)
-            watched = {"watch": watch == "on"}
+            watched = {"watch": watch == "on", "look": look if look in persona.NAMES else "dots"}
             if type_ == "ade":
                 role, focus, level, lang, background, more_time, helper = about
                 said = ade.brief(role, level, lang, focus, background, resume_for(resume_path), more_time, helper == "agent")
@@ -1909,7 +1919,8 @@ def get_problem_solving_ui(
                   outputs=[conduct, *ade_form], show_progress="hidden")
         launch(start_btn.click(
             fn=start_context,
-            inputs=[interview_type_select, difficulty_select, topic_select, timed, minutes, count_select, resume_file, ai_written, grill, grill_level, conduct, *ade_form],
+            inputs=[interview_type_select, difficulty_select, topic_select, timed, minutes, count_select, resume_file, ai_written, grill, grill_level, conduct, look, *ade_form],
+            js="(...a) => a.map((v, i) => (i === 11 ? voiceLook.chosen('dots') : v))",  # look: only the browser knows it
             outputs=[ctx],
         ))
         launch(next_btn.click(

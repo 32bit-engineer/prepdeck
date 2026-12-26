@@ -42,7 +42,7 @@
     if (document.body.dataset.voice) return;
     const state = waiting() && $("intro_words").classList.contains("wait") ? "thinking" : t < until ? "speaking" : "listening";
     if (state !== "speaking" && ++frames % 2) return;
-    voiceLook.draw(canvas, { look: voiceLook.chosen("dots"), state, t, voice: 0.55 + 0.35 * Math.sin(t / 130) * Math.sin(t / 310) });
+    voiceLook.draw(canvas, { look: voiceLook.chosen("dots"), state, mood: t < until + 5000 ? voiceText.mood(said) : "calm", t, voice: 0.55 + 0.35 * Math.sin(t / 130) * Math.sin(t / 310) });
   }
 
   const send = () => {

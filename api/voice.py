@@ -27,7 +27,7 @@ from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from api import db, keys, models, users
-from api.intro import FIRST
+from api.intro import first
 from api.llm import CODE_MARK, JOINED, NOTES_MARK, SIM_MARK, unforge, unforged
 from utils.config import ServiceConfig
 from utils.errors import APIError
@@ -115,13 +115,16 @@ REVIEW_TOOL = ("Reads all of the candidate's current code or design, runs their 
                "Do not call it to greet them, to ask a follow-up or to answer a clarifying question. Do not guess its result.")
 
 GREET = {
-    "intro": f'Say this now, in these words: "{FIRST}" Then stop and listen.',
+    "intro": 'Say this now, in these words: "@FIRST@" Then stop and listen.',
+    "intro_met": "They have heard your welcome. Do not introduce yourself again. Say in a few words that you are back, then ask them to tell you a little about themselves. Then stop and listen.",
     "interview": "Greet the candidate now in one sentence as their interviewer for this session, then ask them to take a moment with the problem and tell you in their own words what it asks for. Then stop and listen.",
     "ade": "Introduce yourself now in one short sentence as their AI interviewer for a few minutes of talk about their work, then ask them to introduce themselves. Then stop and listen.",
+    "ade_met": "They have heard who you are, so do not introduce yourself again. Say in a few words that the questions about their work begin now, then ask who they are and what they have worked on lately. Then stop and listen.",
     "interview_known": "You two have met, so do not greet them again. Say in a few words that the problem is on their screen now, then ask them to take a moment with it and tell you in their own words what it asks for. Then stop and listen.",
     "ade_known": "You two have met, so do not greet them or ask who they are again. Say in a few words that the questions about their work begin now, then ask them to pick something they built lately and to tell you the hardest decision in it. Then stop and listen.",
     "review": "Say in one short sentence that you are back and have read their changes, then ask them to walk you through what they built and what they decided. Then stop and listen.",
     "practice": "Greet the learner now in one sentence as their teacher for this problem, and ask what they have understood or tried so far. Then stop and listen.",
+    "practice_met": "They have heard who you are, so do not greet them or introduce yourself again. Say in a few words that you are back, and ask what they have understood or tried so far. Then stop and listen.",
     "sleep": "The candidate is working quietly. Say nothing now and do not greet them again. When they speak, answer what they say and carry on from where the conversation stopped.",
     "nudge": "The candidate has been silent and has not typed for a while. Check in now with one short, courteous sentence, then wait.",
     "again": "You were cut off and are back on the call. Say so in a few words and pick up where the conversation stopped.",
@@ -442,9 +445,10 @@ def _started(provider: str, pieces: Iterator[bytes]) -> Iterator[bytes]:
     return itertools.chain([first], pieces)
 
 
-def live_session(history: List[Dict[str, str]], work: str, mode: str, sdp: str, state: str = "", facts: str = "") -> dict:
+def live_session(history: List[Dict[str, str]], work: str, mode: str, sdp: str, state: str = "", facts: str = "", name: str = "") -> dict:
     """Open a live session for this interview: {"sdp"} answers the browser's WebRTC offer, {"ticket"} lets it join the relay once.
-    state: "sleep" opens it on standby, which is cheaper and ends when the candidate speaks; "nudge" opens it with a check-in after a long silence."""
+    state: "sleep" opens it on standby, which is cheaper and ends when the candidate speaks; "nudge" opens it with a check-in after a long silence.
+    name: who the interviewer or teacher introduces themselves as; empty when they have done that."""
     from api import relay
 
     provider, model = pick("live")
@@ -454,16 +458,17 @@ def live_session(history: List[Dict[str, str]], work: str, mode: str, sdp: str, 
     system = history[0]["content"]
     if SIM_MARK in system:  # its replies are checked before they are shown, which live speech cannot be
         raise APIError("A timed LLD simulation has no live voice. Use step-by-step voice or text.")
-    rules = "\n".join(line for line in system.splitlines() if "#NOTES#" not in line)[:40000] + (INTRO_MANNERS if mode == "intro" else MANNERS)
+    rules = "\n".join(line for line in system.splitlines() if "#NOTES#" not in line)[:40000] + (INTRO_MANNERS if mode.startswith("intro") else MANNERS)
     said = [(m["role"], t) for m in unforged(history[1:][-20:]) if (t := visible(m["content"])[:1500])]
     now = (f"The candidate's editor right now:\n{unforge(work[:6000])}\n\n" if work.strip() else "") + (facts.strip() + "\n\n" if facts else "")
-    greet = now + GREET[state if state in ("sleep", "nudge") else "again" if said else mode]
+    opening = state if state in ("sleep", "nudge") else "again" if said else mode
+    greet = now + GREET[opening].replace("@FIRST@", first(name)) + (f' Begin with these words: "Hi, I\'m {name}."' if name and opening in ("interview", "ade", "practice") else "")
     if provider != "openai" or not model.startswith("gpt-live"):
         url, model, key, _ = server("live") if provider == SERVER else (base(provider), model, key_for(provider), "")
         return {"ticket": relay.ticket(provider, url, key, model, rules, said, greet)}
     talk = [{"type": "message", "role": role, "content": [{"type": "input_text" if role == "user" else "output_text", "text": t}]} for role, t in said]
     talk.append({"type": "message", "role": "developer", "content": [{"type": "input_text", "text": greet}]})
-    session = {"model": model, "instructions": rules + ("" if mode == "intro" else DELEGATE), "input": talk,
+    session = {"model": model, "instructions": rules + ("" if mode.startswith("intro") else DELEGATE), "input": talk,
                "audio": {"output": {"voice": os.getenv("LIVE_VOICE") or "marin"}}, "speech_eagerness": "low",  # candidates pause to think
                "delegation": {"type": "client"}}
     if state == "sleep":  # not from the start: on standby it would wait for the candidate instead of greeting them

@@ -5,9 +5,9 @@ import json
 import logging
 import time
 
-from api import ade, agent, db, intro, voice
+from api import ade, agent, db, intro, persona, voice
 from api.diagram import with_diagram
-from api.llm import NOTES_MARK, unforge, unforged, with_teaching, with_voice
+from api.llm import NOTES_MARK, SIM_MARK, unforge, unforged, with_teaching, with_voice
 from ui import coding
 from utils.errors import APIError
 from utils.maths import readable
@@ -35,6 +35,24 @@ def spoken(events):
         yield *last, json.dumps({"id": id_, "text": readable("\n\n".join(m for _, m in last[1][first:] if m)), "done": True})
     if broke:
         raise broke
+
+
+def hello(ctx, history, name: str, new: bool) -> str:
+    """What step-by-step voice says first. new: nobody has introduced themselves in this session, so it is done now."""
+    talk = intro.spoken(history)
+    if ctx.get("intro"):  # the question they are at
+        said = [t for m in talk if m["role"] == "assistant" and (t := voice.visible(m["content"]))]
+        return said[-1] if said else intro.first(name) if new else "I'm back. Before we start, tell me a little about yourself."
+    if any(m["role"] == "user" for m in talk):
+        return "I'm back. Let's pick up where we stopped."
+    if ctx.get("mode") == "practice":
+        return (f"Hi, I'm {name}. I'll help you work through this problem." if new else "I'm back.") + " Tell me what you've understood so far, or what you'd like to try first."
+    if ade.round_of(ctx):  # its greeting is on screen already
+        return f"Hi, I'm {name}. " + coding.greeting(ctx).removeprefix("Hi, and thanks for coming. ") if new and name else coding.greeting(ctx)
+    ask = " Take a moment to read it, then tell me in your own words what it asks for."
+    if not new:
+        return "The problem is on your screen now." + ask
+    return (f"Hi, I'm {name}, and I'll be your interviewer today." if name else "Hello, and welcome.") + " The problem is on your screen." + ask
 
 
 def on_call(message, code, previous_code, history, display, ctx, diagram, *, router):
@@ -73,14 +91,27 @@ def on_call(message, code, previous_code, history, display, ctx, diagram, *, rou
                 display[-1][side] += " " + text
             else:
                 display.append([text, None] if role == "user" else [None, text])
+            if role == "assistant":  # heard by now, name and all
+                persona.introduced(ctx["attempt_id"])
         if len(history) > 1 and not coding.save_chat(ctx, history):  # before any model is asked, as in send_and_record
             raise APIError(coding.OLD_CHAT)
-        if op == "live":
+        if op in ("hello", "live"):
+            known, limited = intro.known(ctx["attempt_id"]), SIM_MARK in history[0]["content"] or ade.building(ctx)  # an assistant is no interviewer, and has no name
+            name = "" if limited else persona.choose(ctx["attempt_id"], ask.get("look"), "orb" if practice else "dots")
+            new = persona.is_new(ctx["attempt_id"]) and (meeting or not known) and not any(m["role"] == "user" for m in intro.spoken(history)) and ade.round_of(ctx) != "review"
+        if op == "hello":
+            reply = {"text": hello(ctx, history, name, new)}
+            if new:
+                persona.introduced(ctx["attempt_id"])
+        elif op == "live":
+            history[:] = persona.told(history, name)
             history[:] = with_voice(with_teaching(history, practice), False)  # live speech has rules of its own (voice.MANNERS)
             mode = "practice" if practice else "intro" if meeting else "review" if ade.round_of(ctx) == "review" else "ade" if ctx.get("type") == "ade" else "interview"
-            if mode in ("ade", "interview") and intro.known(ctx["attempt_id"]):
+            if mode in ("ade", "interview") and known:
                 mode += "_known"
-            reply = voice.live_session(history, work, mode, str(ask["sdp"])[:20000], str(ask.get("state") or ""), intro.plan(history) if meeting else coding.private(history, code, ctx))
+            elif not new and mode != "review":
+                mode += "_known" if mode == "interview" else "_met"
+            reply = voice.live_session(history, work, mode, str(ask["sdp"])[:20000], str(ask.get("state") or ""), intro.plan(history) if meeting else coding.private(history, code, ctx), name if new else "")
         elif op == "look":  # what is on their screen, for the live model's background context
             reply = {"work": unforge(work[:12000]) + (coding.checked(history, code, ctx) if work.strip() else "")}
         elif op == "review" and meeting:

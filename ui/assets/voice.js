@@ -19,6 +19,7 @@
   const money = (d) => (d < 0.01 ? "under $0.01" : `about $${d.toFixed(2)}`);
   const practice = () => val("session_mode") === "practice";
   const meeting = () => !!val("intro_state") && !!$("intro_call");  // the introduction before an interview: the call has its place on that screen (intro.js)
+  const look = () => voiceLook.chosen(practice() ? "orb" : "dots");  // the same one in the introduction and after it
   const who = () => (practice() ? "Your teacher" : "Interviewer");
   const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition;
   const LANG = navigator.language || "en-US";
@@ -100,7 +101,7 @@
   };
 
   // ---------- the call ----------
-  let call = null, rejoin = false, met = "", audio = null;  // rejoin: the voice to go on with after the move; met: the interview whose introduction was just had
+  let call = null, rejoin = false, audio = null;  // rejoin: the voice to go on with after the move
   const context = () => { audio ||= new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); return audio; };
   const analyser = (stream) => { const a = context().createAnalyser(); a.fftSize = 512; a.smoothingTimeConstant = 0.6; if (stream) context().createMediaStreamSource(stream).connect(a); return a; };
   const samples = new Float32Array(512);
@@ -236,7 +237,7 @@
         pc.addEventListener("connectionstatechange", () => { if (pc.connectionState === "failed" && link === mine && call === c) stop("The connection was lost. Start voice again to carry on."); });
         await pc.setLocalDescription(await pc.createOffer());
         if (pc.iceGatheringState !== "complete") await Promise.race([new Promise((r) => pc.addEventListener("icegatheringstatechange", () => pc.iceGatheringState === "complete" && r())), wait(4000)]);
-        const answer = await ask("live", { sdp: pc.localDescription.sdp, state });
+        const answer = await ask("live", { sdp: pc.localDescription.sdp, state, look: look() });
         if (answer.error) throw new Error(answer.error);
         await pc.setRemoteDescription({ type: "answer", sdp: answer.sdp });
         await started;
@@ -303,7 +304,7 @@
     }
   });`;
   async function relayed(c) {
-    const answer = await ask("live", { sdp: "" });
+    const answer = await ask("live", { sdp: "", look: look() });
     if (answer.error) throw new Error(answer.error);
     if (call !== c) return;
     const room = context(), node = c.out = analyser(), ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/voice/live?ticket=${encodeURIComponent(answer.ticket)}`);
@@ -396,6 +397,7 @@
       if (call) call.note = `${message} ${call.note || `This call goes on with your browser's own ${half === "speak" ? "voice" : "speech recognition"}${name ? ` instead of ${name}` : ""}.`}`;  // its own note: what the browser needs first
     };
     const mouth = speaker(c, fallback);
+    c.words = () => mouth.saying();
     const queue = [];  // what you said, as text, and not sent yet
     let ended = 0, over = 0, voiced = 0, sent = 0, text = () => "";
     c.pace = 0;
@@ -511,14 +513,12 @@
     let code = val("code");
     const typing = setInterval(() => { if (val("code") !== code) { code = val("code"); c.quiet = Date.now(); } }, 1000);
     c.stops.push(() => { clearInterval(timer); clearInterval(typing); finish(true); mouth.hush(); });
-    const turned = document.querySelectorAll("#chat [data-testid=user]").length > 0;
-    const opening = [...document.querySelectorAll("#chat [data-testid=bot]")].slice(1).at(-1)?.textContent.trim();  // the first bubble is how the chat works; a second one is a greeting that is already on screen
     if (c.left) mouth.say(c.left.text);
-    else if (meeting()) mouth.say($("intro_words").textContent);  // the welcome, or the question they are at
-    else if (!turned && !opening && met === val("attempt_ref")) mouth.say("The problem is on your screen now. Take a moment to read it, then tell me in your own words what it asks for.");
-    else mouth.say(turned ? "I'm back. Let's pick up where we stopped." : practice()
-      ? "Hi, I'm your teacher for this problem. Tell me what you've understood so far, or what you'd like to try first."
-      : opening || "Hello, and welcome. I'll be your interviewer today. Take a moment to read the problem, then tell me in your own words what it asks for.");
+    else {
+      const hi = await ask("hello", { look: look() }, 8000);  // the server knows whether they have met
+      if (call !== c) return;
+      mouth.say(hi.text || "I'm here. Go ahead whenever you are ready.");
+    }
     if (c.typed) return;
     if (inBrowser) {
       const open = (pack) => {
@@ -701,6 +701,18 @@
       if (message) host.querySelector(".vs-note").textContent = message;
     }
   }
+  // The transcript, under the picture: that slides up to make room, and back to the middle. Also with a click on the picture.
+  function transcript() {
+    const canvas = document.querySelector("#panel_chat #voice_stage canvas"), b = document.querySelector("#panel_chat .vs-script");
+    if (!canvas || !call || call.typed) return;
+    const was = canvas.getBoundingClientRect(), on = document.body.toggleAttribute("data-script");
+    b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Hide transcript" : "Show transcript";
+    const lines = document.querySelector("#chat .bubble-wrap");
+    if (on && lines) lines.scrollTop = lines.scrollHeight;  // at what was said last
+    const now = canvas.getBoundingClientRect(), down = was.top + was.height / 2 - now.top - now.height / 2;
+    if (now.height && !matchMedia("(prefers-reduced-motion: reduce)").matches) canvas.animate([{ transform: `translateY(${down}px) scale(${was.height / now.height})` }, { transform: "none" }], { duration: 350, easing: "cubic-bezier(.22, 1, .36, 1)" });
+  }
+  document.addEventListener("click", (e) => { if (e.target.matches?.("#panel_chat #voice_stage canvas")) transcript(); });
   const WORDS = { connecting: () => "Connecting", speaking: () => `${who()} is speaking`, hearing: () => "Listening to you", listening: () => (call?.typed ? "Your turn. Type your answer" : "Your turn. Go ahead"), thinking: () => (practice() ? "Thinking" : "Considering your answer"), muted: () => "You are muted", resting: () => "Paused while you work. Just start talking" };
   let ai = 0, me = 0, frame = 0;
   function paint(t) {
@@ -734,7 +746,11 @@
     if (state !== "speaking" && state !== "hearing" && ++frame % 2) return;  // slow states do not need every frame
     let freq = null;
     if (state === "speaking" && c.out && !own) { freq = new Uint8Array(c.out.frequencyBinCount); c.out.getByteFrequencyData(freq); }
-    voiceLook.draw(canvas, { look: voiceLook.chosen(meeting() ? "dots" : undefined), state, t, voice: ai * 7, mic: me * 9, freq });
+    if (state === "speaking") {  // a feeling lasts a few seconds longer than the words it came from
+      const feels = voiceText.mood(c.words ? c.words() : c.said.assistant.slice(-120));
+      if (feels !== "calm") { c.mood = feels; c.felt = t; }
+    }
+    voiceLook.draw(canvas, { look: look(), state, mood: t - c.felt < 5000 ? c.mood : "calm", t, voice: ai * 7, mic: me * 9, freq });
   }
   const replying = () => { try { const m = JSON.parse(val("speech") || "{}"); return document.querySelector("#chat .generating, #chat .pending") || (m.id && !m.done); } catch { return false; } };
 
@@ -788,7 +804,7 @@
         `<div class="vd-parts">${engine === "live" ? part("live") : part("listen") + part("speak")}${`<p class="vd-hint">${engine === "live" ? `When it needs to check your code it asks your chat model: ${text(options.brain)}. While you work in silence the voice is paused, so you pay little or nothing for it.${using("live").provider === "gemini" ? ` ${PRIVATE}` : ""}` : `The answers come from your chat model: ${text(options.brain)}.${["listen", "speak"].some((h) => using(h).provider === "gemini") ? ` ${PRIVATE}` : ""}`} ${practice() ? "" : "Change it on the Models page."}</p>`}</div>` +
         `<p class="vd-cost">${estimate()}<span>${MAY_DIFFER} Your audio is never stored.${google ? " In Chrome, the browser sends your speech to Google to turn it into text." : ""}</span></p>` +
         `<label class="vd-keep"><input type="checkbox" data-keep${keeping() ? " checked" : ""}${options.keep ? " disabled" : ""}><span>Use this for the whole interview<small>${options.keep ? "Always on: change it on the Models page." : "If you stop the call, Talk starts again without asking."}</small></span></label>` +
-        voiceLook.tiles("call") +
+        voiceLook.tiles("call", look()) +
         `${wrong ? `<p class="vd-no" role="alert">${text(wrong)}</p>` : ""}<div class="vd-acts"><button type="button" data-close>Cancel</button><button type="button" class="go" data-go>Start talking</button></div>`;
       if (next !== shown) { shown = next; d.innerHTML = next; }
       const go = d.querySelector("[data-go]");
@@ -871,13 +887,12 @@
       }
       else if (b.dataset.voice === "mute" && call?.mic) mute(call);
       else if (b.dataset.voice === "hangup") stop();
-      else if (b.dataset.voice === "script") { const on = document.body.toggleAttribute("data-script"); b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Hide transcript" : "Show transcript"; }
+      else if (b.dataset.voice === "script") { transcript(); }
     }
   });
   // Leaving the problem while words are still on their way: hand them over first, then let the click through. The call goes on in the next problem, but not in a build round (.to-build): its interviewer has left.
   document.addEventListener("click", async (e) => {
     const b = e.target.closest?.("#end_btn, #next_btn, #exit_btn, #review_btn, #intro_go");
-    if (b?.id === "intro_go") met = document.querySelector("#chat [data-testid=user]") ? val("attempt_ref") : "";
     if (!b || !call || b.dataset.through) return;
     e.preventDefault(); e.stopImmediatePropagation();
     const c = call;

@@ -153,7 +153,7 @@ def test_a_reload_keeps_the_plan():
 def test_the_page_of_a_voice_call_does_not_get_the_plan(monkeypatch):
     from api import voice
     got = []
-    monkeypatch.setattr(voice, "live_session", lambda history, work, mode, sdp, state, facts: got.append(facts) or {"sdp": "x"})
+    monkeypatch.setattr(voice, "live_session", lambda history, work, mode, sdp, state, facts, name: got.append(facts) or {"sdp": "x"})
     r = Planner()
     ctx, chat, code, previous = planned(r)
     ask = lambda op, **more: coding.on_call(json.dumps({"id": "a", "op": op, **more}), "my notes", previous, chat, [], ctx, "", r)[0]

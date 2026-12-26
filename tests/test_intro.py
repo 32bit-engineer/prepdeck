@@ -322,14 +322,14 @@ def press(page, name, *values):
 
 def begin(page, minutes=30, kind="coding"):
     pid = db.add_problem(kind, "Arrays", "Easy", STATEMENT, "class Solution {}", "m")
-    ctx = next(f for f in page.fns.values() if f.name == "start_context").fn(kind, "Easy", [db.RANDOM], bool(minutes), minutes, "1", None, True, False, 1, "off")  # not from the bank, which a plain checkout does not have
+    ctx = next(f for f in page.fns.values() if f.name == "start_context").fn(kind, "Easy", [db.RANDOM], bool(minutes), minutes, "1", None, True, False, 1, "off", "waves")  # not from the bank, which a plain checkout does not have
     return press(page, "run_session", {**ctx, "problem_id": pid}, "", None, "")
 
 
 def test_start_opens_the_introduction(page):
     got = begin(page)
     assert got["intro_state"] == "open" and got["session_state"] == "active" and got["deadline"] == ""
-    assert got["chat"] == [[None, intro.FIRST]] and got["ctx"]["intro"]
+    assert got["chat"] == [[None, intro.first("Kai")]] and got["ctx"]["intro"]
     assert got["msg"]["placeholder"] == "Type your answer. Enter to send"
 
 
@@ -488,8 +488,8 @@ def test_a_live_call_gets_the_introduction_greeting(monkeypatch):
     monkeypatch.setattr(voice, "live_session", lambda *a: asked.append(a) or {"sdp": "x"})
     ctx, history = start()
     call(ctx, history, coding.first_lines(ctx), "live", sdp="o")
-    said, work, mode, _, _, facts = asked[-1]
-    assert mode == "intro" and intro.FIRST in voice.GREET["intro"] and work == ""
+    said, work, mode, _, _, facts, name = asked[-1]
+    assert mode == "intro" and name == "Pip" and "@FIRST@" in voice.GREET["intro"] and work == ""
     assert all(step in facts for step in intro.NEXT) and "Two Sum" not in str(asked[-1])
     ctx, history = coding.end_intro(ctx, STATEMENT)  # skipped: the interview greets them as before
     call(ctx, history, coding.first_lines(ctx), "live", sdp="o")
@@ -557,7 +557,7 @@ def test_a_visitor_can_send_a_second_message(page):
 
 def test_the_screen_says_what_it_is_and_when_the_clock_starts(page):
     timed, untimed = begin(page)["intro_box"], begin(page, minutes=0)["intro_box"]
-    assert intro.FIRST in timed and "I'm ready, show me the problem" in timed and "Warmup" not in timed and "Two Sum" not in timed
+    assert intro.first("Kai") in timed and "I'm ready, show me the problem" in timed and "Warmup" not in timed and "Two Sum" not in timed
     assert "Not graded, and the clock has not started. Two or three easy questions, then the interview begins." in timed and "Your clock starts when you press it." in timed
     assert "Not graded. Two or three easy questions, then the interview begins." in untimed and "clock" not in untimed
     assert "Skip introduction" in coding.SESSION_HEAD
