@@ -286,7 +286,18 @@ def test_templates_render_and_escape(monkeypatch):
     assert subject.startswith("123456") and "123456" in text and "letter-spacing" in html
     assert "&lt;b&gt;" in render("generic", subject="s", heading="<b>", body="x")[2]
     for name in ("login", "reset", "password_changed", "welcome", "already_registered"):
-        assert render(name, code="1", email="e@x.co")[0]
+        subject, text, page = render(name, code="1", email="<i>@x.co")
+        assert subject and "<i>" not in page and "{" not in text
+
+
+def test_emails_have_the_colours_of_the_app_and_nothing_to_fetch():
+    from resources.emails import TEMPLATES, render
+
+    tokens = (account.ASSETS / "tokens.css").read_text()
+    for name in TEMPLATES:
+        page = render(name, code="1", email="a@b.co", subject="s", heading="h", body="b")[2]
+        assert set(re.findall(r"#[0-9a-f]{6}\b", page)) <= set(re.findall(r"#[0-9a-f]{6}\b", tokens))
+        assert not re.search(r"https?:|<img|<a |url\(", page)
 
 
 def test_mailer_prints_instead_of_sending_without_smtp_host(monkeypatch, caplog):
@@ -310,6 +321,27 @@ def test_mailer_speaks_smtp(monkeypatch):
         monkeypatch.setenv(k, v)
     assert mailer.send("a@b.co", "verify", code="654321") is True
     assert log[:3] == [("connect", "smtp.test", 2525), "starttls", ("login", "u")] and log[3][:2] == ("send", "a@b.co") and log[3][4]
+
+
+@pytest.mark.parametrize("sender", ["me@probe.test", "Probeora <me@probe.test>"])
+def test_an_email_has_the_headers_spam_filters_look_for(monkeypatch, sender):
+    sent = []
+
+    class Fake:
+        def __init__(self, *a, **k): pass
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+        def starttls(self): pass
+        def send_message(self, m): sent.append(m)
+
+    monkeypatch.setattr(mailer.smtplib, "SMTP", Fake)
+    monkeypatch.delenv("SMTP_USER", raising=False)
+    for k, v in {"SMTP_HOST": "smtp.test", "SMTP_PORT": "587", "SMTP_FROM": sender}.items():
+        monkeypatch.setenv(k, v)
+    mailer.send_raw("a@b.co", "One", "Body")
+    mailer.send_raw("a@b.co", "Two", "Body")
+    assert all(abs(m["Date"].datetime.timestamp() - time.time()) < 60 and m["Message-ID"].endswith("@probe.test>") for m in sent)
+    assert sent[0]["Message-ID"] != sent[1]["Message-ID"]
 
 
 def test_refresh_tokens_do_not_depend_on_the_jwt_secret(client, mails, monkeypatch):

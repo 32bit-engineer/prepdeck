@@ -115,7 +115,7 @@
     $("#other").textContent = up ? "Sign in" : "Create an account"; $("#other").dataset.go = up ? "signin" : "signup";
     $("#title").textContent = HEAD[name][0];
     document.querySelector(`#${name} button.primary`).before(msg);  // right above the button that was pressed
-    $("#sub").textContent = name === "verify" ? `We sent a 6-digit code to ${email}.` : name === "reset" ? `Enter the code we sent to ${email} and a new password.` : HEAD[name][1];
+    $("#sub").textContent = name === "verify" ? `We sent a 6-digit code to ${email}. Not there? Check your spam folder.` : name === "reset" ? `Enter the code we sent to ${email} and a new password. Not there? Check your spam folder.` : HEAD[name][1];
     say(text || "", ok);
     const field = document.querySelector(`#${name} input[name=email]`);  // the address goes along from step to step
     if (field && email) field.value = email;

@@ -57,6 +57,7 @@ Use these before writing a new rule. They are under "shared parts" in `style.css
 | A conversation | Live: `#chat`. Saved: `<div class="bubble them">` or `"bubble you"`, starting with `<b>name</b>`. A reply is plain text under a name; what the user said is a card on the right |
 | More about a control | `tip(id, selector, html)` in `utils/ui.py`: shown while the control is pointed at, focused or tapped |
 | A message | `gr.Info`, `gr.Warning`, `gr.Error` |
+| An email | [resources/emails.py](../resources/emails.py). The colours are copied from `tokens.css`, because mail clients know no variables, and a test checks them. No pictures or links: they make a new sender look like spam |
 
 ## Add a page
 
