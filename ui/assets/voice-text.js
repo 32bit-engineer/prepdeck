@@ -97,6 +97,11 @@ const voiceText = (() => {
   const saidSince = (lines, from, tail) => lines.filter((x) => !x.until || x.until > from)
     .map((x) => (tail && x.until ? x.text.trim().split(/\s+/).slice(-Math.ceil((x.until - from) / 250) - 1).join(" ") : x.text)).join(" ");
 
+  // ---------- how it feels ----------
+  // Only from the words being said, the last of them that count: so the picture never tells more than the voice does, also in a graded interview.
+  const FEELS = /(?<sad>\b(?:sorry|unfortunately|i'm afraid|(?:that's|that is|sounds|must be) (?:really |very |so )?(?:tough|hard|frustrating|sad)|bad luck)\b)|(?<!\b(?:not|never|no|isn't|wasn't|aren't) (?:a |an |so |very |that |really )?)(?<happy>\b(?:hi|hello|welcome|congratulations|congrats|well done|great (?:job|work|start|idea|question|to)|good (?:job|work|start|luck|idea|question)|nice (?:to|work|job|one|idea)|nicely done|happy to|glad|lovely|awesome|fantastic|wonderful|excellent|love (?:that|it)|thank you|thanks)\b|\b(?:great|perfect|nice)(?=[.!,]))/gi;
+  const mood = (said) => { const last = [...said.replace(/’/g, "'").matchAll(FEELS)].at(-1); return !last ? "calm" : last.groups.sad ? "sad" : "happy"; };
+
   // ---------- the browser's voices ----------
   // From Readium's list of tested voices (github.com/readium/speech). Joke and toy voices, children's voices and the old robotic ones never come first.
   const NOVELTY = /^(albert|bad news|bahh|bells|boing|bubbles|cellos|deranged|eddy|flo|fred|good news|grandma|grandpa|hysterical|jester|junior|kathy|organ|pipe organ|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox)\b|\b(ana|maisie) online\b/i;
@@ -115,6 +120,6 @@ const voiceText = (() => {
   const english = (all, lang = "en-US") => all.filter((v) => /^en\b/i.test(v.lang) && !NOVELTY.test(v.name)).map((v) => [rank(v), v.lang.replace("_", "-").toLowerCase() === lang.toLowerCase() ? 0 : /^en[-_]us/i.test(v.lang) ? 1 : 2, v])
     .sort((a, b) => a[0] - b[0] || a[1] - b[1] || a[2].name.localeCompare(b[2].name)).map((x) => x[2]);
 
-  return { aloud, sentences, phrases, ready, patience, unecho, saidSince, english, natural, rank };
+  return { aloud, sentences, phrases, ready, patience, unecho, saidSince, mood, english, natural, rank };
 })();
 if (typeof window !== "undefined") window.voiceText = voiceText;

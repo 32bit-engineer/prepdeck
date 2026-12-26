@@ -113,7 +113,8 @@ ADDED_COLUMNS = [("problems", "tests", "TEXT NOT NULL DEFAULT ''"), ("submission
     ("attempts", "brief", "TEXT"),  # JSON, api/ade.py: what the candidate of a Build with AI interview said about themselves
     ("interviews", "choice", "TEXT"),  # JSON {type, difficulty, topic, stored}: what was picked on the form, for the next problems
     ("attempts", "signals", "TEXT"),  # JSON counts, api/integrity.py; NULL: the candidate did not agree to it, so nothing is kept
-    ("attempts", "intro", "TEXT"), ("attempts", "intro_open", "INTEGER NOT NULL DEFAULT 0")]  # JSON [{role, content}], api/intro.py; NULL: it had none
+    ("attempts", "intro", "TEXT"), ("attempts", "intro_open", "INTEGER NOT NULL DEFAULT 0"),  # JSON [{role, content}], api/intro.py; NULL: it had none
+    ("attempts", "persona", "TEXT NOT NULL DEFAULT ''"), ("attempts", "introduced", "INTEGER NOT NULL DEFAULT 0")]  # api/persona.py: the name of its interviewer or teacher, and whether they have said it
 
 # Indexes on columns that were added after the first release (so they cannot sit in SCHEMA) and on the ones every page filters by.
 INDEXES = """

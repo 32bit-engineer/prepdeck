@@ -10,7 +10,7 @@ from gradio_client import Client
 
 from tests.e2e.harness import Server, browser, sign_in
 
-WELCOME = "Hi, welcome. Before we start, tell me a little about yourself."
+WELCOME = "Hi, I'm Pip, and I'll be your interviewer today. Before we start, tell me a little about yourself."
 
 
 class Answers(BaseHTTPRequestHandler):

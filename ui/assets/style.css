@@ -1231,11 +1231,12 @@ body[data-voice][data-interview]:not([data-script]) .vs-said { display: block; b
 .vs-script { align-self: center; padding: 0.25rem 0.5rem; border: 0; background: transparent; color: var(--muted); font: 500 0.75rem var(--font); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 .vs-script:hover { color: var(--text); } body:not([data-interview]) .vs-script { display: none; }
 /* how the interviewer looks: a row of moving previews, in the chooser and on the Models page */
-.vl { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 0.5rem; min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; font-family: var(--font); }
+html[data-phone] .vl.vl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.vl { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.5rem; min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; font-family: var(--font); }
 .vl legend { padding: 0; margin-bottom: 0.375rem; font-size: 0.75rem; font-weight: 600; color: var(--text); }
 .vl-tile { position: relative; display: flex; flex-direction: column; align-items: center; gap: 0.25rem; padding: 0.375rem 0.25rem 0.5rem; border: 1px solid var(--line); border-radius: var(--r-in); background: var(--surface-2); color: var(--muted); font: var(--t-tiny); cursor: pointer; transition: border-color var(--fast); }
 .vl-tile:hover { border-color: var(--line-hover); } .vl-tile:has(input:checked) { border-color: var(--accent); color: var(--text); } .vl-tile:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; }
-.vl-tile input { position: absolute; opacity: 0; width: 1px; height: 1px; } .vl-tile canvas { width: 100%; height: 3.5rem; } .vl-tile span { width: 100%; text-align: center; }
+.vl-tile input { position: absolute; opacity: 0; width: 1px; height: 1px; } .vl-tile canvas { width: 100%; height: 3.5rem; } .vl-tile span { width: 100%; text-align: center; } .vl-tile b { display: block; font: 600 0.8125rem/1.25rem var(--font); color: var(--text); }
 .vd-lead { margin: -0.5rem 0 1rem !important; font-size: 0.8125rem; color: var(--muted); }
 div.vp-card { cursor: default; } div.vp-card:hover { border-color: var(--line); } div.vp-card:hover:not([data-engine=text]) .vp-art u { animation: vp-bar .9s ease-in-out infinite alternate; }
 

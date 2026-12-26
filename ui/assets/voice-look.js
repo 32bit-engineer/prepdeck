@@ -1,15 +1,23 @@
-// What the interviewer or teacher looks like on a voice call: five looks for one canvas, and the row of previews to choose from.
-// A look gets the state of the call and how loud each side is (0 to 1), and draws one frame. voice.js owns the call and calls draw().
+// What the interviewer or teacher looks like on a voice call: six looks for one canvas, and the row of previews to choose from.
+// A look gets the state of the call, how it feels and how loud each side is (0 to 1), and draws one frame. voice.js owns the call and calls draw().
 // With reduced motion the clock stands still: a look then differs by state and follows the sound, and nothing moves by itself.
 const voiceLook = (() => {
-  const LOOKS = { orb: "Orb", face: "Face", dial: "Dial", dots: "Dots", waves: "Waves" };
+  const LOOKS = { orb: "Orb", face: "Face", dial: "Dial", dots: "Dots", waves: "Waves", particles: "Particles" };
+  const NAMES = { orb: "Lumi", face: "Robin", dial: "Toki", dots: "Pip", waves: "Kai", particles: "Mica" };  // as in api/persona.py, which decides who it is in a session
+  // How it feels: the colour of its own voice, how fast it lives, how far it sinks (-: jumps). The rest shapes the particles.
+  const MOODS = {
+    calm: { hue: "ai", second: "sad", pace: 1, sink: 0, spin: 0.5, wobble: 0.05, lobes: 3, pulse: 0.03 },
+    happy: { hue: "happy", second: "warm", pace: 1.35, sink: -1, spin: 1.6, wobble: 0.09, lobes: 4, pulse: 0.08 },
+    thinking: { hue: "thinking", second: "calm", pace: 1, sink: 0, spin: 2.4, wobble: 0.06, lobes: 5, pulse: 0.02 },
+    sad: { hue: "sad", second: "thinking", pace: 0.55, sink: 1, spin: 0.3, wobble: 0.08, lobes: 2, pulse: 0.02 },
+  };
   const TAU = Math.PI * 2, calm = matchMedia("(prefers-reduced-motion: reduce)");
   const chosen = (otherwise = "orb") => { const id = localStorage.getItem("voice_look"); return Object.hasOwn(LOOKS, id) ? id : otherwise; };
 
   // ---------- colours: read from the page about once a second, so a change of theme is followed ----------
   let tone = null, toned = -1e9;
   const rgb = (name) => { const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim(), n = parseInt(v.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };  // tokens.css: always #rrggbb
-  const tones = () => { if (performance.now() - toned > 1000) { tone = { ai: rgb("--accent"), me: rgb("--mark"), rest: rgb("--line-hover"), back: rgb("--surface-2") }; toned = performance.now(); } return tone; };
+  const tones = () => { if (performance.now() - toned > 1000) { tone = { ai: rgb("--accent"), me: rgb("--mark"), rest: rgb("--line-hover"), back: rgb("--surface-2"), calm: rgb("--accent"), happy: rgb("--mood-happy"), warm: rgb("--mood-warm"), thinking: rgb("--mood-thinking"), sad: rgb("--mood-sad") }; toned = performance.now(); } return tone; };
   const css = (c, a = 1) => `rgb(${c.map(Math.round).join(" ")} / ${a})`;
 
   // Each canvas remembers where every value was, and moves a part of the way to where it should be: one state flows into the next.
@@ -65,11 +73,17 @@ const voiceLook = (() => {
     const look = to("look", on("thinking") * 7 + (state === "listening" ? 2.5 * Math.sin(t * 0.5) : 0), 0.1) * u, lift = to("lift", on("thinking") * -8, 0.1) * u, nod = on("hearing") * Math.sin(t * 3.2) * (1 + mic * 2.5) * u;
     const x = w / 2 + look, y = h / 2 + lift + nod, blink = calm.matches ? 1 : Math.min(1, Math.abs(((t + 1.4) % 4.3) - 0.09) / 0.09);
     const open = to("open", { resting: 0.12, connecting: 0.12, hearing: 1.18, muted: 0.6 }[state] ?? 1, 0.2) * blink;
-    g.fillStyle = css(ink);
-    for (const side of [-1, 1]) { const tall = Math.max(4 * u, 27 * u * open); g.beginPath(); g.roundRect(x + side * 24 * u - 6.5 * u, y - 13 * u - tall / 2, 13 * u, tall, 6.5 * u); g.fill(); }
+    const joy = to("joy", f.mood === "happy" && !["muted", "connecting", "resting"].includes(state) ? 1 : 0), grief = to("grief", f.mood === "sad" ? 1 : 0);
+    g.fillStyle = g.strokeStyle = css(ink); g.lineCap = "round";
+    for (const side of [-1, 1]) {
+      const ex = x + side * 24 * u, ey = y - 13 * u, tall = Math.max(4 * u, 27 * u * open * (1 - grief * 0.3));
+      if (joy > 0.5) { g.lineWidth = 6 * u; g.beginPath(); g.moveTo(ex - 9 * u, ey + 5 * u); g.quadraticCurveTo(ex, ey - 13 * u * joy, ex + 9 * u, ey + 5 * u); g.stroke(); }  // eyes that smile
+      else { g.beginPath(); g.roundRect(ex - 6.5 * u, ey - tall / 2, 13 * u, tall, 6.5 * u); g.fill(); }
+      if (grief > 0.02) { g.strokeStyle = css(ink, grief); g.lineWidth = 3.5 * u; g.beginPath(); g.moveTo(ex - side * 8 * u, ey - 21 * u); g.lineTo(ex + side * 8 * u, ey - 15 * u); g.stroke(); }  // brows, up in the middle
+    }
     const talk = to("talk", on("speaking")), wide = to("wide", { speaking: 34, hearing: 15, thinking: 13, muted: 24, connecting: 18, resting: 22 }[state] || 30) * u, tall = 4.5 * u + talk * Math.min(1, voice * 1.25) * 24 * u, my = h / 2 + 25 * u + nod * 0.6;
-    const smile = to("smile", { listening: 8, resting: 5, hearing: 3 }[state] || 0) * u, mx = w / 2 + look * 0.6;
-    if (talk > 0.05) { const m = wide * (1 - bands[2] * 0.3); g.fillStyle = css(to("mouth", f.tone[state === "speaking" ? "ai" : "me"])); g.beginPath(); g.roundRect(mx - m / 2, my - tall / 2, m, tall, Math.min(m, tall) / 2); g.fill(); }
+    const smile = to("smile", ({ listening: 8, resting: 5, hearing: 3 }[state] || 0) + (f.mood === "happy" ? 6 : f.mood === "sad" ? -16 : 0)) * u, mx = w / 2 + look * 0.6;
+    if (talk > 0.05) { const m = wide * (1 - bands[2] * 0.3); g.fillStyle = css(to("mouth", f.tone[state === "speaking" ? "ai" : "me"])); g.beginPath(); const round = Math.min(m, tall) / 2, top = round * (1 - joy * 0.8), low = round * (1 - grief * 0.8); g.roundRect(mx - m / 2, my - tall / 2, m, tall, [top, top, low, low]); g.fill(); }
     else { g.strokeStyle = css(ink); g.lineWidth = 4.5 * u; g.lineCap = "round"; g.beginPath(); g.moveTo(mx - wide / 2, my - smile / 2); g.quadraticCurveTo(mx, my + smile * 1.5, mx + wide / 2, my - smile / 2); g.stroke(); }
     if (state === "thinking") { g.fillStyle = css(f.tone.ai); for (let i = 0; i < 3; i++) dot(g, w / 2 + (52 + i * 11) * u, h / 2 - (20 + i * 9) * u, (2.2 + i * 0.9 + (calm.matches ? 0 : Math.max(0, Math.sin(t * 4 - i * 0.9)) * 1.6)) * u); }
     slash(g, w / 2, h / 2 + 2 * u, 44 * u, f, to("slash", on("muted")));
@@ -114,7 +128,7 @@ const voiceLook = (() => {
     const { state, t: time, voice, mic: power, freq } = f, mid = h / 2;
     if (["speaking", "thinking", "connecting", "muted"].includes(state)) {
       const step = 9, n = Math.floor(w / step) | 1, left = (w - (n - 1) * step) / 2;
-      g.fillStyle = css(state === "speaking" ? f.tone.ai : f.tone.rest);
+      g.fillStyle = css(state === "speaking" || state === "thinking" ? f.tone.ai : f.tone.rest);
       for (let i = 0; i < n; i++) {
         const far = Math.abs(i - (n - 1) / 2) / ((n - 1) / 2), hill = 1 - far * far * 0.85;
         let v = 0;
@@ -127,7 +141,7 @@ const voiceLook = (() => {
     }
     g.lineCap = "round";
     for (let k = 0; k < 3; k++) {
-      g.strokeStyle = css(f.tone.me, [1, 0.45, 0.22][k]); g.lineWidth = [2.5, 2, 1.5][k];
+      g.strokeStyle = css(state === "listening" ? f.tone.ai : f.tone.me, [1, 0.45, 0.22][k]); g.lineWidth = [2.5, 2, 1.5][k];
       g.beginPath();
       for (let x = 0; x <= w; x += 3) {
         const edge = Math.sin((x / w) * Math.PI) ** 1.5, y = mid + Math.sin(x / (34 + k * 13) + time * (2.2 + k * 0.9) + k) * edge * (2.5 + power * h * (0.42 - k * 0.09));
@@ -137,23 +151,51 @@ const voiceLook = (() => {
     }
   }
 
-  const DRAW = { orb, face, dial, dots, waves };
-  // One frame. `freq` is the spectrum of what is being played, when there is one to measure; the browser's own voice has none.
-  function draw(canvas, { look = chosen(), state, t, voice = 0, mic = 0, freq = null }) {
+  // A ball of loose particles that turns: its voice drives them apart, yours draws them together.
+  function particles(g, w, h, f, to) {
+    const { state, t, voice, mic, phase, beat } = f, s = Math.min(w, h), N = s > 150 ? 600 : 260, x = w / 2, y = h / 2, on = (v) => (state === v ? 1 : 0), m = MOODS[f.mood];
+    const wobble = to("wobble", m.wobble) + voice * 0.1, lobes = to("lobes", m.lobes), pulse = to("pulse", m.pulse), own = ground[state] === "ai";
+    const one = to("c", f.tone[ground[state]]), two = to("d", own ? f.tone[m.second] : f.tone[state === "hearing" ? "ai" : "rest"]);
+    const R = s * 0.33 * to("size", { hearing: 0.74, resting: 0.5, muted: 0.8, connecting: 0.7, listening: 0.86 }[state] || 1) * (1 + pulse * Math.sin(beat) + voice * 0.12);
+    const shown = N * to("shown", state === "connecting" ? 0.6 : 1), grain = Math.max(s, 190) / 300, glow = to("glow", own ? 0.22 : 0.08) + voice * 0.1;
+    const light = g.createRadialGradient(x, y, R * 0.4, x, y, s / 2);
+    light.addColorStop(0, css(one, glow)); light.addColorStop(1, css(one, 0));
+    g.fillStyle = light; dot(g, x, y, s / 2);
+    for (let i = 0; i < shown; i++) {  // evenly over the ball: each one a golden angle further than the last
+      const u = 1 - (2 * (i + 0.5)) / N, q = i * 2.39996 + phase * 0.45, ring = Math.sqrt(1 - u * u), z = Math.sin(q) * ring;
+      const k = R * (1 + wobble * 1.5 * Math.sin(u * lobes * 2 + phase * 2 + q) - mic * 0.3 * (0.5 + 0.5 * Math.sin(u * 9 + t * 7)));
+      g.fillStyle = css(u > 0 ? one : two, 0.35 + (0.65 * (z + 1)) / 2);
+      dot(g, x + Math.cos(q) * ring * k, y + u * k, grain * (1.3 + z));
+    }
+    slash(g, x, y, s * 0.26, f, to("slash", on("muted")));
+  }
+
+  const DRAW = { orb, face, dial, dots, waves, particles };
+  // One frame. `mood` is calm, happy or sad; while it thinks it is always "thinking", and without a call it is calm. `freq` is the spectrum of what is being played, when there is one to measure; the browser's own voice has none.
+  function draw(canvas, { look = chosen(), state, mood = "calm", t, voice = 0, mic = 0, freq = null }) {
     const w = canvas.clientWidth, h = canvas.clientHeight, dpr = Math.min(2, devicePixelRatio || 1), g = canvas.getContext("2d");
     if (!w || !h) return;  // out of sight: a closed drawer, another tab of the page
     if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(h * dpr)) { canvas.width = Math.round(w * dpr); canvas.height = Math.round(h * dpr); }  // showing the transcript changes the height too
     g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, w, h);
-    const time = calm.matches ? 0 : t / 1000, band = (from, to) => { let sum = 0; for (let i = from; i < to; i++) sum += freq[i]; return sum / (to - from) / 255; };
+    mood = state === "thinking" ? "thinking" : ["muted", "connecting", "resting"].includes(state) ? "calm" : mood;
+    const to = easing(canvas), m = memory.get(canvas), feel = MOODS[mood], tone = { ...tones() }, gone = calm.matches ? 0 : Math.min(0.1, Math.max(0, (t - (m.t ?? t)) / 1000));
+    tone.ai = to("mood", tone[feel.hue], 0.08);
+    m.t = t;
+    // clocks of its own, so another pace never makes the picture jump
+    m.time = (m.time ?? t / 1000) + gone * to("pace", feel.pace, 0.08); const spin = to("spin", feel.spin, 0.08);
+    m.phase = (m.phase || 0) + gone * spin * 1.8; m.beat = (m.beat || 0) + gone * (1 + spin * 2);
+    const sink = to("sink", feel.sink, 0.08);
+    const time = calm.matches ? 0 : m.time, band = (from, to) => { let sum = 0; for (let i = from; i < to; i++) sum += freq[i]; return sum / (to - from) / 255; };
     const bands = state !== "speaking" ? [0, 0, 0] : freq ? [band(2, 8), band(8, 24), band(24, 60)] : [voice, voice * (0.6 + 0.4 * Math.sin(time * 7)), voice * (0.5 + 0.5 * Math.sin(time * 11))];
-    DRAW[look](g, w, h, { state, t: time, tone: tones(), voice: state === "speaking" ? Math.min(1, voice) : 0, mic: state === "hearing" ? Math.min(1, mic) : 0, freq: state === "speaking" ? freq : null, bands }, easing(canvas));
+    g.translate(0, h * 0.03 * (sink > 0 ? sink : sink * Math.abs(Math.sin(time * 3))));  // sad sinks, happy bounces
+    DRAW[look](g, w, h, { state, mood, t: time, phase: calm.matches ? 0 : m.phase, beat: calm.matches ? 0 : m.beat, tone, voice: state === "speaking" ? Math.min(1, voice) : 0, mic: state === "hearing" ? Math.min(1, mic) : 0, freq: state === "speaking" ? freq : null, bands }, to);
   }
 
   // ---------- the previews ----------
-  // Every tile runs through a turn of a conversation: you talk, it thinks, it answers.
+  // Every tile runs through a turn of a conversation: you talk, it thinks, it answers. Happy the first time, sad the second.
   const scene = (t) => { const s = (t / 1000) % 8; return s < 2.4 ? "hearing" : s < 4.2 ? "thinking" : s < 7.4 ? "speaking" : "listening"; };
   const murmur = (t) => 0.5 + 0.35 * Math.sin(t / 130) * Math.sin(t / 310) + 0.15 * Math.sin(t / 71);
-  const tiles = (place) => `<fieldset class="vl"><legend>How your interviewer or teacher looks</legend>${Object.entries(LOOKS).map(([id, name]) => `<label class="vl-tile"><input type="radio" name="voice_look_${place}" data-look-pick value="${id}"${id === chosen() ? " checked" : ""}><canvas aria-hidden="true" data-look="${id}"></canvas><span>${name}</span></label>`).join("")}</fieldset>`;
+  const tiles = (place, now = chosen()) => `<fieldset class="vl"><legend>Your interviewer or teacher</legend>${Object.entries(LOOKS).map(([id, name]) => `<label class="vl-tile"><input type="radio" name="voice_look_${place}" data-look-pick value="${id}"${id === now ? " checked" : ""}><canvas aria-hidden="true" data-look="${id}"></canvas><span><b>${NAMES[id]}</b> ${name}</span></label>`).join("")}</fieldset>`;
   let running = false;
   function preview() {  // for every tile that can be seen, until there are none. voice.js asks a few times a second
     if (running || document.hidden || !document.querySelector(".vl canvas")) return;
@@ -165,8 +207,8 @@ const voiceLook = (() => {
       requestAnimationFrame(frame);
       if (t - last < (calm.matches ? 500 : 33)) return;
       last = t;
-      const state = calm.matches ? "speaking" : scene(t), level = calm.matches ? 0.6 : murmur(t);
-      for (const c of all) draw(c, { look: c.dataset.look, state, t, voice: level, mic: level });
+      const state = calm.matches ? "speaking" : scene(t), level = calm.matches ? 0.6 : murmur(t), mood = calm.matches || state === "hearing" ? "calm" : t % 16000 < 8000 ? "happy" : "sad";
+      for (const c of all) draw(c, { look: c.dataset.look, state, mood, t, voice: level, mic: level });
     };
     requestAnimationFrame(frame);
   }
@@ -175,6 +217,6 @@ const voiceLook = (() => {
     localStorage.setItem("voice_look", e.target.value);
     document.querySelectorAll(`[data-look-pick][value=${e.target.value}]`).forEach((x) => { x.checked = true; });
   });
-  return { draw, tiles, preview, chosen, LOOKS };
+  return { draw, tiles, preview, chosen, LOOKS, NAMES };
 })();
 window.voiceLook = voiceLook;

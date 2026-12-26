@@ -23,6 +23,8 @@
   --primary: #f1f4f4; --primary-hover: #ffffff; --on-primary: #121415;
   /* status only: good, caution, bad; the rest tell kinds apart */
   --green: #45c088; --amber: #e3b04a; --red: #ea6a66; --teal: #45c088; --blue: #6cbcd1; --violet: #a3acae;
+  /* how the interviewer on a voice call feels, for its picture only (voice-look.js); calm is --accent */
+  --mood-happy: #f5c542; --mood-warm: #f08a4b; --mood-thinking: #a58bf0; --mood-sad: #6f8fe8;
   --green-bg: #15291f; --amber-bg: #2f2613; --red-bg: #361d1e; --teal-bg: #15291f; --blue-bg: #15323a; --violet-bg: #24292a;
   --red-text: #f08a86; --ok-text: #6fcf9f; --bad-text: #f08a86; --warn-text: #e0b55c;
   --amber-line: #4a3d1f; --red-line: #54302f; --blue-line: #24505c; --green-line: #25493a;
@@ -48,6 +50,7 @@ html[data-theme=light], html[data-theme=light] .dark {
   --accent: #1b6c80; --accent-hover: #145465; --pop: #e4f0f3; --on-pop: #0e4554; --mark: #14191b;
   --primary: #171c1e; --primary-hover: #30383b; --on-primary: #ffffff;
   --green: #1c7549; --amber: #8a5a0a; --red: #c2383a; --teal: #1c7549; --blue: #1b6c80; --violet: #59646a;
+  --mood-happy: #b77900; --mood-warm: #c4531c; --mood-thinking: #6a47c9; --mood-sad: #3355b5;
   --green-bg: #dff5e8; --amber-bg: #fbf0d6; --red-bg: #fde9e7; --teal-bg: #dff5e8; --blue-bg: #e4f0f3; --violet-bg: #ebeff0;
   --red-text: #ab2c2e; --ok-text: #1c7549; --bad-text: #ab2c2e; --warn-text: #8a5a0a;
   --amber-line: #ecd9a4; --red-line: #f1c4c1; --blue-line: #b9d8e0; --green-line: #b2dfc6;
