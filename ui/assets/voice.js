@@ -672,6 +672,7 @@
       if (!m.id) return;
       if (m.id !== id) { if (!asked) hush(); hushed = hushed && !!asked; id = m.id; at = 0; done = false; asked = 0; }  // not asked for: you typed, and what was still being read is out of date
       if (done) return;
+      if (c.example !== id && m.text.includes("```")) { c.example = id; if (!document.body.hasAttribute("data-script")) transcript(); }  // it says that there is an example in the chat: show it, once, so that it can be closed again
       const rest = m.text.slice(at), cut = voiceText.ready(rest, { first: !at, dry: !ready.length && (!playing || playing.left() < 1.6), done: m.done });
       if (cut) { if (!hushed) say(rest.slice(0, cut)); at += cut; }
       if (m.done) { done = true; hushed = false; }
