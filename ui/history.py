@@ -97,6 +97,23 @@ def continue_label(a) -> str:
     return "Continue" if a["mode"] == "practice" else "Continue the interview" if a["status"] == "active" else "Resume as practice"
 
 
+def together(a) -> tuple:
+    """(which problem of its interview this attempt is, every problem opened in it), or (0, []) when it was the only one. The rounds of Build with AI are no problems."""
+    rows = db.query("""SELECT a.id, a.problem_id, p.title, i.planned, i.score FROM attempts a JOIN problems p ON p.id = a.problem_id JOIN interviews i ON i.id = a.interview_id
+                       WHERE a.interview_id = ? AND i.planned > 1 AND p.type <> 'ade' ORDER BY a.id""", a["interview_id"]) if a["interview_id"] else []
+    return next((n for n, r in enumerate(rows, 1) if r["id"] == a["id"]), 0), rows
+
+
+def together_html(a) -> str:
+    n, rows = together(a)
+    if not n:
+        return ""
+    score = f", {rows[0]['score']:g}/5 overall" if rows[0]["score"] is not None else ""
+    others = ", ".join(f'<a href="#history/{r["problem_id"]}">{html.escape(r["title"])}</a>' for r in rows if r["id"] != a["id"])
+    return (f'<p class="together">Problem {n} of {rows[0]["planned"]} in one interview{score}.{" The feedback is about the whole interview." if a["feedback"] else ""}'
+            f'{f" Also in it: {others}." if others else ""}</p>')
+
+
 def attempt_html(a, p, opened: bool) -> str:
     building = p["type"] == "ade" and bool(p["starter_code"])  # not its warmup, which has notes only
     fence = a["lang"] if p["type"] in ("coding", "lld") or building else ""
@@ -123,7 +140,7 @@ def attempt_html(a, p, opened: bool) -> str:
     resume = "" if db.ended_interview(a) or a["id"] in jobs.mine() else f'<a class="secondary" href="/?resume={a["id"]}#interview">{continue_label(a)}</a>'
     kind = badge("Practice" if a["mode"] == "practice" else "Interview", "")
     return (f'<details class="attempt"{" open" if opened else ""}><summary><span>{when(a["started_at"])}</span>{kind}{attempt_status(a)}'
-            f'<span class="muted">{html.escape(models.label(a["model"]))}</span></summary><div class="attempt-body">{resume}'
+            f'<span class="muted">{html.escape(models.label(a["model"]))}</span></summary><div class="attempt-body">{resume}{together_html(a)}'
             f'<h4 class="part">Feedback</h4>{feedback}<h4 class="part">Code</h4>{code}<h4 class="part">Chat</h4>{chat}</div></details>')
 
 
@@ -188,8 +205,11 @@ def load_table(page, sort, status, type_, search):
         elif not items:
             items = '<ul class="rows">'
         kind = NAMES.get(p["type"], p["type"])
-        many = len(attempts_of(p["id"], p["starter_code"]))  # shortcut: "Most attempts" still sorts by all of them, until emptiness is stored with the attempt
+        mine = attempts_of(p["id"], p["starter_code"])
+        many = len(mine)  # shortcut: "Most attempts" still sorts by all of them, until emptiness is stored with the attempt
         tries = f'{many} attempt{"s" if many != 1 else ""}' if many else "opened, nothing done yet"
+        n, all_ = together(next((a for a in mine if a["interview_id"]), {"interview_id": None}))  # its latest interview
+        tries += f', problem {n} of {all_[0]["planned"]} in an interview' if n else ""
         stamp = time.strftime("%H:%M" if day else "%d %b %Y", time.localtime(at))
         items += (f'<li class="log"><div><a href="#history/{p["id"]}">{html.escape(p["title"])}</a><small>{html.escape(kind)}, {html.escape(p["difficulty"])}, {html.escape(p["topic"])}, {tries}</small></div>'
                   f'{badge("Being graded", "amber") if p["id"] in graded_now else score_badge(p["best"])}<time>{stamp}</time></li>')

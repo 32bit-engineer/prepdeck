@@ -165,11 +165,11 @@
   setInterval(() => {
     const out = document.getElementById("iv_summary");
     if (!out?.offsetParent) return;
-    const kind = pick("interview_type_select"), level = pick("difficulty_select"), topics = [...document.querySelectorAll("#topic_select .token span")].map((t) => t.textContent.trim()).filter((t) => t && t !== "Random");
+    const kind = pick("interview_type_select"), level = pick("difficulty_select"), count = pick("count_select").match(/\d( to \d)?/)?.[0] || "1", topics = [...document.querySelectorAll("#topic_select .token span")].map((t) => t.textContent.trim()).filter((t) => t && t !== "Random");
     const grill = document.getElementById("grill_box"), fits = ["Surprise me", "Coding", "System design"].includes(kind) || (kind === "Low-level design" && !document.querySelector("#timed input")?.checked);  // a timed LLD assistant asks nothing
     grill?.toggleAttribute("hidden", !fits);
     const grillOn = fits && grill?.querySelector("#grill input")?.checked;
-    const text = [kind, level === "Random" ? "any difficulty" : level, topics.length > 2 ? `${topics.length} topics` : topics.join(" and ") || "any topic", document.querySelector("#timed input")?.checked && `${document.querySelector("#minutes input[type=number]")?.value || 45} minutes`, grillOn && `${pick("grill_level").split(" ")[0]} grilling`].filter(Boolean).join(", ");
+    const text = [kind, `${count} problem${count === "1" ? "" : "s"}`, level === "Random" ? "any difficulty" : level, topics.length > 2 ? `${topics.length} topics` : topics.join(" and ") || "any topic", document.querySelector("#timed input")?.checked && `${document.querySelector("#minutes input[type=number]")?.value || 45} minutes`, grillOn && `${pick("grill_level").split(" ")[0]} grilling`].filter(Boolean).join(", ");
     const said = kind === "Build with AI" ? [kind, document.querySelector("#ade_role textarea, #ade_role input")?.value.trim() || "Software Engineer", "warmup and build round"].join(", ") : text;
     if (out.textContent !== said) out.textContent = said;
     document.querySelectorAll(".tip[data-for]").forEach((t) => document.querySelector(`${t.dataset.for} input`)?.setAttribute("aria-describedby", t.id));
