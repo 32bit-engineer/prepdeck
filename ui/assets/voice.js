@@ -701,6 +701,18 @@
       if (message) host.querySelector(".vs-note").textContent = message;
     }
   }
+  // The transcript, under the picture: that slides up to make room, and back to the middle. Also with a click on the picture.
+  function transcript() {
+    const canvas = document.querySelector("#panel_chat #voice_stage canvas"), b = document.querySelector("#panel_chat .vs-script");
+    if (!canvas || !call || call.typed) return;
+    const was = canvas.getBoundingClientRect(), on = document.body.toggleAttribute("data-script");
+    b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Hide transcript" : "Show transcript";
+    const lines = document.querySelector("#chat .bubble-wrap");
+    if (on && lines) lines.scrollTop = lines.scrollHeight;  // at what was said last
+    const now = canvas.getBoundingClientRect(), down = was.top + was.height / 2 - now.top - now.height / 2;
+    if (now.height && !matchMedia("(prefers-reduced-motion: reduce)").matches) canvas.animate([{ transform: `translateY(${down}px) scale(${was.height / now.height})` }, { transform: "none" }], { duration: 350, easing: "cubic-bezier(.22, 1, .36, 1)" });
+  }
+  document.addEventListener("click", (e) => { if (e.target.matches?.("#panel_chat #voice_stage canvas")) transcript(); });
   const WORDS = { connecting: () => "Connecting", speaking: () => `${who()} is speaking`, hearing: () => "Listening to you", listening: () => (call?.typed ? "Your turn. Type your answer" : "Your turn. Go ahead"), thinking: () => (practice() ? "Thinking" : "Considering your answer"), muted: () => "You are muted", resting: () => "Paused while you work. Just start talking" };
   let ai = 0, me = 0, frame = 0;
   function paint(t) {
@@ -875,7 +887,7 @@
       }
       else if (b.dataset.voice === "mute" && call?.mic) mute(call);
       else if (b.dataset.voice === "hangup") stop();
-      else if (b.dataset.voice === "script") { const on = document.body.toggleAttribute("data-script"); b.setAttribute("aria-pressed", String(on)); b.textContent = on ? "Hide transcript" : "Show transcript"; }
+      else if (b.dataset.voice === "script") { transcript(); }
     }
   });
   // Leaving the problem while words are still on their way: hand them over first, then let the click through. The call goes on in the next problem, but not in a build round (.to-build): its interviewer has left.

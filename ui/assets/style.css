@@ -1218,18 +1218,23 @@ body[data-focus] #main_tabs#main_tabs#main_tabs > .tabitem { width: 100% !import
 .unfinished a.cta { flex: none; margin: 0; border-radius: var(--r-btn) !important; }
 @media (max-width: 640px) { .unfinished { flex-direction: column; align-items: flex-start; } }
 
-/* a call is one to one: nothing to type into, and in an interview the transcript stays out of the way until asked for */
+/* a call is one to one: nothing to type into, no switch, and the transcript stays out of the way until asked for */
 body[data-voice]:not([data-typed]) #panel_chat :is(#msg, .form:has(#msg), #chat_bar) { display: none !important; }
-body[data-voice][data-interview]:not([data-script]) #panel_chat #chat { display: none !important; }
+body[data-voice] #teach_toggle#teach_toggle, body[data-voice]:not([data-script]) #panel_chat #chat { display: none !important; }
+/* the picture is big, in the middle and without a frame; with the transcript it is smaller, at the top. voice.js slides it from one to the other */
+body[data-voice] #panel_chat #voice_stage { align-items: center; border: 0; background: transparent; }
+body[data-voice] #panel_chat #voice_stage canvas { flex: 0 1 20rem; height: 20rem; min-height: 8rem; cursor: pointer; -webkit-mask: radial-gradient(farthest-side, #000 80%, transparent); mask: radial-gradient(farthest-side, #000 80%, transparent); }
+body[data-voice][data-script] #panel_chat #voice_stage canvas { flex: none; height: 8rem; }
+body[data-typed] #panel_chat #voice_stage canvas { cursor: default; }
+#panel_chat :is(.vs-line, .vs-said) { text-align: center; } #panel_chat .vs-acts { width: 100%; max-width: 22rem; }
 /* without the transcript the stage has the panel to itself; the line for what you said keeps its room, so nothing moves when it is filled */
-body[data-voice][data-interview]:not([data-script]) :is(#voice_host_block, #voice_host_block div:not(.vs-line, .vs-acts)) { display: flex !important; flex-direction: column; flex: 1 1 auto !important; }
-body[data-voice][data-interview]:not([data-script]) #voice_host_block .wrap { display: none !important; }
-body[data-voice][data-interview]:not([data-script]) #voice_stage { justify-content: center; }
-body[data-voice][data-interview]:not([data-script]) #voice_stage canvas { height: 11rem; }
-body[data-voice][data-interview]:not([data-script]) .vs-said { display: block; box-sizing: border-box; height: 5rem; }
+body[data-voice]:not([data-script]) :is(#voice_host_block, #voice_host_block div:not(.vs-line, .vs-acts)) { display: flex !important; flex-direction: column; flex: 1 1 auto !important; min-height: 0; }
+body[data-voice]:not([data-script]) #voice_host_block .wrap { display: none !important; }
+body[data-voice]:not([data-script]) #voice_stage { justify-content: center; }
+body[data-voice]:not([data-script]) #panel_chat .vs-said { display: block; box-sizing: border-box; height: 5rem; }
 .vs-said { margin: 0 !important; font-size: 0.8125rem !important; line-height: 1.5; color: var(--muted) !important; overflow-wrap: anywhere; }
 .vs-script { align-self: center; padding: 0.25rem 0.5rem; border: 0; background: transparent; color: var(--muted); font: 500 0.75rem var(--font); text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
-.vs-script:hover { color: var(--text); } body:not([data-interview]) .vs-script { display: none; }
+.vs-script:hover { color: var(--text); } .vs-script[hidden] { display: none; }
 /* how the interviewer looks: a row of moving previews, in the chooser and on the Models page */
 html[data-phone] .vl.vl { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .vl { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 0.5rem; min-width: 0; margin: 1rem 0 0; padding: 0; border: 0; font-family: var(--font); }

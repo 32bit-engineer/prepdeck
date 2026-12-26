@@ -98,8 +98,8 @@ const voiceText = (() => {
     .map((x) => (tail && x.until ? x.text.trim().split(/\s+/).slice(-Math.ceil((x.until - from) / 250) - 1).join(" ") : x.text)).join(" ");
 
   // ---------- how it feels ----------
-  // Only from the words being said, the last of them that count: so the picture never tells more than the voice does, also in a graded interview.
-  const FEELS = /(?<sad>\b(?:sorry|unfortunately|i'm afraid|(?:that's|that is|sounds|must be) (?:really |very |so )?(?:tough|hard|frustrating|sad)|bad luck)\b)|(?<!\b(?:not|never|no|isn't|wasn't|aren't) (?:a |an |so |very |that |really )?)(?<happy>\b(?:hi|hello|welcome|congratulations|congrats|well done|great (?:job|work|start|idea|question|to)|good (?:job|work|start|luck|idea|question)|nice (?:to|work|job|one|idea)|nicely done|happy to|glad|lovely|awesome|fantastic|wonderful|excellent|love (?:that|it)|thank you|thanks)\b|\b(?:great|perfect|nice)(?=[.!,]))/gi;
+  // Only from the words being said, the last of them that count (a polite "sorry" does not): so the picture never tells more than the voice does, also in a graded interview.
+  const FEELS = /(?<sad>\b(?:sorry (?:to hear|for your|you're|you are|you had|that you)|unfortunately|i'm afraid|(?:that's|that is|sounds|must be) (?:really |very |so )?(?:tough|hard|frustrating|sad)|bad luck)\b)|(?<!\b(?:not|never|no|isn't|wasn't|aren't) (?:a |an |so |very |that |really )?)(?<happy>\b(?:hi|hello|welcome|congratulations|congrats|well done|great (?:job|work|start|idea|question|to)|good (?:job|work|start|luck|idea|question)|nice (?:to|work|job|one|idea)|nicely done|happy to|glad|lovely|awesome|fantastic|wonderful|excellent|love (?:that|it)|thank you|thanks)\b|\b(?:great|perfect|nice)(?=[.!,]))/gi;
   const mood = (said) => { const last = [...said.replace(/’/g, "'").matchAll(FEELS)].at(-1); return !last ? "calm" : last.groups.sad ? "sad" : "happy"; };
 
   // ---------- the browser's voices ----------

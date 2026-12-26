@@ -57,7 +57,7 @@ assert.equal(unecho("Hi. I have read the problem. What about duplicates?", saidS
 // how it feels, from its own words
 for (const [said, feels] of [
   ["Hi, I'm Mica.", "happy"], ["Well done, that works.", "happy"], ["That's a great idea.", "happy"], ["Great. What about duplicates?", "happy"],
-  ["I’m sorry, I did not catch that.", "sad"], ["Unfortunately we are out of time.", "sad"], ["Sorry about that. Great, let's go on.", "happy"], ["Thanks. That sounds really tough.", "sad"],
+  ["I’m sorry to hear that.", "sad"], ["Sorry, I did not catch that.", "calm"], ["Sorry about that. Where were we?", "calm"], ["Unfortunately we are out of time.", "sad"], ["Unfortunately not. Great, let's go on.", "happy"], ["Thanks. That sounds really tough.", "sad"],
   ["", "calm"], ["What is the time complexity?", "calm"], ["Is it greater than ten?", "calm"], ["That is not a great idea.", "calm"], ["This is a hard problem.", "calm"], ["Take the happy path first.", "calm"], ["Is nine a perfect square?", "calm"], ["Which one is this?", "calm"],
 ]) assert.equal(mood(said), feels, said);
 
