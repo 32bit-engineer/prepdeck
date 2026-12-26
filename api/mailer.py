@@ -8,7 +8,9 @@ import logging
 import os
 import smtplib
 from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
 from email.message import EmailMessage
+from email.utils import make_msgid, parseaddr
 
 from resources.emails import render
 
@@ -38,6 +40,8 @@ def send_raw(to: str, subject: str, text: str, html: str = "") -> bool:
     msg = EmailMessage()
     msg["From"] = os.getenv("SMTP_FROM") or os.getenv("SMTP_USER") or "no-reply@localhost"
     msg["To"], msg["Subject"] = to, subject
+    # spam filters mark down an email without these; the id carries the sender's domain, not this machine's name
+    msg["Date"], msg["Message-ID"] = datetime.now(timezone.utc), make_msgid(domain=parseaddr(msg["From"])[1].rpartition("@")[2] or None)
     msg.set_content(text)
     if html:
         msg.add_alternative(html, subtype="html")
