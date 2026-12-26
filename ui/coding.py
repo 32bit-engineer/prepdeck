@@ -179,20 +179,31 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
     """Settle what this session is: random picks, a revision or retry of a stored problem, and the model to use.
 
     Anything that opens a stored problem (Retry, Solve, Resume) is practice, except resuming an interview that is still
-    running (the page was reloaded or closed): that goes on. Otherwise only a problem drawn here, new or as a revision, is an interview. A timed interview can have several problems; group carries one already running."""
+    running (the page was reloaded or closed): that goes on. Otherwise only a problem drawn here, new or as a revision, is an interview. An interview can have several problems; group carries one already running."""
     choice = {"type": interview_type, "difficulty": difficulty, "topic": topic}
     running = running_interview(resume_id)
     practice = replay_id is not None and not running
     problem_id = replay_id
+    try:
+        planned = random.choice((1, 2, 3)) if count == "random" else max(1, min(5, int(count)))
+    except (TypeError, ValueError):
+        planned = 1
+    used = db.query("SELECT DISTINCT p.id, p.type, p.topic, p.bank_slug FROM attempts a JOIN problems p ON p.id = a.problem_id WHERE a.interview_id = ?", group["interview_id"]) if group else []
     if problem_id is None:
+        turn = ""
+        if (group or planned > 1) and interview_type != db.RANDOM:  # every chosen topic has its turn before one comes again
+            names = [t for t in ([topic] if isinstance(topic, str) else topic or []) if t and t != db.RANDOM]
+            if names and not group:
+                names = choice["topic"] = db.topic_order(interview_type, names)  # kept with the interview, so a reload does not change it
+            turn = names[(group["index"] - 1 if group else 0) % len(names)] if names else ""
         if interview_type == db.RANDOM and not models.has_ai():
             # the types with written questions; coding only once the problem bank is there
             interview_type = random.choice(("coding", "lld", "system_design") if bank.count() else ("lld", "system_design"))
         chance = float(db.get_setting("revision_chance", "20")) / 100
-        interview_type, difficulty, topic, problem_id = db.resolve(interview_type, difficulty, topic, chance)
+        interview_type, difficulty, topic, problem_id = db.resolve(interview_type, difficulty, topic, chance, turn=turn, skip={p["id"] for p in used})
     if stored and problem_id is None and models.has_ai():  # the default: a problem that is already in the bank, not one a model just made up
         named = {choice["topic"]} if isinstance(choice["topic"], str) else set(choice["topic"] or [])
-        problem_id = stored_problem(interview_type, difficulty, topic, bool(named - {db.RANDOM}) and choice["type"] != db.RANDOM)
+        problem_id = stored_problem(interview_type, difficulty, topic, bool(named - {db.RANDOM}) and choice["type"] != db.RANDOM, used)
     if not models.has_ai():  # no key: nothing can grade, so it is practice, on a written question
         practice = True
         if problem_id is None:
@@ -223,12 +234,9 @@ def prepare_interview(interview_type: str, difficulty: str, topic, replay_id, ti
             ctx.update(ade=about, minutes=ade.minutes(about, round_), chat_model=build_model(about, spec) if round_ == "build" else spec)
     elif group:
         ctx.update(group)
-    elif minutes:
-        try:
-            planned = random.choice((1, 2, 3)) if count == "random" else max(1, min(5, int(count)))
-        except (TypeError, ValueError):
-            planned = 1
-        ctx.update(planned=planned, index=1, choice=choice)  # begin_attempt stores the interview, once there is a problem in it
+    elif not practice:
+        if minutes or planned > 1:
+            ctx.update(planned=planned, index=1, choice=choice)  # begin_attempt stores the interview, once there is a problem in it
     return ctx
 
 
@@ -316,20 +324,29 @@ def unfinished_html() -> str:
             f'<a class="cta" href="/?resume={rows[0]["id"]}#interview">Continue the interview</a></div>')
 
 
-def stored_problem(interview_type: str, difficulty: str, topic: str, named: bool = True):
+def stored_problem(interview_type: str, difficulty: str, topic: str, named: bool = True, used=()):
     """A stored problem for this pick, one not practised yet when there is one; None for the types only a model can write (resume, concepts, SQL, custom).
-    named: the person asked for this topic. One that was drawn for them gives way when it has nothing at this difficulty."""
+    named: the person asked for this topic. One that was drawn for them gives way when it has nothing at this difficulty.
+    used: the problems this interview has had already. None of them comes again: when the topic has no other, the problem is from another topic."""
     if interview_type not in ("coding", "lld", "system_design"):
         return None
     ask = f'Nothing in the problem bank fits {topic or "this pick"}. Pick another topic or difficulty, or tick "Surprise me with a problem never seen before" to have an AI write one.'
+    other = lambda: named and gr.Info("Your topics have no ready problem left, so this one is from another topic.", duration=8)
     if interview_type != "coding":
+        had = {p["topic"] for p in used if p["type"] == interview_type}  # there is one question for a topic
         try:
-            return design.open_problem(interview_type, topic, difficulty)
+            if topic not in had:
+                return design.open_problem(interview_type, topic, difficulty)
         except ValueError:
-            raise gr.Error(ask, duration=None)
+            if not used:
+                raise gr.Error(ask, duration=None)
+        other()
+        return design.open_problem(interview_type, random.choice([t for t in topic_lists[interview_type] if t not in had]), difficulty)
+    had = {p["bank_slug"] for p in used} - {""}
     seen = {r["bank_slug"] for r in db.query("SELECT bank_slug FROM problems WHERE bank_slug != ''")}
-    found = bank.for_pattern(topic, difficulty, seen, 20) or bank.for_pattern(topic, difficulty, set(), 20)
-    if not found and not named and (slug := bank.any_slug(difficulty)):
+    found = bank.for_pattern(topic, difficulty, seen, 20) or bank.for_pattern(topic, difficulty, had, 20)
+    if not found and (used or not named) and (slug := bank.any_slug(difficulty, had)):
+        other()
         return bank.open_problem(slug)
     if not found:
         raise gr.Error(ask, duration=None)
@@ -955,7 +972,7 @@ def interview_sections(ctx, code, chat_history) -> Tuple[str, int, set, str]:
         results.append(measured({**about, "attempt_id": a["id"]}, final, f"Problem {i}: "))  # after checked(), which runs the code
     for i in range(len(rows) + 1, ctx["planned"] + 1):
         parts.append(f"=== PROBLEM {i} of {ctx['planned']}: never started ===")
-    head = f"INTERVIEW: {ctx['planned']} problems planned, {len(rows)} attempted, {ctx['minutes']} minutes allowed."
+    head = f"INTERVIEW: {ctx['planned']} problems planned, {len(rows)} attempted, {str(ctx['minutes']) + ' minutes allowed' if ctx['minutes'] else 'no time limit'}."
     return head + timing_note(ctx) + grill_grading(ctx) + "\n\n" + "\n\n".join(parts), len(rows), types, "".join(results)
 
 
@@ -1528,6 +1545,9 @@ def get_problem_solving_ui(
                                                    "It needs a cloud model for Build with AI.")
                         ade_background = gr.Textbox(label="Your background, if you like", placeholder="What you have built, and what you are good or less good at.", lines=3, max_length=ade.LIMITS["background"])
                         ade_time = gr.Checkbox(label="I need more time", value=False, container=False, info="Half as much again for every round. It is not mentioned as a weakness in the grade.")
+                    form_head("How many problems?")
+                    count_select = gr.Radio(label="How many problems?", show_label=False, container=False, choices=["1", "2", "3", "4", "5", ("Random (1 to 3)", "random")], value="1",
+                                            elem_id="count_select", elem_classes=["choice"])
                     form_head("Difficulty")
                     difficulty_select = gr.Radio(show_label=False, container=False, choices=[RANDOM_CHOICE, "Easy", "Medium", "Hard"], value=db.RANDOM,
                                                  elem_id="difficulty_select", elem_classes=["choice"])
@@ -1545,12 +1565,7 @@ def get_problem_solving_ui(
                         requirements = gr.Textbox(label="Notes for the interviewer", placeholder="Extra requirements, a target company, or paste a job description.", lines=4, elem_id="requirements",
                                                   info="Used when a problem is written for you. Coding, Low-level design and System design use ready problems, unless you tick \"Surprise me with a problem never seen before\".")
                         timed = gr.Checkbox(label="Timed simulation", value=False, elem_id="timed", container=False, info="One clock for every problem. Time up means it is graded.")
-                        with gr.Row(equal_height=True, elem_id="timer_row"):
-                            minutes = gr.Slider(5, 180, value=45, step=5, label="Minutes", visible="hidden", elem_id="minutes", min_width=240)
-                            count_select = gr.Dropdown(
-                                label="Problems in this interview", choices=[("Random (1 to 3)", "random"), ("1", "1"), ("2", "2"), ("3", "3"), ("4", "4"), ("5", "5")],
-                                value="1", visible="hidden", elem_id="count_select", min_width=200, filterable=False,
-                            )
+                        minutes = gr.Slider(5, 180, value=45, step=5, label="Minutes", visible="hidden", elem_id="minutes")
                         timed_note = gr.Markdown(
                             "In a low-level design simulation the interviewer is replaced by a limited assistant: it explains the problem and shows small language examples, nothing more.",
                             visible="hidden", elem_id="timed_note",
@@ -1832,6 +1847,8 @@ def get_problem_solving_ui(
                 if watch not in ("on", "off"):
                     raise gr.Error("Choose what may be noted during a graded interview, just above the Start button. We remember your choice.", duration=None)
                 db.set_setting("conduct", watch)
+            elif count != "1" and type_ != "ade":
+                gr.Info("Without a model this is practice, which is one problem at a time.", duration=6)
             watched = {"watch": watch == "on"}
             if type_ == "ade":
                 role, focus, level, lang, background, more_time, helper = about
@@ -2099,5 +2116,5 @@ def get_problem_solving_ui(
         intro_go.click(fn=None, cancels=[*replies, writing_tests])
         intro_go.click(fn=begin_interview, inputs=[ctx, description], outputs=[ctx, chat_history, chat, deadline, intro_state, send_btn, msg, clear_btn], show_progress="hidden").failure(fn=None, js="() => window.uncover()")
 
-        timed.change(fn=lambda x: (gr.update(visible=visible_if(x)), gr.update(visible=visible_if(x)), gr.update(visible=visible_if(x))), inputs=[timed], outputs=[minutes, timed_note, count_select])
+        timed.change(fn=lambda x: [gr.update(visible=visible_if(x))] * 2, inputs=[timed], outputs=[minutes, timed_note])
     return problem_tab

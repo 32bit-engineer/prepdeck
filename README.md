@@ -28,7 +28,7 @@ Details, and how to run it without Docker, are under [Quick start](#quick-start)
 
 ### Interviews and practice
 
-- Mock interviews for DSA, LLD, HLD, resume deep-dives, backend concepts, SQL or any custom topic, with optional timed multi-problem loops. A finished interview gets a scored debrief: verdict, scores, every mistake, what to study next.
+- Mock interviews for DSA, LLD, HLD, resume deep-dives, backend concepts, SQL or any custom topic, with one to five problems in an interview and an optional clock. A finished interview gets a scored debrief: verdict, scores, every mistake, what to study next.
 - **Build with AI:** a warmup conversation about your work (your role, level and answers count, a resume is optional), then a build round: a small Python, Java or JavaScript codebase, a vague ticket and an assistant that only helps with the basics: you write the code. Then the interviewer comes back with a few questions about what you built. The debrief runs hidden checks on your code and looks at how you handled the ticket and the assistant.
 - Before a graded interview you choose whether Probeora counts leaving the window, large pastes and leaving full screen. Only counts are kept, never what you pasted, and they never change your score. "Note nothing" is always there.
 - Practice and interviews are separate screens, each with only its own controls. A graded interview narrows to the problem, the **Interviewer** chat, the editor and the tests, with an **End the interview** button.

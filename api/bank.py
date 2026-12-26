@@ -525,10 +525,10 @@ def totals() -> Dict[str, int]:
     return {r["difficulty"]: r["n"] for r in _query("SELECT difficulty, COUNT(*) AS n FROM bank GROUP BY difficulty")} if count() else {}
 
 
-def any_slug(difficulty: str) -> str:
-    """A random problem of this difficulty, or "" when the bank is not there yet."""
-    rows = _query("SELECT slug FROM bank WHERE difficulty = ? ORDER BY RANDOM() LIMIT 1", difficulty)
-    return rows[0]["slug"] if rows else ""
+def any_slug(difficulty: str, skip=()) -> str:
+    """A random problem of this difficulty that is not in skip, or "" when the bank is not there yet."""
+    rows = _query("SELECT slug FROM bank WHERE difficulty = ? ORDER BY RANDOM() LIMIT ?", difficulty, len(skip) + 1)
+    return next((r["slug"] for r in rows if r["slug"] not in skip), "")
 
 
 def get(slug: str) -> Optional[Dict[str, Any]]:

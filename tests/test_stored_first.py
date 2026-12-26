@@ -30,9 +30,14 @@ def test_coding_prefers_unseen_bank_problems_and_asks_for_ai_when_none_fit(monke
         coding.stored_problem("coding", "Easy", "Made up")
 
 
+def test_any_slug_skips_what_was_had(monkeypatch):
+    monkeypatch.setattr(coding.bank, "_query", lambda sql, difficulty, limit: [{"slug": s} for s in "abc"][:limit])
+    assert coding.bank.any_slug("Hard") == "a" and coding.bank.any_slug("Hard", {"a", "b"}) == "c" and coding.bank.any_slug("Hard", {"a", "b", "c"}) == ""
+
+
 def test_a_topic_nobody_named_gives_way_when_the_bank_has_nothing_for_it(monkeypatch):
     monkeypatch.setattr(coding.bank, "for_pattern", lambda *a: [])
-    monkeypatch.setattr(coding.bank, "any_slug", lambda difficulty: "two-sum")
+    monkeypatch.setattr(coding.bank, "any_slug", lambda difficulty, skip=(): "two-sum")
     monkeypatch.setattr(coding.bank, "open_problem", lambda slug, topic="": slug)
     monkeypatch.setattr(coding.db, "query", lambda sql, *a: [])
     assert coding.stored_problem("coding", "Easy", "Shortest Paths", named=False) == "two-sum"

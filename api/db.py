@@ -509,24 +509,38 @@ def suggestions(stats: List[Dict[str, Any]]) -> List[str]:
     return out
 
 
-def resolve(type_: str, difficulty: str, topic, revision_chance: float, rng=random):
+def topic_order(type_: str, topics: list, rng=random) -> list:
+    """These topics in a random order, those practised least more likely to come first."""
+    counts = {r["topic"]: r["n"] for r in query("SELECT topic, COUNT(*) AS n FROM problems WHERE type = ? GROUP BY topic", type_)}
+    left, out = list(dict.fromkeys(topics)), []
+    while left:
+        out.append(rng.choices(left, [1 / (1 + counts.get(t, 0)) for t in left])[0])
+        left.remove(out[-1])
+    return out
+
+
+def resolve(type_: str, difficulty: str, topic, revision_chance: float, rng=random, turn: str = "", skip=()):
     """Turn any 'random' picks into concrete ones.
 
     topic is one topic or a list of them; 'random' or an empty list means any. With several, the draw is random among them.
     Returns (type, difficulty, topic, problem_id). problem_id is set when an old problem was drawn for revision:
     that happens with probability revision_chance, favouring problems scored low and not seen for a while.
-    A single topic picked by name always gets a fresh problem; two or more can draw a revision from among themselves."""
+    A single topic picked by name always gets a fresh problem; two or more can draw a revision from among themselves.
+    turn: the one of the chosen topics this problem is for. skip: ids of problems that may not be drawn."""
     chosen = [t for t in ([topic] if isinstance(topic, str) else topic or []) if t and t != RANDOM]
     if type_ == RANDOM:
         type_, chosen = rng.choice(RANDOM_TYPES), []
-    if len(chosen) != 1 and rng.random() < revision_chance:
+    fresh = len(chosen) == 1
+    if turn:
+        chosen = [turn]
+    if not fresh and rng.random() < revision_chance:
         past = query(
             """SELECT p.id, p.type, p.topic, p.difficulty, MAX(a.started_at) AS last, AVG(a.score) AS avg
                FROM problems p JOIN attempts a ON a.problem_id = p.id
                WHERE p.type = ? AND (? = 'random' OR p.difficulty = ?) GROUP BY p.id, p.type, p.topic, p.difficulty""",
             type_, difficulty, difficulty,
         )
-        past = [p for p in past if not chosen or p["topic"] in chosen]
+        past = [p for p in past if p["id"] not in skip and (not chosen or p["topic"] in chosen)]
         if past:
             weights = [(6 - (p["avg"] or 2.5)) ** 2 * (1 + (time.time() - p["last"]) / 86400) for p in past]
             p = rng.choices(past, weights)[0]
@@ -535,9 +549,7 @@ def resolve(type_: str, difficulty: str, topic, revision_chance: float, rng=rand
         difficulty = rng.choices(list(DIFFICULTIES), list(DIFFICULTIES.values()))[0]
     if len(chosen) == 1:
         return type_, difficulty, chosen[0], None
-    counts = {r["topic"]: r["n"] for r in query("SELECT topic, COUNT(*) AS n FROM problems WHERE type = ? GROUP BY topic", type_)}
-    topics = chosen or topic_lists[type_]
-    return type_, difficulty, rng.choices(topics, [1 / (1 + counts.get(t, 0)) for t in topics])[0], None
+    return type_, difficulty, topic_order(type_, chosen or topic_lists[type_], rng)[0], None
 
 
 def recent_titles(type_: str, topic: str, limit: int = 15) -> List[str]:

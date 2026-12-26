@@ -51,7 +51,8 @@ def test_a_reload_keeps_what_was_picked_for_the_next_problem(monkeypatch):
     ctx = coding.prepare_interview("coding", "Easy", ["Arrays", "Heap"], None, True, 45, r, count="2")
     ctx, *_ = coding.begin_attempt({**ctx, "stored": True}, "## Two Sum\nbody", r)
     back = lambda: coding.prepare_interview("coding", "Easy", "Arrays", ctx["problem_id"], False, 0, r, resume_id=ctx["attempt_id"])
-    assert back()["stored"] is True and back()["choice"] == {"type": "coding", "difficulty": "Easy", "topic": ["Arrays", "Heap"]}
+    assert back()["stored"] is True and back()["choice"] == {"type": "coding", "difficulty": "Easy", "topic": ctx["choice"]["topic"]}
+    assert sorted(ctx["choice"]["topic"]) == ["Arrays", "Heap"]  # in the order they take their turn
     coding.db.execute("UPDATE interviews SET choice = NULL")  # begun before the pick was stored
     assert back()["stored"] is True and back()["choice"]["topic"] == db.RANDOM
 

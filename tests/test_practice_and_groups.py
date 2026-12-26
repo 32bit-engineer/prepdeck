@@ -126,12 +126,97 @@ def test_multi_problem_interview_is_graded_as_one_with_every_problem_in_front_of
     assert iv["status"] == "finished" and iv["score"] == 3
 
 
+def test_several_problems_need_no_clock():
+    r = FakeRouter()
+    ctx = coding.prepare_interview("coding", "Easy", ["Arrays"], None, False, 45, r, count="2")
+    ctx, history_, code, previous = coding.begin_attempt(ctx, "## Two Sum\nbody", r)
+    assert (ctx["planned"], ctx["index"], ctx["minutes"], ctx["deadline"]) == (2, 1, 0, 0)
+    assert coding.running_interview(ctx["attempt_id"])["planned"] == 2  # a reload keeps the place in line
+    nxt, history2, *_ = coding.begin_attempt(coding.prepare_next(ctx, history_, "v1", "v1", "", r), "## Add Two\nbody", r)
+    assert (nxt["index"], nxt["deadline"], nxt["interview_id"]) == (2, 0, ctx["interview_id"])
+    sections = coding.interview_sections(nxt, "v2", history2)[0]
+    assert "2 problems planned, 2 attempted, no time limit." in sections and "timed interview" not in sections
+    assert "planned" not in coding.prepare_interview("coding", "Easy", ["Arrays"], None, False, 45, r, count="1")  # one without a clock is graded on its own
+
+
+def loop(kind, difficulty, topics, count, chance="0"):
+    """The problems of one interview from start to end, as rows, with the topic each was drawn for."""
+    r = FakeRouter()
+    db.set_setting("revision_chance", chance)
+    ctx, out = coding.prepare_interview(kind, difficulty, topics, None, False, 0, r, count=str(count), stored=True), []
+    for i in range(count):
+        ctx, history_, code, previous = coding.begin_attempt(ctx, "## A\nb", r)
+        out.append(db.get_problem(ctx["problem_id"]))
+        if i + 1 < count:
+            back = coding.running_interview(ctx["attempt_id"])  # what a reload knows: it goes on in the same order
+            assert back["choice"]["topic"] == ctx["choice"]["topic"]
+            ctx = coding.prepare_next(ctx, history_, code, previous, "", r)
+    return out
+
+
+@pytest.fixture
+def told(monkeypatch):
+    monkeypatch.setattr(coding.models, "has_ai", lambda: True)
+    said = []
+    monkeypatch.setattr(coding.gr, "Info", lambda text, **_: said.append(text))
+    return said
+
+
+@pytest.mark.parametrize("chance", ["0", "100"])  # 100: every problem is a revision when one is left
+def test_every_chosen_topic_has_its_turn_and_no_design_comes_twice(told, chance):
+    chosen = ["Parking Lot", "Cab Booking", "Vending Machine"]
+    for _ in range(4):
+        assert {p["topic"] for p in loop("lld", "Easy", chosen, 3, chance)} == set(chosen)
+    assert not told
+
+
+def test_more_problems_than_topics_are_filled_from_other_topics_and_said_so(told):
+    got = [p["topic"] for p in loop("system_design", "Easy", ["News Feed"], 4)]
+    assert got[0] == "News Feed" and len(set(got)) == 4 and set(got) <= set(coding.topic_lists["system_design"])
+    assert len(told) == 3 and "from another topic" in told[0]
+
+
+def test_random_topics_do_not_repeat_a_design_and_nothing_is_said(told, monkeypatch):
+    monkeypatch.setitem(db.topic_lists, "lld", db.topic_lists["lld"][:5])
+    assert len({p["id"] for p in loop("lld", "Easy", [db.RANDOM], 5, "50")}) == 5 and not told
+
+
+def test_a_coding_problem_never_comes_twice_in_one_interview(told, monkeypatch):
+    """A topic with two problems, both seen before: they come again, then one from elsewhere."""
+    rows = {s: db.add_problem("coding", "Tries", "Hard", f"## {s}\nb", "", "m") for s in ("a", "b", "c")}
+    for slug, pid in rows.items():
+        db.execute("UPDATE problems SET bank_slug = ? WHERE id = ?", slug, pid)
+    monkeypatch.setattr(coding.bank, "for_pattern", lambda topic, difficulty, skip, limit: [{"slug": s} for s in ("a", "b") if s not in skip])
+    monkeypatch.setattr(coding.bank, "any_slug", lambda difficulty, skip=(): next(s for s in rows if s not in skip))
+    monkeypatch.setattr(coding.bank, "open_problem", lambda slug, topic="": rows[slug])
+    monkeypatch.setattr(coding.bank, "with_examples", lambda slug, tests: tests)
+    got = [p["bank_slug"] for p in loop("coding", "Hard", ["Tries"], 3)]
+    assert sorted(got[:2]) == ["a", "b"] and got[2] == "c" and len(told) == 1
+
+
 def test_unstarted_problems_are_reported_to_the_grader():
     r = FakeRouter()
     ctx = coding.prepare_interview("coding", "Easy", ["Arrays"], None, True, 40, r, count="3")
     ctx, history_, code, previous = coding.begin_attempt(ctx, "## Two Sum\nbody", r)
     sec, attempted, *_ = coding.interview_sections(ctx, "v1", history_)
     assert attempted == 1 and "PROBLEM 2 of 3: never started" in sec and "PROBLEM 3 of 3: never started" in sec
+
+
+def test_history_says_which_problems_were_done_together():
+    iid, pids = db.add_interview(0, 3), [problem("One"), problem("<b>Two</b>")]
+    for pid in pids:
+        db.finish_attempt(db.add_attempt(pid, "m", interview_id=iid), "Good.", 4)
+    db.finish_interview_row(iid, "Good.", 3.5)
+    page = history.attempts_view(pids[0])[0]
+    assert "Problem 1 of 3 in one interview, 3.5/5 overall. The feedback is about the whole interview." in page
+    assert f'<a href="#history/{pids[1]}">' in page and "<b>Two" not in page and f"#history/{pids[0]}" not in page
+    db.close_attempt(db.add_attempt(pids[1], "m", "practice"))  # practised since: still known in the list
+    table = history.load_table(0, "Newest first", "All", "All", "")[0]
+    assert "problem 1 of 3 in an interview" in table and "problem 2 of 3 in an interview" in table
+
+    alone = problem("Alone")
+    db.finish_attempt(db.add_attempt(alone, "m", interview_id=db.add_interview(30, 1)), "Good.", 4)
+    assert "in one interview" not in history.attempts_view(alone)[0]
 
 
 def test_history_lists_attempts_in_pages_and_hides_empty_ones():

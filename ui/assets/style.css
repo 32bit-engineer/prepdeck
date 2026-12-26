@@ -702,6 +702,7 @@ dialog.list-dialog { box-sizing: border-box; width: min(26rem, calc(100vw - 2rem
 .gradio-container .attempt-body > h4.part { margin: 1.5rem 0 0.5rem !important; font: var(--t-h2) !important; }  /* above the headings a model writes in its feedback */
 .gradio-container .attempt-body pre { box-sizing: border-box; padding: 0.75rem 1rem; border-radius: var(--r-in); background: var(--hover) !important; }
 .attempt-body pre { margin: 0.25rem 0; max-height: 22rem; overflow: auto; }
+.gradio-container .attempt-body .together { margin: 0.75rem 0 0 !important; color: var(--muted); } .gradio-container .attempt-body .together a { display: inline !important; margin: 0 !important; padding: 0 !important; }
 .attempt-body .cta { display: inline-block; margin-top: 0.75rem; }
 .attempt-body .subs { margin-top: 0.5rem; }
 .attempt-body .subs details { margin: 0.25rem 0; }
@@ -715,7 +716,6 @@ dialog.list-dialog { box-sizing: border-box; width: min(26rem, calc(100vw - 2rem
 #attempts_page { text-align: center; }
 #attempts_page p { font-size: 0.8125rem; color: var(--muted) !important; }
 #next_btn, #exit_btn { flex: 0 0 auto !important; width: auto !important; min-width: 0 !important; height: 2rem; padding: 0 1rem !important; white-space: nowrap; }
-#count_select { max-width: 100%; }
 .page a[data-bridge] { display: inline-flex; align-items: center; justify-content: center; text-decoration: none; white-space: nowrap; }
 
 /* ---- colour: each interview type gets its own tint, numbered steps use the accent ---- */
@@ -1555,9 +1555,7 @@ dialog.ask form { display: flex; justify-content: flex-end; flex-wrap: wrap; gap
 #difficulty_select { width: max-content !important; max-width: 100%; }
 #iv_more, #iv_resume { border: 1px solid var(--line) !important; border-radius: var(--r-card) !important; background: var(--surface-2) !important; } #iv_resume[hidden] { display: none !important; }
 #iv_more, #iv_resume { padding: 0 !important; } #iv_more > button, #iv_resume > button { min-height: 2.75rem; padding: 0 0.875rem; align-items: center; } #iv_more > div:last-child, #iv_resume > div:last-child { padding: 0 0.875rem 0.875rem; }
-#timer_row { padding: 0 !important; } #timer_row > * { min-width: 0; } #timed, #minutes { padding: 0 !important; border: 0 !important; background: transparent !important; } #count_select .wrap-inner { min-height: calc(var(--ctl) - 2px); box-sizing: border-box; padding: 0 0.75rem; }
-@media (max-width: 640px) { #timer_row .form { flex-direction: column; } }
-#count_select .wrap { border: 1px solid var(--field-line) !important; border-radius: var(--r-in) !important; }
+#timed, #minutes { padding: 0 !important; border: 0 !important; background: transparent !important; }
 .gradio-container #iv_bar#iv_bar { position: relative; display: flex;  /* in the flow, after the form: pinned to the window it covered the end of an opened accordion */ flex-wrap: nowrap !important; align-items: center; gap: 1rem !important; margin-top: 0.5rem; padding: 0.75rem 0.75rem 0.75rem 1rem; border: 1px solid var(--line-strong); border-radius: var(--r-card); background: var(--surface-2); }
 #iv_summary_host { flex: 1 1 0 !important; min-width: 0 !important; padding: 0 !important; } #iv_summary { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 500 0.875rem/1.25rem var(--font); }
 .gradio-container #start_btn { flex: none !important; width: auto !important; padding: 0 1.25rem !important; white-space: nowrap; }
@@ -2070,7 +2068,7 @@ html[data-phone] #grill_level { margin-left: 0; max-width: 100%; } html[data-pho
 
 /* =========== Build with AI =========== */
 #ade_box { gap: 0.75rem !important; } #iv_form:not(:has(#interview_type_select input[value="ade"]:checked)) #ade_box { display: none !important; }
-#iv_form:has(#interview_type_select input[value="ade"]:checked) :is(#difficulty_select, #topic_select, #ai_written, #iv_more, #grill_box, .block:has(+ #difficulty_select), .block:has(+ #topic_select)) { display: none !important; }
+#iv_form:has(#interview_type_select input[value="ade"]:checked) :is(#count_select, #difficulty_select, #topic_select, #ai_written, #iv_more, #grill_box, .block:has(+ #count_select), .block:has(+ #difficulty_select), .block:has(+ #topic_select)) { display: none !important; }
 .gradio-container #ade_box :is(textarea, input:not([type=radio], [type=checkbox])) { border: 1px solid var(--field-line) !important; border-radius: var(--r-in) !important; background: var(--surface) !important; }
 .gradio-container #ade_box .row { padding: 0 !important; border: 0 !important; } #ade_box .block:has(input[type=checkbox]) { padding: 0 !important; }
 @media (max-width: 640px) { #ade_box .row { flex-direction: column; } #ade_box .row > * { width: 100%; min-width: 0 !important; } }
